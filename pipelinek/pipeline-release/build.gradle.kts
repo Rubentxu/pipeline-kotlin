@@ -160,9 +160,16 @@ tasks.test {
 // otherwise keep a report of a contract that no longer exists.
 val receptionContract = rootProject.file("contract/reception-contract.json")
 
+val exceptionLedger = rootProject.file("contract/published-contract-exceptions.json")
+
 tasks.withType<Test>().configureEach {
     inputs.file(receptionContract)
     systemProperty("pipeline.receptionContract", receptionContract.absolutePath)
+    // The ledger is read by the compatibility comparison and by the witness that
+    // decodes it with the same codec: the file is an input, so an edit to it
+    // re-runs the witness instead of inheriting a report about another ledger.
+    inputs.file(exceptionLedger)
+    systemProperty("pipeline.publishedContractLedger", exceptionLedger.absolutePath)
 }
 
 // ---------------------------------------------------------------------------

@@ -204,6 +204,10 @@ DECLARED_EXECUTABLES = {
     "scripts/check-compiler-wire-authority.py": (
         "a guard of the gate: it reads the tree and starts nothing"
     ),
+    "scripts/classify-diff.py": (
+        "the selection by diff of the gate: it reads the paths of a git diff "
+        "and starts nothing of the product"
+    ),
     "scripts/check-compat-comparison-selection.py": (
         "a guard of the gate: it runs the compatibility gate in its "
         "selection-only mode, which reads the published releases and starts "
@@ -388,6 +392,10 @@ DECLARED_EXECUTABLES = {
         "offline runner wrapper: it times a pipeline of an EXTERNAL project "
         "through the installed distribution and writes a local report, and it "
         "certifies nothing about the behaviour of this tree"
+    ),
+    "scripts/test_classify_diff.py": (
+        "the law of the selection by diff: it runs the classifier and the gate "
+        "script over scratch git repositories and starts nothing of the product"
     ),
     "scripts/test_pipelinek_automation_tools.py": (
         "the regression tests of the offline tooling scripts: they run the "

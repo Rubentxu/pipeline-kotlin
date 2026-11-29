@@ -289,10 +289,12 @@ class PublishHtmlOperationsAdapter(
                 publicationId = publicationId,
                 entryPoints = entryPoints,
             )
+        } catch (e: ArchiveCaptureRefusal) {
+            discardZone(zone)
+            refuse(input, "publishHTML '${input.name}' failed: ${e.message}", FailureKind.SCRIPT)
         } catch (e: Exception) {
             discardZone(zone)
-            val kind = if (e is ArchiveCaptureRefusal) FailureKind.SCRIPT else FailureKind.INFRASTRUCTURE
-            refuse(input, "publishHTML '${input.name}' failed: ${e.message}", kind)
+            refuse(input, "publishHTML '${input.name}' failed: ${e.message}", FailureKind.INFRASTRUCTURE)
         }
     }
 

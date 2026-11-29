@@ -1454,6 +1454,9 @@ data class HtmlReportEntry(
  * carries the capture identity its bytes are read back by, with the original bytes and
  * relative paths, and no file is generated into the bundle.
  *
+ * @param targetPath Informational only: the location of the visible copies at capture
+ *   time. A consumer reads a publication through the capture identities and never
+ *   infers a path from this field.
  * @param publicationId Opaque identity of THIS publication, minted per call: two
  *   publications under one `reportName` never share it, and it names no path.
  * @param format The bundle format and its version, `html-bundle/1` for events written
@@ -1462,9 +1465,6 @@ data class HtmlReportEntry(
  * @param entryPoints The entries a viewer opens first, each one a `relPath` of
  *   `entries`. Empty when the bundle holds no `index.html`: nothing is invented, and
  *   the viewer lists `entries` itself.
- * @param targetPath Informational only: the location of the visible copies at capture
- *   time. A consumer reads a publication through the capture identities and never
- *   infers a path from this field.
 */
 @Serializable
 @SerialName("HtmlReportPublished")

@@ -26,28 +26,30 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * `core.publishHTML` Step (/ Tier B #2)
- * Copies workspace files matching an Ant-style `reportFiles` glob (default
- * recursive match) into the run-scoped reports archive under a sanitized
- * `reportName`, generating an `index.html` wrapper with one `<a>` link per
- * published file. The reports archive is a SIBLING of `stashes/` so that
- * `WorkspaceResolver.cleanupAfterComplete()` does not destroy published
- * Reports when the producing stage finishes
+ * `core.publishHTML` Step.
+ *
+ * Captures the workspace files matching an Ant-style `reportFiles` glob as one immutable
+ * bundle: every file keeps its original bytes and relative path, and the publication is
+ * read back by the capture identities of its manifest even after the workspace changes
+ * or is deleted. The `HtmlReportPublished` event is the manifest; no page is generated
+ * into the bundle, and an `index.html` the author wrote is declared as its entry point.
+ *
  * Jenkins signature: `publishHTML(target)` where `target` is an
  * `HtmlPublisherTarget` in upstream Java. Pipeline-K keeps the public DSL
  * surface narrow and typed (see [publishHTML] in PipelineDsl.kt).
+ *
  * ## Capability discipline
  * The handler reaches ONLY [PublishHtmlOperations] through the
  * [PUBLISH_HTML_OPERATIONS_CAPABILITY] typed seam. It never touches `Files`,
  * `AntStyleGlob`, `MessageDigest`, or `EventSink` directly — those belong to
  * [PublishHtmlOperationsAdapter].
+ *
  * ## Effect classification
- * `Effect.WRITES_WORKSPACE` is declared because the handler physically
- * creates the run-scoped reports archive directory and copies files into it.
- * `ReplayPolicy.MEMOIZED` is declared: fresh/rerun overwrites the existing
- * archive with the current snapshot (idempotent); resume/reuse reproduces the
- * persisted observation without re-publishing.
-*/
+ * `Effect.WRITES_WORKSPACE` is declared because the handler physically writes the
+ * captured bundle under the control root. `ReplayPolicy.MEMOIZED` is declared:
+ * fresh/rerun captures a new publication with its own identity; resume/reuse
+ * reproduces the persisted observation without re-publishing.
+ */
 object CorePublishHtmlStep {
 
     val KEY: PluginStepId = PluginStepId("core.publishHTML")
@@ -203,8 +205,9 @@ object CorePublishHtmlStep {
         name = "publishHTML",
         jenkinsSurface = "publishHTML",
         jenkinsDivergence = "Jenkins keeps the reports of the previous runs when keepAll is " +
-            "true. Here the reports archive is written per run and the flag has no " +
-            "interpreter: a call that asks for it is refused while the script is written.",
+            "true. Here every publication is an immutable capture written per run and the " +
+            "flag has no interpreter, because no retention policy is decided: a call that " +
+            "asks for it is refused while the script is written.",
         configRef = "",
         executionLocation = ExecutionLocation.CONTROLLER,
         effects = listOf(Effect.WRITES_WORKSPACE),

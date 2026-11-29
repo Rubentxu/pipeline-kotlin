@@ -319,54 +319,8 @@ open class ArchiveArtifactsOperationsAdapter(
             )
         }
 
-        val artifactDir = resolver.resolveArchiveDir(runIdString, stageIdentity.name)
-        val blobDir = artifactDir.resolve(BLOB_ZONE)
-        val entries = mutableListOf<CaptureReceipt>()
-
         return try {
-            val workspaceReal = workspace.toRealPath()
-            // The containment base is the retention root, not the stage directory: a link
-            // planted at or above the stage directory makes that directory's own real path
-            // leave the store, so a base taken from it would approve the escape it must
-            // refuse. `resolveArchiveDir` fixes the lexical shape
-            // `<controlDirRoot>/artefacts/<runId>/<stage>`: two levels up is the root.
-            val retentionRoot = Files.createDirectories(artifactDir.parent!!.parent).toRealPath()
-            for (file in matched) {
-                val relativePath = workspace.relativize(file)
-                if (relativePath.nameCount == 0 || relativePath.isAbsolute || relativePath.startsWith("..")) {
-                    throw ArchiveCaptureRefusal("archived path '$relativePath' escapes the workspace root")
-                }
-                if (relativePath.getName(0).toString() == BLOB_ZONE) {
-                    throw ArchiveCaptureRefusal(
-                        "archived path '$relativePath' names the reserved digest-addressed zone '$BLOB_ZONE/'",
-                    )
-                }
-                // The walk bounded the NAME to the workspace, but a leaf symlink carries the
-                // BYTES from wherever it points: the resolved source must live inside the
-                // workspace root before any of its bytes are stored.
-                if (!file.toRealPath().startsWith(workspaceReal)) {
-                    throw ArchiveCaptureRefusal("archive source '$file' resolves outside the workspace root")
-                }
-                val targetDir = artifactDir.resolve(relativePath.parent ?: Path.of(""))
-                Files.createDirectories(targetDir)
-                requireStoredInsideRetention(targetDir, retentionRoot)
-                val target = targetDir.resolve(relativePath.fileName)
-                val receipt = captureVerified(file, target, blobDir, relativePath.toString(), retentionRoot)
-                // The record is what lets a consumer holding only the control root and the
-                // capture identity read these bytes back; a capture it cannot resolve is
-                // not reported as archived.
-                requireStoredInsideRetention(blobDir, retentionRoot)
-                RetainedCaptureStore(controlDirRoot).record(
-                    blobDir = blobDir,
-                    captureId = receipt.captureId.value,
-                    runId = receipt.runId,
-                    stageName = receipt.stageName,
-                    name = receipt.name.value,
-                    sha256 = receipt.blobId.value,
-                    size = receipt.size,
-                )
-                entries.add(receipt)
-            }
+            val entries = captureAll(workspace, matched, resolver)
             eventSink.append(
                 dev.rubentxu.pipeline.v2.events.ArtifactArchived(
                     eventId = java.util.UUID.randomUUID().toString(),
@@ -395,6 +349,70 @@ open class ArchiveArtifactsOperationsAdapter(
                 message = "archiveArtifacts: failed to archive: ${e.message}",
             )
         }
+    }
+
+    /**
+     * Captures every file of [matched] — files under [workspace] — into the retention tree
+     * and returns one verified receipt per file, in order.
+     *
+     * Each capture is written to the digest-addressed zone and recorded by identity, so the
+     * receipts are readable through the retained-capture store alone. The visible copy of a
+     * file lands at its path relative to [workspace] under the stage directory of this
+     * adapter's stage identity. Throws [ArchiveCaptureRefusal] (or an I/O failure) on the
+     * first file the store cannot honour; captures already written stay in the store.
+     */
+    internal fun captureAll(
+        workspace: Path,
+        matched: List<Path>,
+        resolver: WorkspaceResolver = WorkspaceResolver(controlDirRoot, workspaceBase),
+    ): List<CaptureReceipt> {
+        val artifactDir = resolver.resolveArchiveDir(runIdString, stageIdentity.name)
+        val blobDir = artifactDir.resolve(BLOB_ZONE)
+        val entries = mutableListOf<CaptureReceipt>()
+        val workspaceReal = workspace.toRealPath()
+        // The containment base is the retention root, not the stage directory: a link
+        // planted at or above the stage directory makes that directory's own real path
+        // leave the store, so a base taken from it would approve the escape it must
+        // refuse. `resolveArchiveDir` fixes the lexical shape
+        // `<controlDirRoot>/artefacts/<runId>/<stage>`: two levels up is the root.
+        val retentionRoot = Files.createDirectories(artifactDir.parent!!.parent).toRealPath()
+        for (file in matched) {
+            val relativePath = workspace.relativize(file)
+            if (relativePath.nameCount == 0 || relativePath.isAbsolute || relativePath.startsWith("..")) {
+                throw ArchiveCaptureRefusal("archived path '$relativePath' escapes the workspace root")
+            }
+            if (relativePath.getName(0).toString() == BLOB_ZONE) {
+                throw ArchiveCaptureRefusal(
+                    "archived path '$relativePath' names the reserved digest-addressed zone '$BLOB_ZONE/'",
+                )
+            }
+            // The walk bounded the NAME to the workspace, but a leaf symlink carries the
+            // BYTES from wherever it points: the resolved source must live inside the
+            // workspace root before any of its bytes are stored.
+            if (!file.toRealPath().startsWith(workspaceReal)) {
+                throw ArchiveCaptureRefusal("archive source '$file' resolves outside the workspace root")
+            }
+            val targetDir = artifactDir.resolve(relativePath.parent ?: Path.of(""))
+            Files.createDirectories(targetDir)
+            requireStoredInsideRetention(targetDir, retentionRoot)
+            val target = targetDir.resolve(relativePath.fileName)
+            val receipt = captureVerified(file, target, blobDir, relativePath.toString(), retentionRoot)
+            // The record is what lets a consumer holding only the control root and the
+            // capture identity read these bytes back; a capture it cannot resolve is
+            // not reported as archived.
+            requireStoredInsideRetention(blobDir, retentionRoot)
+            RetainedCaptureStore(controlDirRoot).record(
+                blobDir = blobDir,
+                captureId = receipt.captureId.value,
+                runId = receipt.runId,
+                stageName = receipt.stageName,
+                name = receipt.name.value,
+                sha256 = receipt.blobId.value,
+                size = receipt.size,
+            )
+            entries.add(receipt)
+        }
+        return entries
     }
 
     private fun archiveFailedEvent(reason: String): dev.rubentxu.pipeline.v2.events.ArtifactArchiveFailed =

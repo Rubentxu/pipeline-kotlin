@@ -6,9 +6,10 @@
 //   - registry resolution broke (StepKey "core.publishHTML" not found)
 //   - the registry handler regressed (no HtmlReportPublished, or wrong path shape)
 //   - the DSL lowering reverted to a legacy StepSpec
-// Storage layout: <controlRoot>/reports/<runId>/<lpr090-html>/. The reports
-// directory is a SIBLING of <controlRoot>/workspace/ so cleanup of the build
-// stage workspace does NOT destroy the published report.
+// Storage: the files are captured as an immutable bundle under the retention tree of
+// the control root, a SIBLING of <controlRoot>/workspace/, so cleanup of the build
+// stage workspace does NOT destroy the published report. The report is read back by
+// the capture identities its HtmlReportPublished event declares.
 // Verification: the installed CLI runs this fixture end-to-end. What this
 // comment used to claim, and what was false, is that an orchestrator asserted
 // the events include exactly one HtmlReportPublished "verified in

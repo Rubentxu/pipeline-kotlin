@@ -1472,7 +1472,7 @@ subprojects {
                         developers {
                             developer {
                                 id.set("rubentxu")
-                                name.set("Rubén Torres")
+                                name.set("Rubén Darío Cabrera García")
                                 url.set("https://github.com/Rubentxu")
                             }
                         }

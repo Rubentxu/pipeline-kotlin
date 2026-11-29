@@ -127,8 +127,7 @@ object CoreArchiveArtifactsStep {
                 archivedCount = obj.getValue("archivedCount").jsonPrimitive.content.toInt(),
                 // A payload written before the field existed carries no capture identities;
                 // decoding it must not fail, and it must not invent identities either.
-                captureIds = (obj["captureIds"] as? JsonArray)?.map { it.jsonPrimitive.content }
-                    ?: emptyList(),
+                captureIds = (obj["captureIds"] as? JsonArray)?.map { it.jsonPrimitive.content }.orEmpty(),
             )
         }
     }

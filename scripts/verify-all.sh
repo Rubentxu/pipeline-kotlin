@@ -1569,8 +1569,8 @@ by_diff_task_lane() {
     lane="${task##*:}"
     module="${task%:*}"
     case "$lane" in
-        test) printf 'pipelinek/%s unit build/test-results/test' "${module//://}" ;;
-        integrationTest) printf 'pipelinek/%s integration build/test-results/integrationTest' "${module//://}" ;;
+        test) printf 'pipelinek/%s unit build/test-results/test\n' "${module//://}" ;;
+        integrationTest) printf 'pipelinek/%s integration build/test-results/integrationTest\n' "${module//://}" ;;
         *) return 1 ;;
     esac
 }

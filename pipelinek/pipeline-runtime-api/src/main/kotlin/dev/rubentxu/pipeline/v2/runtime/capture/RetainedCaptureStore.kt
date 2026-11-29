@@ -1,0 +1,204 @@
+package dev.rubentxu.pipeline.v2.runtime.capture
+
+import dev.rubentxu.pipeline.v2.domain.digest.Sha256
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.charset.StandardCharsets
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.util.UUID
+
+/**
+ * The retention tree's index of captures, readable by capture identity.
+ *
+ * The retention layout is `<controlRoot>/artefacts/<runId>/<stage>/` holding the visible
+ * copies, with the write-once digest addresses under `_blobs/<sha256>` and one small
+ * record per capture under `_blobs/captures/<captureId>`. The archive step writes the
+ * record with [record] once the digest address holds the verified bytes; [open] resolves a
+ * capture identity through that record, so a consumer that retained only the control root
+ * and the identity reads the captured content without the workspace that produced it.
+ *
+ * The record is located by where it is found, not by what it says: the digest address is
+ * always the sibling of the record's own directory, so a corrupted record cannot point the
+ * read outside the retention tree. Every read honours the write-side guards — the zone
+ * must sit physically inside the retention root, nothing is followed through a final
+ * symbolic link, and the bytes delivered are the bytes that were digested.
+ */
+class RetainedCaptureStore(private val controlRoot: Path) : CapturedContentReadPort {
+
+    override fun open(captureId: String): CapturedContentResult {
+        if (!CAPTURE_ID.matches(captureId)) return refused(CapturedContentRefusal.UnknownCapture(captureId))
+        return try {
+            val recordPath = findRecord(captureId)
+                ?: return refused(CapturedContentRefusal.UnknownCapture(captureId))
+            val record = parseRecord(readSmall(recordPath))
+                ?: return refused(CapturedContentRefusal.Unreadable(captureId, "the capture record is malformed"))
+            readVerified(captureId, record, recordPath.parent.parent)
+        } catch (e: IOException) {
+            refused(CapturedContentRefusal.Unreadable(captureId, e.message ?: "unreadable"))
+        } catch (e: UnsupportedOperationException) {
+            refused(CapturedContentRefusal.Unreadable(captureId, "the file store cannot open without following links"))
+        }
+    }
+
+    /**
+     * Records the capture identity next to the digest address the archive step secured.
+     *
+     * [blobDir] is the stage's `_blobs` directory, already verified to be inside the
+     * retention root. The record is written to a temporary name and moved into place, so a
+     * reader sees either the whole record or none. Throws [IOException] when the record
+     * cannot be stored: a capture nobody can resolve by identity must not be reported as
+     * archived.
+     */
+    fun record(
+        blobDir: Path,
+        captureId: String,
+        runId: String,
+        stageName: String,
+        name: String,
+        sha256: String,
+        size: Long,
+    ) {
+        require(CAPTURE_ID.matches(captureId)) { "capture identity '$captureId' is not a path-safe segment" }
+        require(listOf(runId, stageName, name).none { '\n' in it || '\r' in it }) {
+            "a capture record holds one line per field: no field may contain a line separator"
+        }
+        val recordDir = Files.createDirectories(blobDir.resolve(RECORD_DIR))
+        val body = listOf(RECORD_HEADER, runId, stageName, name, sha256, size.toString())
+            .joinToString("\n", postfix = "\n")
+        val staged = Files.createTempFile(recordDir, ".staged-", "-${UUID.randomUUID()}")
+        try {
+            Files.write(staged, body.toByteArray(StandardCharsets.UTF_8))
+            val target = recordDir.resolve(captureId)
+            try {
+                Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE)
+            } catch (e: AtomicMoveNotSupportedException) {
+                Files.move(staged, target)
+            }
+        } finally {
+            Files.deleteIfExists(staged)
+        }
+    }
+
+    private fun findRecord(captureId: String): Path? {
+        val artefacts = controlRoot.resolve(ARTEFACTS_DIR)
+        if (!Files.isDirectory(artefacts, LinkOption.NOFOLLOW_LINKS)) return null
+        val retentionRoot = artefacts.toRealPath()
+        Files.newDirectoryStream(artefacts).use { runs ->
+            for (run in runs) {
+                if (!Files.isDirectory(run, LinkOption.NOFOLLOW_LINKS)) continue
+                Files.newDirectoryStream(run).use { stages ->
+                    for (stage in stages) {
+                        val candidate = stage.resolve(BLOB_ZONE).resolve(RECORD_DIR).resolve(captureId)
+                        if (Files.exists(candidate, LinkOption.NOFOLLOW_LINKS) &&
+                            candidate.toRealPath().startsWith(retentionRoot)
+                        ) {
+                            return candidate
+                        }
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun readVerified(captureId: String, record: Record, blobZone: Path): CapturedContentResult {
+        val blob = blobZone.resolve(record.sha256)
+        if (!Files.exists(blob, LinkOption.NOFOLLOW_LINKS)) {
+            return refused(CapturedContentRefusal.Unreadable(captureId, "the digest address holds no capture"))
+        }
+        val attributes = Files.readAttributes(blob, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        if (!attributes.isRegularFile) {
+            return refused(CapturedContentRefusal.Unreadable(captureId, "the digest address is not a regular file"))
+        }
+        if (record.size > CapturedContentReadPort.MAX_READ_BACK_BYTES) {
+            return refused(
+                CapturedContentRefusal.Unreadable(
+                    captureId,
+                    "the capture names ${record.size} bytes, over the read-back ceiling of " +
+                        "${CapturedContentReadPort.MAX_READ_BACK_BYTES}",
+                ),
+            )
+        }
+        val bytes = FileChannel.open(blob, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
+            val stored = channel.size()
+            if (stored != record.size) {
+                return refused(
+                    CapturedContentRefusal.Unreadable(
+                        captureId,
+                        "the address holds $stored bytes, the capture names ${record.size}",
+                    ),
+                )
+            }
+            val buffer = ByteBuffer.allocate(record.size.toInt())
+            while (buffer.hasRemaining()) {
+                if (channel.read(buffer) < 0) {
+                    return refused(
+                        CapturedContentRefusal.Unreadable(captureId, "the address yielded fewer bytes than recorded"),
+                    )
+                }
+            }
+            if (channel.read(ByteBuffer.allocate(1)) > 0) {
+                return refused(CapturedContentRefusal.Unreadable(captureId, "the address grew beyond the recorded size"))
+            }
+            buffer.array()
+        }
+        val actual = Sha256.ofBytes(bytes)
+        if (actual != record.sha256) {
+            return refused(CapturedContentRefusal.Diverged(captureId, record.sha256, actual))
+        }
+        return CapturedContentResult.Content(
+            captureId = captureId,
+            runId = record.runId,
+            stageName = record.stageName,
+            name = record.name,
+            sha256 = record.sha256,
+            bytes = bytes,
+        )
+    }
+
+    private fun readSmall(path: Path): String =
+        FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
+            val size = channel.size()
+            if (size > MAX_RECORD_BYTES) throw IOException("the capture record exceeds $MAX_RECORD_BYTES bytes")
+            val buffer = ByteBuffer.allocate(size.toInt())
+            while (buffer.hasRemaining()) {
+                if (channel.read(buffer) < 0) break
+            }
+            String(buffer.array(), 0, buffer.position(), StandardCharsets.UTF_8)
+        }
+
+    private fun parseRecord(text: String): Record? {
+        val lines = text.split("\n").dropLastWhile { it.isEmpty() }
+        if (lines.size != 6 || lines[0] != RECORD_HEADER) return null
+        val size = lines[5].toLongOrNull()?.takeIf { it >= 0L } ?: return null
+        if (!Sha256.isSha256Hex(lines[4])) return null
+        return Record(runId = lines[1], stageName = lines[2], name = lines[3], sha256 = lines[4], size = size)
+    }
+
+    private fun refused(refusal: CapturedContentRefusal): CapturedContentResult =
+        CapturedContentResult.Refused(refusal)
+
+    private class Record(
+        val runId: String,
+        val stageName: String,
+        val name: String,
+        val sha256: String,
+        val size: Long,
+    )
+
+    private companion object {
+        const val ARTEFACTS_DIR = "artefacts"
+        const val BLOB_ZONE = "_blobs"
+        const val RECORD_DIR = "captures"
+        const val RECORD_HEADER = "pipelinek-capture-record-1"
+        const val MAX_RECORD_BYTES = 65_536L
+        val CAPTURE_ID = Regex("^[A-Za-z0-9-]{1,128}$")
+    }
+}

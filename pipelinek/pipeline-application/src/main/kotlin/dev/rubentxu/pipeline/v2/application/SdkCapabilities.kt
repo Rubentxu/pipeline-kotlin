@@ -1,5 +1,7 @@
 package dev.rubentxu.pipeline.v2.application
 
+import dev.rubentxu.pipeline.v2.runtime.capture.CAPTURED_CONTENT_READ_CAPABILITY_ID
+
 /**
  * The registry of SDK capabilities the current build advertises.
  *
@@ -51,6 +53,7 @@ package dev.rubentxu.pipeline.v2.application
  * | `events.stepoutcome.v1`       | PUBLISHED  | `v0.62.0`       |
  * | `events.failurestage.v1`      | PUBLISHED  | `v0.62.0`       |
  * | `events.stepoperation.v1`     | PUBLISHED  | `v0.98.0`       |
+ * | `artifact.capture.read.v1`    | EXPERIMENTAL | `v0.100.0`    |
  *
  * The table used to live in a second file, inside the module that implements
  * the runtime ports, and that file claimed to be the canonical one. It was a
@@ -349,6 +352,16 @@ object SdkCapabilities {
             id = "events.stepoperation.v1",
             status = CapabilityStatus.PUBLISHED,
             firstPublished = "v0.98.0",
+        ),
+        CapabilityEntry(
+            // The content an archive step captured, readable by the capture's identity from a
+            // retained control root, through the published `CapturedContentReadPort`. A build
+            // that does not list this id cannot serve the read-back, and a consumer learns that
+            // here instead of from a failed read. It says EXPERIMENTAL because the shape of the
+            // port may still change.
+            id = CAPTURED_CONTENT_READ_CAPABILITY_ID,
+            status = CapabilityStatus.EXPERIMENTAL,
+            firstPublished = "v0.100.0",
         ),
     )
 

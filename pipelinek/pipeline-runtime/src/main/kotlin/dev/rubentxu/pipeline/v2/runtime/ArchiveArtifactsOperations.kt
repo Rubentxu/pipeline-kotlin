@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.runtime
 
+import dev.rubentxu.pipeline.v2.runtime.capture.RetainedCaptureStore
 import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import dev.rubentxu.pipeline.v2.artefacts.local.AntStyleGlob
 import dev.rubentxu.pipeline.v2.runtime.durable.WorkspaceResolver
@@ -350,7 +351,21 @@ open class ArchiveArtifactsOperationsAdapter(
                 Files.createDirectories(targetDir)
                 requireStoredInsideRetention(targetDir, retentionRoot)
                 val target = targetDir.resolve(relativePath.fileName)
-                entries.add(captureVerified(file, target, blobDir, relativePath.toString(), retentionRoot))
+                val receipt = captureVerified(file, target, blobDir, relativePath.toString(), retentionRoot)
+                // The record is what lets a consumer holding only the control root and the
+                // capture identity read these bytes back; a capture it cannot resolve is
+                // not reported as archived.
+                requireStoredInsideRetention(blobDir, retentionRoot)
+                RetainedCaptureStore(controlDirRoot).record(
+                    blobDir = blobDir,
+                    captureId = receipt.captureId.value,
+                    runId = receipt.runId,
+                    stageName = receipt.stageName,
+                    name = receipt.name.value,
+                    sha256 = receipt.blobId.value,
+                    size = receipt.size,
+                )
+                entries.add(receipt)
             }
             eventSink.append(
                 dev.rubentxu.pipeline.v2.events.ArtifactArchived(

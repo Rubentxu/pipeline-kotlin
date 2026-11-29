@@ -35,6 +35,7 @@ interface CapturedContentReadPort {
      */
     fun open(captureId: String): CapturedContentResult
 
+    /** The limits every implementation of the port honours. */
     companion object {
         /**
          * The largest capture one read-back answers for, in bytes.

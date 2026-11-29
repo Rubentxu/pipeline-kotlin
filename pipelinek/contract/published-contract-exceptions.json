@@ -2381,6 +2381,76 @@
       ],
       "removal_boundary": "no binary member of the published artifact is removed or retyped: the step events keep every member they had, and the projector keeps its signature. The break this entry authorises is the subject VALUE of a branch step's envelopes: the kind and segments change from this build onward, and the STEP subject those rows used to project is not coming back for a step that runs as an operation. This entry also DECLARES a residual limit of the same change: the events of the same branch step that carry no opId - RetryAttemptStarted and RetryAttemptFinished, and the credential-refusal StepFailed - keep the STEP subject, so a contract constraint with scope SameSubject that joins a retry row with a lifecycle row of a branch step stops being satisfied, and `pipelinek events --subject <the step's reference>` no longer returns those rows. Giving those events the identity would be a second ABI break of the event types, and this entry does not carry it. What this entry does NOT authorise: any change to the subject of a step that carries no operation identity; any change to the subjects of stage, run or branch events; any removal or retype of a published member; or the change for a version this entry does not name.",
       "supersedes": null
+    },
+    {
+      "module": "pipeline-domain",
+      "sha": "f7d311b52fc5a7e718295456584c0b9011fc9075",
+      "surface": "the constructor, copy and copy$default of the data class dev/rubentxu/pipeline/v2/domain/step/artifact/ArchivedFileEntry, which gain the trailing property `captureId: String?`",
+      "change": "added the trailing property `captureId: String? = null` to dev/rubentxu/pipeline/v2/domain/step/artifact/ArchivedFileEntry (PKH-395, PR #481). Kotlin does not emit the previous constructor, copy or copy$default when a property is added to a data class: the three members with the old arity DISAPPEAR from the published ABI and the ones with the new arity (plus the synthetic constructor that takes the DefaultConstructorMarker) take their place. The property defaults to null in the source, so the SOURCE surface does not break for construction sites; copy(...) calls and componentN destructuring are unaffected; the component of the removed members is purely binary.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "THE CAPTURE IDENTITY MUST REACH THE CONSUMER OF THE ARCHIVE. ArchivedFileEntry is the entry `core.artifact.query` hands to a consumer that queries a handle by logical name; it mirrors the third identity of the capture receipt so that two captures of one visible name stay distinguishable.",
+        "THE DEFAULT BUYS SOURCE COMPATIBILITY AND NO BINARY ONE. The property is null by default, so a consumer that REBUILDS against this build does not name it; a consumer compiled against 0.99.1 and earlier does not find the constructor, copy or copy$default it linked. This is the same mechanism and the same acceptance as the entry for 4e633c009 (`opId` on StepFinished/StepFailed/StepStarted).",
+        "THE ABSENCE IS EXPLICIT, NOT FABRICATED. Null means the entry names no capture (entries written before captures carried an identity, or derived by a legacy direct-layout reader); a blank identity is refused by the constructor. No placeholder stands in for an identity the entry does not hold.",
+        "WHO PAYS: only code that CONSTRUCTS or copy()-s this class compiled against a release before 0.100.0. Within this repository the only constructors are the runtime (`ArchiveArtifactsOperations`, `CoreArchiveArtifactsStep`) and `LocalArtifactStore`/`WorkspaceFileMaterialization`, rebuilt together with the host; no step of pipelinek-step-sdk, no example and no published SDK module constructs it. The alternative considered - keeping the old members as deprecated overloads - was not taken: it keeps two construction paths for an entry whose whole point is that it can no longer be built without saying which capture it names.",
+        "WHAT THIS ENTRY DOES NOT AUTHORISE: the removal of any other member of this artifact; a change of the meaning of any existing property; making `captureId` non-null; or the removal for a version this entry does not name."
+      ],
+      "removal_boundary": "dev/rubentxu/pipeline/v2/domain/step/artifact/ArchivedFileEntry keeps every property and accessor it had (relPath/sha256/... and componentN for the old properties) and adds captureId; only the old-arity <init>, copy and copy$default are not coming back. The three removals this entry approves are the only ones; it approves them only for the versions it names.",
+      "supersedes": null,
+      "applies_to_versions": [
+        "0.90.0",
+        "0.91.0",
+        "0.94.0",
+        "0.94.1",
+        "0.94.2",
+        "0.95.0",
+        "0.96.0",
+        "0.97.0",
+        "0.98.0",
+        "0.99.0",
+        "0.99.1"
+      ],
+      "authorized_removals": [
+        "dev/rubentxu/pipeline/v2/domain/step/artifact/ArchivedFileEntry#<init>(Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;)V",
+        "dev/rubentxu/pipeline/v2/domain/step/artifact/ArchivedFileEntry#copy(Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/step/artifact/ArchivedFileEntry;",
+        "dev/rubentxu/pipeline/v2/domain/step/artifact/ArchivedFileEntry#copy$default(Ldev/rubentxu/pipeline/v2/domain/step/artifact/ArchivedFileEntry;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/step/artifact/ArchivedFileEntry;"
+      ],
+      "evidence": "THE WINDOW IS MEASURED, NOT ASSUMED: `git show <tag>:pipelinek/pipeline-domain/api/pipeline-domain.api` of every published release v0.90.0, v0.91.0, v0.94.0, v0.94.1, v0.94.2, v0.95.0, v0.96.0, v0.97.0, v0.98.0, v0.99.0 and v0.99.1 declares the old-arity copy$default of dev/rubentxu/pipeline/v2/domain/step/artifact/ArchivedFileEntry; the dump of this tree (commit f7d311b52fc5a7e718295456584c0b9011fc9075, merged by a719618ff) declares the new arity only. THE COMPARATOR NAMED THE BREAKS: `:pipeline-release:publishedApiCompatibility` over the published SDK of v0.99.1 (pipelinek-0.99.1.sdk.zip and pipelinek-0.99.1.zip, digests verified against that release's SHA256SUMS) and the SDK of the 0.100.0 tree, with a ledger that does not carry these entries, prints `pipeline-domain: INCOMPATIBLE - 3 break(s)` with the three keys of this entry and ends with `FATAL - 6 unauthorized break(s)` (exit 1), which is what stopped the publication of v0.100.0-rc1; with the entries of both modules the same comparison exits 0 and every other module reads COMPATIBLE. Source of the decision: task PKH-395 (PR #481)."
+    },
+    {
+      "module": "pipeline-events",
+      "sha": "f7d311b52fc5a7e718295456584c0b9011fc9075",
+      "surface": "the constructor, copy and copy$default of the data class dev/rubentxu/pipeline/v2/events/ArtifactEntry, which gain the trailing property `captureId: String?`",
+      "change": "added the trailing property `captureId: String? = null` to dev/rubentxu/pipeline/v2/events/ArtifactEntry (PKH-395, PR #481). Kotlin does not emit the previous constructor, copy or copy$default when a property is added to a data class: the three members with the old arity DISAPPEAR from the published ABI and the ones with the new arity (plus the synthetic constructor that takes the DefaultConstructorMarker) take their place. The property defaults to null in the source, so the SOURCE surface does not break for construction sites; copy(...) calls and componentN destructuring are unaffected; the component of the removed members is purely binary.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "THE CAPTURE IDENTITY MUST REACH THE CONSUMER OF THE ARCHIVE. ArtifactEntry is the durable public projection of the capture identity the archive receipt carries; two captures under one visible name stay distinguishable through it.",
+        "THE DEFAULT BUYS SOURCE COMPATIBILITY AND NO BINARY ONE. The property is null by default, so a consumer that REBUILDS against this build does not name it; a consumer compiled against 0.99.1 and earlier does not find the constructor, copy or copy$default it linked. This is the same mechanism and the same acceptance as the entry for 4e633c009 (`opId` on StepFinished/StepFailed/StepStarted).",
+        "THE ABSENCE IS EXPLICIT, NOT FABRICATED. Null means the entry names no capture (entries written before captures carried an identity, or derived by a legacy direct-layout reader); a blank identity is refused by the constructor. No placeholder stands in for an identity the entry does not hold.",
+        "WHO PAYS: only code that CONSTRUCTS or copy()-s this class compiled against a release before 0.100.0. Within this repository the only constructors are the runtime (`ArchiveArtifactsOperations`, `CoreArchiveArtifactsStep`) and `LocalArtifactStore`/`WorkspaceFileMaterialization`, rebuilt together with the host; no step of pipelinek-step-sdk, no example and no published SDK module constructs it. The alternative considered - keeping the old members as deprecated overloads - was not taken: it keeps two construction paths for an entry whose whole point is that it can no longer be built without saying which capture it names.",
+        "WHAT THIS ENTRY DOES NOT AUTHORISE: the removal of any other member of this artifact; a change of the meaning of any existing property; making `captureId` non-null; or the removal for a version this entry does not name."
+      ],
+      "removal_boundary": "dev/rubentxu/pipeline/v2/events/ArtifactEntry keeps every property and accessor it had (relPath/sha256/... and componentN for the old properties) and adds captureId; only the old-arity <init>, copy and copy$default are not coming back. The three removals this entry approves are the only ones; it approves them only for the versions it names.",
+      "supersedes": null,
+      "applies_to_versions": [
+        "0.90.0",
+        "0.91.0",
+        "0.94.0",
+        "0.94.1",
+        "0.94.2",
+        "0.95.0",
+        "0.96.0",
+        "0.97.0",
+        "0.98.0",
+        "0.99.0",
+        "0.99.1"
+      ],
+      "authorized_removals": [
+        "dev/rubentxu/pipeline/v2/events/ArtifactEntry#<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;)V",
+        "dev/rubentxu/pipeline/v2/events/ArtifactEntry#copy(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;)Ldev/rubentxu/pipeline/v2/events/ArtifactEntry;",
+        "dev/rubentxu/pipeline/v2/events/ArtifactEntry#copy$default(Ldev/rubentxu/pipeline/v2/events/ArtifactEntry;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/events/ArtifactEntry;"
+      ],
+      "evidence": "THE WINDOW IS MEASURED, NOT ASSUMED: `git show <tag>:pipelinek/pipeline-events/api/pipeline-events.api` of every published release v0.90.0, v0.91.0, v0.94.0, v0.94.1, v0.94.2, v0.95.0, v0.96.0, v0.97.0, v0.98.0, v0.99.0 and v0.99.1 declares the old-arity copy$default of dev/rubentxu/pipeline/v2/events/ArtifactEntry; the dump of this tree (commit f7d311b52fc5a7e718295456584c0b9011fc9075, merged by a719618ff) declares the new arity only. THE COMPARATOR NAMED THE BREAKS: `:pipeline-release:publishedApiCompatibility` over the published SDK of v0.99.1 (pipelinek-0.99.1.sdk.zip and pipelinek-0.99.1.zip, digests verified against that release's SHA256SUMS) and the SDK of the 0.100.0 tree, with a ledger that does not carry these entries, prints `pipeline-events: INCOMPATIBLE - 3 break(s)` with the three keys of this entry and ends with `FATAL - 6 unauthorized break(s)` (exit 1), which is what stopped the publication of v0.100.0-rc1; with the entries of both modules the same comparison exits 0 and every other module reads COMPATIBLE. Source of the decision: task PKH-395 (PR #481)."
     }
   ]
 }

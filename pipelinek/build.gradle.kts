@@ -211,7 +211,9 @@ repositories {
 // and never replaced, so the published 0.99.0 bytes stay as they are and the
 // corrected iteration ships as a new version. The 0.99.1 train opens here
 // (ProductVersion 0.99.1) and its candidates can be tagged v0.99.1-rcN.
-version = "0.99.1"
+// The 0.100.0 train opens here (ProductVersion 0.100.0) and its candidates
+// can be tagged v0.100.0-rcN.
+version = "0.100.0"
 
 // Single-version provider. The root project.version is the SOLE authority
 // for every subproject's publication version and for the jar manifest Implementation-Version

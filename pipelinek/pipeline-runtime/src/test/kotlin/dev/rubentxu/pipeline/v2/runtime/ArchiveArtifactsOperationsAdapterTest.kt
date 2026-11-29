@@ -688,7 +688,7 @@ class ArchiveArtifactsOperationsAdapterTest {
         }
     }
 
-    // ---- the public capture identity and the single opening (PKH-395) ----
+    // ---- the public capture identity and the single opening ----
 
     /**
      * The adapter with the read window made into a call order: [beforeOpen] acts on the

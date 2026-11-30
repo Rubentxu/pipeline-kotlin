@@ -53,6 +53,7 @@ class SdkCapabilitiesRegistryTest {
         Triple("events.failurestage.v1", SdkCapabilities.CapabilityStatus.PUBLISHED, "v0.62.0"),
         Triple("events.stepoperation.v1", SdkCapabilities.CapabilityStatus.PUBLISHED, "v0.98.0"),
         Triple("artifact.capture.read.v1", SdkCapabilities.CapabilityStatus.EXPERIMENTAL, "v0.100.0"),
+        Triple("workspace.file.materialize.v1", SdkCapabilities.CapabilityStatus.EXPERIMENTAL, "v0.103.0"),
     )
 
     @Test

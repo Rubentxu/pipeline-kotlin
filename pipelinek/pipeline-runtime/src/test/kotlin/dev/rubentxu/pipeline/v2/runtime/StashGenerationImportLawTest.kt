@@ -13,6 +13,12 @@ import dev.rubentxu.pipeline.v2.runtime.capture.StashGenerationRefusal
 import dev.rubentxu.pipeline.v2.runtime.capture.StashGenerationResult
 import dev.rubentxu.pipeline.v2.runtime.capture.StashImportEntry
 import dev.rubentxu.pipeline.v2.runtime.capture.StashImportManifest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -29,7 +35,8 @@ import java.nio.file.attribute.PosixFilePermissions
  * The laws of a stash that leaves its run and enters another one.
  *
  * - A generation is read back by its identity with the bytes its capture secured, verified
- *   against the recorded digest; a tampered, absent or unnameable generation is refused.
+ *   against the recorded digest; a tampered, absent or unnameable generation, or one whose
+ *   record carries no digest for a file, is refused.
  * - A generation written out in the import format and imported by a NEW run is restored by
  *   that run's `unstash` byte for byte, with the permission the import declares.
  * - An import whose path leaves the stash, whose files or names collide, whose digest is not
@@ -164,6 +171,31 @@ class StashGenerationImportLawTest {
             StashGenerationRefusal.Unreadable::class.java,
             refusalOf(StashGenerationId("run-a", "missing", 1)),
         )
+    }
+
+    @Test
+    fun `a record whose file carries no digest, or one that is not a digest, is unreadable`() {
+        val sink = RecordingSink()
+        stashIn("run-a", "absent", mapOf("out/app.txt" to "x"), sink)
+        stashIn("run-a", "garbled", mapOf("out/app.txt" to "x"), sink)
+        rewriteDigests("absent", 1) { row -> JsonObject(row - "sha256") }
+        rewriteDigests("garbled", 1) { row -> JsonObject(row + ("sha256" to JsonPrimitive("not-a-digest"))) }
+
+        for (name in listOf("absent", "garbled")) {
+            assertInstanceOf(
+                StashGenerationRefusal.Unreadable::class.java,
+                refusalOf(StashGenerationId("run-a", name, 1)),
+                name,
+            )
+        }
+    }
+
+    /** Rewrites every file row of the record of [name] at [generation] in `run-a`. */
+    private fun rewriteDigests(name: String, generation: Int, rewrite: (JsonObject) -> JsonObject) {
+        val record = controlRoot.resolve("stashes/run-a/$name/gen-$generation").resolve(StashManifest.MANIFEST_FILE_NAME)
+        val document = Json.parseToJsonElement(Files.readString(record)).jsonObject
+        val files = document.getValue("files").jsonArray.map { rewrite(it.jsonObject) }
+        Files.writeString(record, JsonObject(document + ("files" to JsonArray(files))).toString())
     }
 
     // ── Importing into a new run ────────────────────────────────────────────────────────────

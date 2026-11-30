@@ -2451,6 +2451,46 @@
         "dev/rubentxu/pipeline/v2/events/ArtifactEntry#copy$default(Ldev/rubentxu/pipeline/v2/events/ArtifactEntry;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/events/ArtifactEntry;"
       ],
       "evidence": "THE WINDOW IS MEASURED, NOT ASSUMED: `git show <tag>:pipelinek/pipeline-events/api/pipeline-events.api` of every published release v0.90.0, v0.91.0, v0.94.0, v0.94.1, v0.94.2, v0.95.0, v0.96.0, v0.97.0, v0.98.0, v0.99.0 and v0.99.1 declares the old-arity copy$default of dev/rubentxu/pipeline/v2/events/ArtifactEntry; the dump of this tree (commit f7d311b52fc5a7e718295456584c0b9011fc9075, merged by a719618ff) declares the new arity only. THE COMPARATOR NAMED THE BREAKS: `:pipeline-release:publishedApiCompatibility` over the published SDK of v0.99.1 (pipelinek-0.99.1.sdk.zip and pipelinek-0.99.1.zip, digests verified against that release's SHA256SUMS) and the SDK of the 0.100.0 tree, with a ledger that does not carry these entries, prints `pipeline-events: INCOMPATIBLE - 3 break(s)` with the three keys of this entry and ends with `FATAL - 6 unauthorized break(s)` (exit 1), which is what stopped the publication of v0.100.0-rc1; with the entries of both modules the same comparison exits 0 and every other module reads COMPATIBLE. Source of the decision: task PKH-395 (PR #481)."
+    },
+    {
+      "module": "pipeline-events",
+      "sha": "bdb8437a10ed6b7cad1a5758b5910da73d717c0b",
+      "surface": "the constructor, copy and copy$default of the data classes dev/rubentxu/pipeline/v2/events/HtmlReportEntry (gains the trailing property `captureId: String?`) and HtmlReportPublished (gains the trailing properties `format`, `publicationId` and `entryPoints`)",
+      "change": "the publishHTML capture work (PR #493) added trailing properties with defaults to the two event data classes that carry a published HTML report. Kotlin does not emit the previous constructor, copy or copy$default when a property is added to a data class: the three members with the old arity of each class DISAPPEAR from the published ABI and the ones with the new arity (plus the synthetic constructor that takes the DefaultConstructorMarker) take their place. The new properties have defaults in the source, so the SOURCE surface does not break for construction sites; the removal is purely binary.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "THE ADDITION IS PURELY ADDITIVE IN MEANING. Every property and accessor the two classes had is kept; the new properties carry the capture identity and the entry points of a published report, and nothing that was published changes its meaning.",
+        "THE DEFAULT BUYS SOURCE COMPATIBILITY AND NO BINARY ONE. A consumer that REBUILDS against this build does not name the new properties; a consumer compiled against an earlier release does not find the constructor, copy or copy$default it linked. It is the same mechanism and the same acceptance as the entry for ArtifactEntry.captureId.",
+        "WHO PAYS: only code that CONSTRUCTS or copy()-s these two classes compiled against an earlier release. Within this repository the constructors belong to the runtime, rebuilt together with the host; no step of pipelinek-step-sdk, no example and no published SDK module constructs them.",
+        "WHAT THIS ENTRY DOES NOT AUTHORISE: the removal of any other member of these artifacts; a change of the meaning of any existing property; or the removal for a version this entry does not name."
+      ],
+      "removal_boundary": "HtmlReportEntry and HtmlReportPublished keep every property and accessor they had and add the new ones; only the old-arity <init>, copy and copy$default are not coming back. The six removals this entry approves are the only ones; it approves them only for the versions it names.",
+      "supersedes": null,
+      "applies_to_versions": [
+        "0.90.0",
+        "0.91.0",
+        "0.94.0",
+        "0.94.1",
+        "0.94.2",
+        "0.95.0",
+        "0.96.0",
+        "0.97.0",
+        "0.98.0",
+        "0.99.0",
+        "0.99.1",
+        "0.100.0",
+        "0.101.0",
+        "0.101.1"
+      ],
+      "authorized_removals": [
+        "dev/rubentxu/pipeline/v2/events/HtmlReportEntry#<init>(Ljava/lang/String;Ljava/lang/String;J)V",
+        "dev/rubentxu/pipeline/v2/events/HtmlReportEntry#copy(Ljava/lang/String;Ljava/lang/String;J)Ldev/rubentxu/pipeline/v2/events/HtmlReportEntry;",
+        "dev/rubentxu/pipeline/v2/events/HtmlReportEntry#copy$default(Ldev/rubentxu/pipeline/v2/events/HtmlReportEntry;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/events/HtmlReportEntry;",
+        "dev/rubentxu/pipeline/v2/events/HtmlReportPublished#<init>(Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)V",
+        "dev/rubentxu/pipeline/v2/events/HtmlReportPublished#copy(Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/events/HtmlReportPublished;",
+        "dev/rubentxu/pipeline/v2/events/HtmlReportPublished#copy$default(Ldev/rubentxu/pipeline/v2/events/HtmlReportPublished;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/events/HtmlReportPublished;"
+      ],
+      "evidence": "THE WINDOW IS MEASURED, NOT ASSUMED: `git show <tag>:pipelinek/pipeline-events/api/pipeline-events.api` of every published release v0.90.0, v0.91.0, v0.94.0, v0.94.1, v0.94.2, v0.95.0, v0.96.0, v0.97.0, v0.98.0, v0.99.0, v0.99.1, v0.100.0, v0.101.0 and v0.101.1 declares the old-arity copy$default of HtmlReportEntry and of HtmlReportPublished; the dump of this tree (PR #493, bdb8437a10ed6b7cad1a5758b5910da73d717c0b) declares the new arity only. THE COMPARATOR NAMED THE BREAKS: `:pipeline-release:publishedApiCompatibility` over the published SDK of v0.101.1 and the SDK of the 0.102.0 tree, with a ledger that does not carry this entry, prints `pipeline-events: INCOMPATIBLE - 6 break(s)` with the six keys of this entry and ends with `FATAL - 6 unauthorized break(s)` (exit 1), which stopped the publication of v0.102.0-rc1; every other module reads COMPATIBLE."
     }
   ]
 }

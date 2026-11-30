@@ -2491,6 +2491,81 @@
         "dev/rubentxu/pipeline/v2/events/HtmlReportPublished#copy$default(Ldev/rubentxu/pipeline/v2/events/HtmlReportPublished;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/events/HtmlReportPublished;"
       ],
       "evidence": "THE WINDOW IS MEASURED, NOT ASSUMED: `git show <tag>:pipelinek/pipeline-events/api/pipeline-events.api` of every published release v0.90.0, v0.91.0, v0.94.0, v0.94.1, v0.94.2, v0.95.0, v0.96.0, v0.97.0, v0.98.0, v0.99.0, v0.99.1, v0.100.0, v0.101.0 and v0.101.1 declares the old-arity copy$default of HtmlReportEntry and of HtmlReportPublished; the dump of this tree (PR #493, bdb8437a10ed6b7cad1a5758b5910da73d717c0b) declares the new arity only. THE COMPARATOR NAMED THE BREAKS: `:pipeline-release:publishedApiCompatibility` over the published SDK of v0.101.1 and the SDK of the 0.102.0 tree, with a ledger that does not carry this entry, prints `pipeline-events: INCOMPATIBLE - 6 break(s)` with the six keys of this entry and ends with `FATAL - 6 unauthorized break(s)` (exit 1), which stopped the publication of v0.102.0-rc1; every other module reads COMPATIBLE."
+    },
+    {
+      "module": "pipeline-events",
+      "sha": "165fc8b997ce05e992384139c522382e5fdd1a66",
+      "surface": "the constructor, copy and copy$default of the data class dev/rubentxu/pipeline/v2/events/StashCreated, which gains the trailing property `generation: Int?`",
+      "change": "added the trailing property `generation: Int? = null` to dev/rubentxu/pipeline/v2/events/StashCreated: the generation of the name the stash secured, so a reader can name the exact capture it wants to read back or hand to another run. Kotlin does not emit the previous constructor, copy or copy$default when a property is added to a data class: the three members with the old arity DISAPPEAR from the published ABI and the ones with the new arity (plus the synthetic constructor that takes the DefaultConstructorMarker) take their place. The property defaults to null in the source, so the SOURCE surface does not break for construction sites; copy(...) calls and componentN destructuring of the old properties are unaffected; the removal is purely binary.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "THE ADDITION IS PURELY ADDITIVE IN MEANING. Every property and accessor StashCreated had is kept with its meaning; the new property names which generation of the stash the event records, and nothing that was published changes.",
+        "THE ABSENCE IS EXPLICIT, NOT FABRICATED. Null means the event states no generation: a row written before the field existed reads back as null, not as 1, and the wire carries no key for it. No placeholder stands in for a generation the event does not hold.",
+        "THE DEFAULT BUYS SOURCE COMPATIBILITY AND NO BINARY ONE. A consumer that REBUILDS against this build does not name the new property; a consumer compiled against an earlier release does not find the constructor, copy or copy$default it linked. It is the same mechanism and the same acceptance as the entries for ArtifactEntry.captureId and HtmlReportEntry/HtmlReportPublished.",
+        "WHO PAYS: only code that CONSTRUCTS or copy()-s StashCreated compiled against an earlier release. Within this repository the only constructor is the runtime's stash adapter, rebuilt together with the host; no step of pipelinek-step-sdk, no example and no published SDK module constructs it.",
+        "WHAT THIS ENTRY DOES NOT AUTHORISE: the removal of any other member of this artifact; a change of the meaning of any existing property; making `generation` non-null; or the removal for a version this entry does not name."
+      ],
+      "removal_boundary": "dev/rubentxu/pipeline/v2/events/StashCreated keeps every property and accessor it had and adds generation; only the old-arity <init>, copy and copy$default are not coming back. The three removals this entry approves are the only ones; it approves them only for the versions it names.",
+      "supersedes": null,
+      "applies_to_versions": [
+        "0.90.0",
+        "0.91.0",
+        "0.94.0",
+        "0.94.1",
+        "0.94.2",
+        "0.95.0",
+        "0.96.0",
+        "0.97.0",
+        "0.98.0",
+        "0.99.0",
+        "0.99.1",
+        "0.100.0",
+        "0.101.0",
+        "0.101.1",
+        "0.102.0"
+      ],
+      "authorized_removals": [
+        "dev/rubentxu/pipeline/v2/events/StashCreated#<init>(Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V",
+        "dev/rubentxu/pipeline/v2/events/StashCreated#copy(Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/events/StashCreated;",
+        "dev/rubentxu/pipeline/v2/events/StashCreated#copy$default(Ldev/rubentxu/pipeline/v2/events/StashCreated;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/events/StashCreated;"
+      ],
+      "evidence": "THE WINDOW IS MEASURED, NOT ASSUMED: `git show <tag>:pipelinek/pipeline-events/api/pipeline-events.api` of every published release v0.90.0, v0.91.0, v0.94.0, v0.94.1, v0.94.2, v0.95.0, v0.96.0, v0.97.0, v0.98.0, v0.99.0, v0.99.1, v0.100.0, v0.101.0, v0.101.1 and v0.102.0 declares the old-arity copy$default of StashCreated (no earlier final release does); the dump of this tree (commit 165fc8b997ce05e992384139c522382e5fdd1a66) declares the new arity only. THE COMPARATOR NAMED THE BREAKS: `:pipeline-release:publishedApiCompatibility` over the published SDK and distribution of v0.102.0 (pipelinek-0.102.0.sdk.zip and pipelinek-0.102.0.zip, digests verified against that release's SHA256SUMS) and the SDK of the 0.103.0 tree, with a ledger that does not carry this entry, prints `pipeline-events: INCOMPATIBLE - 3 break(s)` with the three keys of this entry, next to the six of the pipeline-service-client entry, and ends with `FATAL - 9 unauthorized break(s)` (exit 1); with both entries the same comparison exits 0."
+    },
+    {
+      "module": "pipeline-service-client",
+      "sha": "165fc8b997ce05e992384139c522382e5fdd1a66",
+      "surface": "ServiceClient.startRun and startRun$default, which gain the trailing parameter `stashes: List<String>`, and the constructor, synthetic constructor, copy and copy$default of the data class dev/rubentxu/pipeline/v2/service/ServiceRequest$StartRun, which gains the trailing property `stashes: List<String>`",
+      "change": "`run.start` gains an optional `stashes` field: the names, inside the directory the service admits for workspaces, of stash imports the new run places before it prints its receipt. The client gains the trailing parameter `stashes: List<String> = emptyList()` on startRun and the request gains the trailing property `stashes: List<String> = emptyList()`. Kotlin emits a function or a data class with the new arity and never the old descriptor: the old startRun and startRun$default, and the old <init>, synthetic <init>, copy and copy$default of StartRun, DISAPPEAR from the published ABI. Both defaults are empty in the source, so the SOURCE surface does not break; the removal is purely binary.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "THE ADDITION IS PURELY ADDITIVE IN MEANING. A start without stashes is the line it always was: the field is not written when the list is empty, and every other parameter and property keeps its meaning.",
+        "AN OLDER SERVICE IS NOT A SILENT SUCCESS. The answer echoes the names it placed, and the client reads an answer that does not echo the names it sent as unreadable: a service that ignored the field started a run without the stashes, and the caller is told.",
+        "THE DEFAULT BUYS SOURCE COMPATIBILITY AND NO BINARY ONE. A consumer that REBUILDS against this build does not name the new parameter; a consumer compiled against an earlier release does not find the startRun, startRun$default, constructors, copy or copy$default it linked. It is the same mechanism and the same acceptance as the pipeline-events entries for added trailing properties.",
+        "WHO PAYS: only code that calls startRun or constructs or copy()-s ServiceRequest.StartRun compiled against an earlier release. Within this repository the callers are the service tests and the service itself, rebuilt together with the host.",
+        "WHAT THIS ENTRY DOES NOT AUTHORISE: the removal of any other member of this artifact; a change of the meaning of any existing parameter or property; or the removal for a version this entry does not name."
+      ],
+      "removal_boundary": "ServiceClient keeps every operation it had and startRun keeps every parameter it had, in order, with stashes added last; StartRun keeps every property and accessor it had and adds stashes. Only the six old-arity members this entry names are not coming back, and it approves them only for the versions it names.",
+      "supersedes": null,
+      "applies_to_versions": [
+        "0.96.0",
+        "0.97.0",
+        "0.98.0",
+        "0.99.0",
+        "0.99.1",
+        "0.100.0",
+        "0.101.0",
+        "0.101.1",
+        "0.102.0"
+      ],
+      "authorized_removals": [
+        "dev/rubentxu/pipeline/v2/service/ServiceClient#startRun(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;Ljava/util/List;Ldev/rubentxu/pipeline/v2/service/ServiceProviderReference;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/service/ServiceAnswer;",
+        "dev/rubentxu/pipeline/v2/service/ServiceClient#startRun$default(Ldev/rubentxu/pipeline/v2/service/ServiceClient;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;Ljava/util/List;Ldev/rubentxu/pipeline/v2/service/ServiceProviderReference;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/service/ServiceAnswer;",
+        "dev/rubentxu/pipeline/v2/service/ServiceRequest$StartRun#<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;Ljava/util/List;Ldev/rubentxu/pipeline/v2/service/ServiceProviderReference;Ljava/lang/String;)V",
+        "dev/rubentxu/pipeline/v2/service/ServiceRequest$StartRun#<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;Ljava/util/List;Ldev/rubentxu/pipeline/v2/service/ServiceProviderReference;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V",
+        "dev/rubentxu/pipeline/v2/service/ServiceRequest$StartRun#copy(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;Ljava/util/List;Ldev/rubentxu/pipeline/v2/service/ServiceProviderReference;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/service/ServiceRequest$StartRun;",
+        "dev/rubentxu/pipeline/v2/service/ServiceRequest$StartRun#copy$default(Ldev/rubentxu/pipeline/v2/service/ServiceRequest$StartRun;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;Ljava/util/List;Ldev/rubentxu/pipeline/v2/service/ServiceProviderReference;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/service/ServiceRequest$StartRun;"
+      ],
+      "evidence": "THE WINDOW IS MEASURED, NOT ASSUMED: `git show <tag>:pipelinek/pipeline-service-client/api/pipeline-service-client.api` of every published release v0.96.0, v0.97.0, v0.98.0, v0.99.0, v0.99.1, v0.100.0, v0.101.0, v0.101.1 and v0.102.0 declares the old startRun$default of ServiceClient and the old copy$default of ServiceRequest$StartRun (no earlier final release does); the dump of this tree (commit 165fc8b997ce05e992384139c522382e5fdd1a66) declares the new arity only. THE COMPARATOR NAMED THE BREAKS: `:pipeline-release:publishedApiCompatibility` over the published SDK and distribution of v0.102.0 (digests verified against that release's SHA256SUMS) and the SDK of the 0.103.0 tree, with a ledger that does not carry this entry, prints `pipeline-service-client: INCOMPATIBLE - 6 break(s)` with the six keys of this entry and ends with `FATAL - 9 unauthorized break(s)` (exit 1); with both entries the same comparison exits 0."
     }
   ]
 }

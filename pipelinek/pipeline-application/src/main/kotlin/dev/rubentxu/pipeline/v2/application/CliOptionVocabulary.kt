@@ -680,6 +680,9 @@ private fun applyParameter(value: String, index: Int, state: ParseState): ApplyO
 }
 
 private object ValuedOptions {
+    // One branch per option of the closed vocabulary: splitting the branches would hide which
+    // option writes which field of the parse.
+    @Suppress("CyclomaticComplexMethod")
     fun apply(
         option: ValuedOption,
         value: String,

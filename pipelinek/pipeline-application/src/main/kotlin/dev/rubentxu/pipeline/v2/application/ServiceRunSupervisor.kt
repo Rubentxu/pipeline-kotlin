@@ -289,14 +289,17 @@ internal data class ServiceRunCommand(
      * and a child that reads the Kotlin compiler from the jar pays more than
      * a second before its run starts.
      *
-     * @param stashImports the admitted stash import directories, in order; each travels as one
-     *   `--stash-import` and none when the request carried none.
      * @param trainingArchive the file the child writes the archive to when it
      *   is the one that trains it, or null when it only reads it. The child
      *   writes to a file of its own and the supervisor renames it over the
      *   archive: a reader that finds the archive half written sees a JVM
      *   that refuses to start.
+     * @param stashImports the admitted stash import directories, in order; each travels as one
+     *   `--stash-import` and none when the request carried none.
      */
+    // Every parameter is one option of the child's argv, named and read once; grouping them
+    // would hide which option each one becomes.
+    @Suppress("LongParameterList")
     fun argvFor(
         script: Path,
         workspace: Path?,

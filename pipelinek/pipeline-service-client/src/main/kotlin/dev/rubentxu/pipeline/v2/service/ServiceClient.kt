@@ -622,6 +622,9 @@ class ServiceClient internal constructor(
      * call a short deadline will hear `timed-out` while the run starts
      * anyway, so the deadline here is the client's decision to make.
      */
+    // Every parameter is one named, defaulted field of `run.start`; a request object would be
+    // a second way to say the same start.
+    @Suppress("LongParameterList")
     fun startRun(
         script: String,
         workspace: String? = null,

@@ -1887,7 +1887,7 @@ private fun decodeStartRun(request: JsonObject, schema: String, credential: Stri
         CredentialProviderWire.Named.Malformed -> return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
         is CredentialProviderWire.Named.Present -> named.name
     }
-    val stashes = request.stashImports()
+    val stashes = StashImportWire.decode(request)
         ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
     return ServiceDecoding.Decoded(
         ServiceRequest.StartRun(
@@ -2176,20 +2176,24 @@ private fun JsonObject.parameters(): Map<String, String>? {
     return values
 }
 
-/**
- * The stash import names this line carries, or null when it carries a shape the protocol does
- * not admit: an ARRAY of non-empty texts, each no longer than a workspace name, at most
- * [ServiceProtocol.MAX_STASH_IMPORTS] of them. Whether a name resolves is the service's
- * decision, and the service refuses it by name.
- */
-private fun JsonObject.stashImports(): List<String>? {
-    val element = this["stashes"] ?: return emptyList()
-    val entries = element as? JsonArray ?: return null
-    if (entries.size > ServiceProtocol.MAX_STASH_IMPORTS) return null
-    return entries.map { entry ->
-        val name = (entry as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
-        if (name.isEmpty() || name.length > ServiceProtocol.MAX_WORKSPACE_NAME_LENGTH) return null
-        name
+/** The `stashes` field of `run.start` as the line carries it. */
+private object StashImportWire {
+
+    /**
+     * The stash import names [request] carries, or null when it carries a shape the protocol
+     * does not admit: an ARRAY of non-empty texts, each no longer than a workspace name, at
+     * most [ServiceProtocol.MAX_STASH_IMPORTS] of them. Whether a name resolves is the
+     * service's decision, and the service refuses it by name.
+     */
+    fun decode(request: JsonObject): List<String>? {
+        val element = request["stashes"] ?: return emptyList()
+        val entries = element as? JsonArray ?: return null
+        if (entries.size > ServiceProtocol.MAX_STASH_IMPORTS) return null
+        return entries.map { entry ->
+            val name = (entry as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+            if (name.isEmpty() || name.length > ServiceProtocol.MAX_WORKSPACE_NAME_LENGTH) return null
+            name
+        }
     }
 }
 

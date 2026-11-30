@@ -152,6 +152,11 @@ internal class ParseState(
      */
     val parameterValues: MutableMap<String, String> = LinkedHashMap()
     /**
+     * `--stash-import <directory>`. The stash import directories the run places in its own
+     * stash store before its first stage, in the order the operator named them.
+     */
+    val stashImports: MutableList<String> = mutableListOf()
+    /**
      * `--describe-parameters`. Print the description of the parameters the script declares
      * and do not run it.
      *
@@ -380,6 +385,9 @@ private val EXECUTION_ONLY_VALUED: List<ValuedOption> =
         // The values of the parameters are delivered to a RUN, so only a verb that runs may
         // carry them.
         ValuedOption.PARAM,
+        // A stash import is placed in the store of a RUN, so only a verb that runs may carry
+        // it. A reader that accepted it would be promising a stash it never places.
+        ValuedOption.STASH_IMPORT,
     )
 
 internal val EXECUTION_ONLY_OPTIONS: Set<String> =
@@ -530,6 +538,9 @@ private enum class ValuedOption(val token: String) {
     // The values the caller delivers for the parameters the pipeline declares. Repeating the
     // flag delivers one value per parameter.
     PARAM("--param"),
+    // A directory holding a stash the run restores with `unstash`. Repeating the flag imports
+    // one stash per directory.
+    STASH_IMPORT("--stash-import"),
     // Opt-in versioned
     // output protocol. Repeating the flag collects the tokens;
     // Main.kt validates the last-supplied id against
@@ -711,6 +722,10 @@ private object ValuedOptions {
 
         // The value of a parameter, spelled `name=value`.
         ValuedOption.PARAM -> applyParameter(value, index, state)
+
+        // A path to a stash import directory. Its content is NOT read here: the run reads it
+        // before its first stage and refuses there, naming the directory and the fact.
+        ValuedOption.STASH_IMPORT -> nonBlank(value, "--stash-import", index) { state.stashImports += value }
 
         // Collect every supplied
         // --output-protocol token in the order the operator passed them.

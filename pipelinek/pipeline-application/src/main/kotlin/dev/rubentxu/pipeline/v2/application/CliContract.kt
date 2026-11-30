@@ -205,6 +205,11 @@ data class CliFlags(
      */
     val parameters: Map<String, String> = emptyMap(),
     /**
+     * The stash import directories the run places in its own stash store before its first
+     * stage, in order. Empty means the run starts with no stash, the historical behaviour.
+     */
+    val stashImports: List<String> = emptyList(),
+    /**
      * Whether the operator asked for the DESCRIPTION of the parameters instead of a run.
      *
      * The description is a product of the compilation, and `validate` is the verb that

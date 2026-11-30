@@ -55,6 +55,8 @@ import java.util.concurrent.atomic.AtomicReference
  * @property credentialProvider the name of the credential provider session of the client whose
  *   controller holds the credentials of the run, or null when the request names none. The
  *   credentials are never in the request: the run asks for each one when a step needs it.
+ * @property stashes the names of the stash import directories the run is started with, inside
+ *   the directory the operator admitted for workspaces. The child verifies and places them.
  */
 internal data class ServiceStartRequest(
     val script: String,
@@ -76,6 +78,7 @@ internal data class ServiceStartRequest(
     val parameterContract: List<dev.rubentxu.pipeline.v2.domain.ParameterSpec> = emptyList(),
     val configurationProvider: ServiceProviderReference? = null,
     val credentialProvider: String? = null,
+    val stashes: List<String> = emptyList(),
 ) {
 
     /**
@@ -91,7 +94,7 @@ internal data class ServiceStartRequest(
         "ServiceStartRequest(script=$script, workspace=$workspace, idempotencyKey=$idempotencyKey, " +
             "credentialDigest=$credentialDigest, configuration=${configuration.size} entries, " +
             "parameters=${parameters.size} values, provider=${configurationProvider?.provider}, " +
-            "credentialProvider=$credentialProvider)"
+            "credentialProvider=$credentialProvider, stashes=$stashes)"
 }
 
 /**
@@ -141,6 +144,11 @@ internal sealed interface ServiceStartOutcome {
          * sent them has to be able to tell the two apart.
          */
         val parameters: Map<String, String> = emptyMap(),
+        /**
+         * The stash imports the run WAS STARTED WITH, by name: the echo that lets a client
+         * tell a service that placed them from one that ignored the field.
+         */
+        val stashes: List<String> = emptyList(),
     ) : ServiceStartOutcome
 
     /** The run did not start, and the refusal says why. */
@@ -281,6 +289,8 @@ internal data class ServiceRunCommand(
      * and a child that reads the Kotlin compiler from the jar pays more than
      * a second before its run starts.
      *
+     * @param stashImports the admitted stash import directories, in order; each travels as one
+     *   `--stash-import` and none when the request carried none.
      * @param trainingArchive the file the child writes the archive to when it
      *   is the one that trains it, or null when it only reads it. The child
      *   writes to a file of its own and the supervisor renames it over the
@@ -296,6 +306,7 @@ internal data class ServiceRunCommand(
         runInputs: Path? = null,
         credentialBroker: Path? = null,
         trainingArchive: Path? = null,
+        stashImports: List<Path> = emptyList(),
     ): List<String> {
         val argv = mutableListOf(javaBinary)
         // The JVM REFUSES to start when it is told to map an archive and to
@@ -330,6 +341,7 @@ internal data class ServiceRunCommand(
         runConfig?.let { argv += listOf("--run-config", it.toString()) }
         runInputs?.let { argv += listOf("--run-inputs", it.toString()) }
         credentialBroker?.let { argv += listOf("--credential-broker", it.toString()) }
+        stashImports.forEach { argv += listOf("--stash-import", it.toString()) }
         if (workspace != null) {
             argv += listOf("--workspace", workspace.toString())
         } else {
@@ -658,6 +670,7 @@ internal class ServiceRunSupervisor(
             request.parameters,
             request.configurationProvider,
             request.credentialProvider,
+            request.stashes,
         )
         val key = request.idempotencyKey?.let { registryKeyOf(request.credentialDigest, it) }
         // The correlation is chosen BEFORE the claim, because the claim is
@@ -671,6 +684,7 @@ internal class ServiceRunSupervisor(
                     claim.record,
                     configuration,
                     request.parameters,
+                    request.stashes,
                 )
 
                 is ServiceStartClaim.Conflict -> return ServiceStartOutcome.Refused(
@@ -696,6 +710,7 @@ internal class ServiceRunSupervisor(
                     claim.future,
                     configuration,
                     request.parameters,
+                    request.stashes,
                 )
 
                 is ServiceStartClaim.Refused -> return ServiceStartOutcome.Refused(
@@ -710,7 +725,7 @@ internal class ServiceRunSupervisor(
             }
         }
 
-        val admitted = admission.admit(request.script, request.workspace)
+        val admitted = admission.admit(request.script, request.workspace, request.stashes)
         if (admitted is ServiceStartAdmissionOutcome.Refused) {
             if (key != null) registry.fail(key, admitted.refusal)
             return ServiceStartOutcome.Refused(admitted.refusal)
@@ -1004,6 +1019,7 @@ internal class ServiceRunSupervisor(
             snapshots.parameters,
             lease?.directory,
             training,
+            paths.stashes,
         )
         val watcher = LaunchWatcher(supervisionDir.resolve(CHILD_LOG_NAME))
         val job = Job()
@@ -1091,7 +1107,7 @@ internal class ServiceRunSupervisor(
                 // CHILD minted.
                 supervision.launched(supervised, launched.runId)
                 if (key != null) registry.complete(key, record)
-                acceptedOf(record, configuration, delivered)
+                acceptedOf(record, configuration, delivered, paths.stashNames)
             }
 
             LaunchWatcher.Wait.Finished -> {
@@ -1689,6 +1705,7 @@ internal class ServiceRunSupervisor(
         record: ServiceStartRecord,
         configuration: RunConfiguration,
         parameters: Map<String, String>,
+        stashes: List<String>,
     ): ServiceStartOutcome.Accepted =
         ServiceStartOutcome.Accepted(
             record.runId,
@@ -1697,6 +1714,7 @@ internal class ServiceRunSupervisor(
             record.startedAtMs,
             configuration,
             parameters,
+            stashes,
         )
 
     /**
@@ -1717,12 +1735,14 @@ internal class ServiceRunSupervisor(
         future: CompletableFuture<ServiceStartRecord>,
         configuration: RunConfiguration,
         parameters: Map<String, String>,
+        stashes: List<String>,
     ): ServiceStartOutcome {
         return try {
             acceptedOf(
                 future.get(limits.startDeadlineMillis, TimeUnit.MILLISECONDS),
                 configuration,
                 parameters,
+                stashes,
             )
         } catch (failure: Exception) {
             val cause = (failure as? ExecutionException)?.cause
@@ -1896,6 +1916,7 @@ internal class ServiceRunSupervisor(
             parameters: Map<String, String> = emptyMap(),
             provider: ServiceProviderReference? = null,
             credentialProvider: String? = null,
+            stashes: List<String> = emptyList(),
         ): String {
             val base = workspace?.let { workspaceText ->
                 script.length.toString() + ":" + script + "|" +
@@ -1935,7 +1956,15 @@ internal class ServiceRunSupervisor(
             val withCredentials = credentialProvider?.let {
                 withProvider + "@k:" + it.length.toString() + ":" + it
             } ?: withProvider
-            return ServiceAuthorizations.digestOf(withCredentials)
+            // The stash imports travel in a carrier of their own, in ORDER, appended only when
+            // the request carries some: the same run with other stashes is another request, and
+            // the fingerprint of every start that carries none is unchanged.
+            val withStashes = if (stashes.isEmpty()) {
+                withCredentials
+            } else {
+                withCredentials + "@s:" + stashes.joinToString("|") { it.length.toString() + ":" + it }
+            }
+            return ServiceAuthorizations.digestOf(withStashes)
         }
 
         /** The canonical text of [provider]: the name and the keys, length-prefixed. */

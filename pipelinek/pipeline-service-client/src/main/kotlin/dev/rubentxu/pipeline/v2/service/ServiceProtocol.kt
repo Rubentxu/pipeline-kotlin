@@ -119,6 +119,15 @@ object ServiceProtocol {
     const val MAX_WORKSPACE_NAME_LENGTH: Int = 256
 
     /**
+     * The most stash imports one `run.start` may carry.
+     *
+     * Each is the name of a directory the run verifies and places before its first stage, so
+     * the bound is on work done before the start is answered. A request over it is malformed,
+     * and each name obeys [MAX_WORKSPACE_NAME_LENGTH], because it is resolved by the same rule.
+     */
+    const val MAX_STASH_IMPORTS: Int = 64
+
+    /**
      * The longest idempotency key a request may carry.
      *
      * The key is what makes a repeated request the SAME request, and it is
@@ -398,6 +407,23 @@ sealed interface ServiceRequest {
          * service's own store.
          */
         val credentialProvider: String? = null,
+        /**
+         * The stash import directories the run is started with, by NAME, in the order the
+         * run places them.
+         *
+         * Each name is resolved like [workspace]: a directory inside the directory the
+         * operator admitted for workspaces, never a path; a name that resolves to no such
+         * directory is refused as `workspace-not-admitted`, naming it. Each directory is in the
+         * published stash import format, and the RUN verifies and places it as the first
+         * generation of its stash before its launch receipt, so the start is answered only
+         * once every import is in place; an import the run refuses — a path that leaves the
+         * stash, a collision, a digest that is not the declared one — refuses the start.
+         *
+         * EMPTY means the run starts with no stash, the start that always was. A service that
+         * does not advertise `stash.import.v1` does not know the field; the answer echoes the
+         * names, so a client that sent some can tell a service that ignored them.
+         */
+        val stashes: List<String> = emptyList(),
     ) : ServiceRequest {
 
         /**
@@ -415,7 +441,7 @@ sealed interface ServiceRequest {
                 "idempotencyKey=$idempotencyKey, configuration=${configuration.size} entries, " +
                 "parameters=${parameters.size} values, " +
                 "configurationProvider=${configurationProvider?.provider}, " +
-                "credentialProvider=$credentialProvider)"
+                "credentialProvider=$credentialProvider, stashes=$stashes)"
     }
 
     /**
@@ -1861,6 +1887,8 @@ private fun decodeStartRun(request: JsonObject, schema: String, credential: Stri
         CredentialProviderWire.Named.Malformed -> return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
         is CredentialProviderWire.Named.Present -> named.name
     }
+    val stashes = request.stashImports()
+        ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
     return ServiceDecoding.Decoded(
         ServiceRequest.StartRun(
             schema = schema,
@@ -1872,6 +1900,7 @@ private fun decodeStartRun(request: JsonObject, schema: String, credential: Stri
             parameterContract = parameterContract,
             configurationProvider = configurationProvider,
             credentialProvider = credentialProvider,
+            stashes = stashes,
         ),
         credential,
     )
@@ -1934,6 +1963,9 @@ private fun JsonObjectBuilder.putStartRun(request: ServiceRequest.StartRun) {
         )
     }
     request.credentialProvider?.let { put("credentialProvider", JsonPrimitive(it)) }
+    if (request.stashes.isNotEmpty()) {
+        put("stashes", JsonArray(request.stashes.map { JsonPrimitive(it) }))
+    }
     if (request.parameterContract.isNotEmpty()) {
         put("parameterContract", ServiceCodec.encodeParameterContract(request.parameterContract))
     }
@@ -2142,6 +2174,23 @@ private fun JsonObject.parameters(): Map<String, String>? {
         values[name] = text
     }
     return values
+}
+
+/**
+ * The stash import names this line carries, or null when it carries a shape the protocol does
+ * not admit: an ARRAY of non-empty texts, each no longer than a workspace name, at most
+ * [ServiceProtocol.MAX_STASH_IMPORTS] of them. Whether a name resolves is the service's
+ * decision, and the service refuses it by name.
+ */
+private fun JsonObject.stashImports(): List<String>? {
+    val element = this["stashes"] ?: return emptyList()
+    val entries = element as? JsonArray ?: return null
+    if (entries.size > ServiceProtocol.MAX_STASH_IMPORTS) return null
+    return entries.map { entry ->
+        val name = (entry as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+        if (name.isEmpty() || name.length > ServiceProtocol.MAX_WORKSPACE_NAME_LENGTH) return null
+        name
+    }
 }
 
 /**

@@ -383,6 +383,9 @@ private fun establishVolatileIdentity(
                 java.util.UUID.randomUUID().toString().take(8),
         ),
     )
+    // The stashes the run was started with are placed before its receipt is printed: a
+    // caller that reads the receipt knows they are in place.
+    importStashesForRun(config, controlDirRoot, runId)
     // emit the RunCorrelated event and
     // the LaunchReceipt. The receipt is durable machine-readable
     // metadata, not a human message; in TEXT view it goes to

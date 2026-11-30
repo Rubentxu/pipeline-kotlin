@@ -606,6 +606,14 @@ class ServiceClient internal constructor(
      * A request with no key is a request that does not ask to be
      * repeatable.
      *
+     * ## The stash imports
+     *
+     * The [stashes] are the NAMES of stash import directories inside the directory the
+     * operator admitted for workspaces. The run verifies and places each one before it owns
+     * itself, so an answered start is a start whose `unstash` finds them. The answer echoes the
+     * names, and a difference is an [ServiceAnswer.Unreadable]: a service that does not know
+     * the field started the run without them.
+     *
      * ## The deadline
      *
      * This call waits for the run to OWN ITSELF, which is not the same as
@@ -623,6 +631,7 @@ class ServiceClient internal constructor(
         parameterContract: List<dev.rubentxu.pipeline.v2.domain.ParameterSpec> = emptyList(),
         configurationProvider: ServiceProviderReference? = null,
         credentialProvider: String? = null,
+        stashes: List<String> = emptyList(),
     ): ServiceAnswer<ServiceRunStart> =
         ask(
             ServiceRequest.StartRun(
@@ -635,6 +644,7 @@ class ServiceClient internal constructor(
                 parameterContract = parameterContract,
                 configurationProvider = configurationProvider,
                 credentialProvider = credentialProvider,
+                stashes = stashes,
             ),
         ).narrow { result ->
             val runId = result.string("runId")
@@ -657,6 +667,11 @@ class ServiceClient internal constructor(
                 return@narrow ServiceAnswer.Unreadable(
                     "the answer carries parameter values that are not the ones that were sent " +
                         "(run $runId)",
+                )
+            }
+            if (result.stashImports() != stashes) {
+                return@narrow ServiceAnswer.Unreadable(
+                    "the answer carries stash imports that are not the ones that were sent (run $runId)",
                 )
             }
             ServiceAnswer.Answered(
@@ -1351,6 +1366,17 @@ private fun JsonObject.parameters(): Map<String, String>? {
         values[name] = text
     }
     return values
+}
+
+/**
+ * The stash import names the answer carries, or null when it carries ones that cannot be read.
+ * An ABSENT field is NO names, so a service that does not know the field is told apart from one
+ * that placed the imports.
+ */
+private fun JsonObject.stashImports(): List<String>? {
+    val element = this["stashes"] ?: return emptyList()
+    val entries = element as? JsonArray ?: return null
+    return entries.map { entry -> (entry as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null }
 }
 
 /** The text [key] holds, or null when it holds a null, nothing, or something that is not a primitive. */

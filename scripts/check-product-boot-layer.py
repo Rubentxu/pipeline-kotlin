@@ -595,6 +595,10 @@ DECLARED_TREE_BOOT_CHECKS = {
         "the rows that deliver parameters to a run and check that the step "
         "reads the effective value"
     ),
+    "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/StashImportIntegrationTest.kt": (
+        "the rows that hand a stash to a new run through the service and check "
+        "that the child placed it before its receipt and the run's unstash reads it"
+    ),
     "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/SupervisedRunEndIntegrationTest.kt": (
         "the row where the watchdog kills the child of a run and the run has "
         "to END with a terminal that says why: a run whose writer is gone "

@@ -303,23 +303,32 @@ class StashGenerationImportLawTest {
     }
 
     @Test
-    fun `a source that is a link leaving the import is refused`() {
+    fun `a source reached through a link leaving the import is refused, wherever the link sits`() {
         val outside = Files.writeString(tempDir.resolve("secret.txt"), "secret")
-        val importDir = tempDir.resolve("linked")
-        Files.createDirectories(importDir.resolve("files/sub"))
-        Files.createSymbolicLink(importDir.resolve("files/sub/a.txt"), outside)
-        Files.writeString(
-            importDir.resolve(StashImportManifest.MANIFEST_FILE_NAME),
-            StashImportManifest(
-                "linked",
-                listOf(StashImportEntry("sub/a.txt", Sha256.ofBytes("secret".toByteArray()), 6L)),
-            ).toJson(),
-        )
+        val outsideTree = Files.createDirectories(tempDir.resolve("elsewhere/deep"))
+        Files.writeString(outsideTree.resolve("a.txt"), "secret")
 
-        val refused = refusedOf(StashImporter(controlRoot, "run-b").import(listOf(importDir)))
+        val fileLink = tempDir.resolve("file-link")
+        Files.createDirectories(fileLink.resolve("files/sub"))
+        Files.createSymbolicLink(fileLink.resolve("files/sub/a.txt"), outside)
+        val ancestorLink = tempDir.resolve("ancestor-link")
+        Files.createDirectories(ancestorLink.resolve("files"))
+        Files.createSymbolicLink(ancestorLink.resolve("files/sub"), outsideTree.parent)
 
-        assertEquals(StashImportRefusalKind.INVALID, refused.kind)
-        assertFalse(Files.exists(nameDirOf("run-b", "linked")))
+        for ((importDir, relPath) in listOf(fileLink to "sub/a.txt", ancestorLink to "sub/deep/a.txt")) {
+            Files.writeString(
+                importDir.resolve(StashImportManifest.MANIFEST_FILE_NAME),
+                StashImportManifest(
+                    "linked",
+                    listOf(StashImportEntry(relPath, Sha256.ofBytes("secret".toByteArray()), 6L)),
+                ).toJson(),
+            )
+
+            val refused = refusedOf(StashImporter(controlRoot, "run-b").import(listOf(importDir)))
+
+            assertEquals(StashImportRefusalKind.INVALID, refused.kind, relPath)
+            assertFalse(Files.exists(nameDirOf("run-b", "linked")), relPath)
+        }
     }
 
     @Test

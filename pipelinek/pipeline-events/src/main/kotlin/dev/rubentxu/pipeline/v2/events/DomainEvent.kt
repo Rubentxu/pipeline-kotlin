@@ -1330,6 +1330,8 @@ data class StepAdmissionObserved(
 }
 
 /**
+ * A stash was captured: the run-scoped store holds a new, complete generation of [name].
+ *
  * Emitted when `core.stash` successfully copies workspace files into the
  * run-scoped stash directory.
  * ONE event per call (not per file) — journal hygiene
@@ -1341,6 +1343,12 @@ data class StepAdmissionObserved(
  * @param stageName Stage that produced the stash (origin)
  * @param name Logical stash name (re-used by `core.unstash` consumers)
  * @param files Stashed entries (sha256 + size)
+ * @param generation The generation this capture published under [name] in [runId]: `1` for
+ *   the first stash of the name, one more for every restash. Together with [runId] and [name]
+ *   it is the identity a consumer hands to the published stash read port to read these exact
+ *   bytes back. `null` means the producer did not state it — an event recorded by a build
+ *   that predates the field — and a consumer must not guess it from the store: the absence
+ *   is read as absence, never as `1`.
 */
 @Serializable
 @SerialName("StashCreated")
@@ -1353,6 +1361,7 @@ data class StashCreated(
     val stageName: String,
     val name: String,
     val files: List<StashedEntry>,
+    val generation: Int? = null,
 ) : DomainEvent {
     override val kind: String get() = "StashCreated"
     override fun withSequence(sequence: Long): StashCreated = copy(sequence = sequence)

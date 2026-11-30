@@ -188,6 +188,7 @@ internal object CliExecutionParser {
                 runInputsPath = state.runInputsPath,
                 credentialBrokerPath = state.credentialBrokerPath,
                 parameters = state.parameterValues.toMap(),
+                stashImports = state.stashImports.toList(),
                 describeParameters = state.describeParameters,
                 parameterManifest = state.parameterManifest,
                 view = state.view,
@@ -221,6 +222,8 @@ internal object CliExecutionParser {
             CliError.OptionBelongsToVerb("--credential-broker", "run", CREDENTIAL_BROKER_BELONGS_TO_RUN)
         state.parameterValues.isNotEmpty() && command == CliCommand.VALIDATE ->
             CliError.OptionBelongsToVerb("--param", "run", PARAM_BELONGS_TO_RUN)
+        state.stashImports.isNotEmpty() && command == CliCommand.VALIDATE ->
+            CliError.OptionBelongsToVerb("--stash-import", "run", STASH_IMPORT_BELONGS_TO_RUN)
         state.compileOnly && command == CliCommand.RUN ->
             CliError.OptionBelongsToVerb("--compile-only", "validate", COMPILE_ONLY_BELONGS_TO_VALIDATE)
         state.describeParameters && command == CliCommand.RUN ->
@@ -289,6 +292,10 @@ internal object CliExecutionParser {
      */
     private const val PARAM_BELONGS_TO_RUN =
         "'validate' compiles a script and runs no step, so it has no parameters to deliver."
+
+    /** Why `--stash-import` is refused by the verb that never runs anything: it has no stash store. */
+    private const val STASH_IMPORT_BELONGS_TO_RUN =
+        "'validate' compiles a script and runs no step, so it has no stash to restore."
 
     /** Why `--compile-only` is refused by the verb that runs the author's body. */
     private const val COMPILE_ONLY_BELONGS_TO_VALIDATE =

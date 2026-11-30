@@ -217,7 +217,9 @@ repositories {
 // can be tagged v0.101.0-rcN.
 // The 0.101.1 train opens here (ProductVersion 0.101.1) and its candidates
 // can be tagged v0.101.1-rcN.
-version = "0.101.1"
+// The 0.102.0 train opens here (ProductVersion 0.102.0) and its candidates
+// can be tagged v0.102.0-rcN.
+version = "0.102.0"
 
 // Single-version provider. The root project.version is the SOLE authority
 // for every subproject's publication version and for the jar manifest Implementation-Version

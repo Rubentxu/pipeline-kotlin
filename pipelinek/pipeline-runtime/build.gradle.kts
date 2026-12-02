@@ -7,6 +7,13 @@ plugins {
 
 pitest {
     junit5PluginVersion = "1.2.1"
+    // The capture adapter is the third seam of this module: its capture
+    // law is that the bytes an emitted receipt names stay retrievable and
+    // untouched — the digest-addressed write-once securing, the visible
+    // copy and the read-back that mints the receipt are the decisions that
+    // hold it, and a lane that mutated one of them would leave the others
+    // unmeasured.
+    //
     // The type that HOLDS the rules, and the companion that APPLIES them:
     // the two halves of the same subject, and a lane that mutated one of
     // them would leave the other unmeasured.
@@ -28,13 +35,31 @@ pitest {
     // compares the declaration with the payload the codec really encodes runs
     // in this lane, so a mutant of the declaration is a RED lane and not a
     // survivor that nobody read.
+    //
+    // The receipt and the identity vocabulary it carries are the fourth seam:
+    // a receipt promises an identity for every capture — a minted capture id
+    // independent of name, path and bytes, a digest identity for the bytes,
+    // and a visible name that describes and never identifies — and the guard
+    // clauses of those types ARE that promise. A lane that mutated the
+    // vocabulary would let a name-shaped value pass as content identity, so
+    // the vocabulary and the receipt are named targets with the tests that
+    // refuse the wrong shapes.
     targetClasses = listOf(
+        "dev.rubentxu.pipeline.v2.runtime.ArchiveArtifactsOperationsAdapter*",
+        "dev.rubentxu.pipeline.v2.runtime.CaptureReceipt",
+        "dev.rubentxu.pipeline.v2.runtime.ArtifactId",
+        "dev.rubentxu.pipeline.v2.runtime.ArtifactName",
+        "dev.rubentxu.pipeline.v2.runtime.BlobId",
+        "dev.rubentxu.pipeline.v2.runtime.CustodyReceipt",
+        "dev.rubentxu.pipeline.v2.runtime.TransferTicket",
         "dev.rubentxu.pipeline.v2.runtime.RunConfiguration*",
         "dev.rubentxu.pipeline.v2.runtime.CoreParamStep*",
         "dev.rubentxu.pipeline.v2.runtime.ParamInput",
         "dev.rubentxu.pipeline.v2.runtime.ParamOutput*",
     )
     targetTests = listOf(
+        "dev.rubentxu.pipeline.v2.runtime.ArchiveArtifactsOperationsAdapterTest",
+        "dev.rubentxu.pipeline.v2.runtime.CaptureReceiptIdentityTest",
         "dev.rubentxu.pipeline.v2.runtime.RunConfigurationTest",
         "dev.rubentxu.pipeline.v2.runtime.CoreParamStepTest",
         "dev.rubentxu.pipeline.v2.runtime.CoreStepInputSchemaTest",
@@ -107,6 +132,9 @@ dependencies {
     implementation(project(":pipeline-step-sdk:runtime"))
     implementation(project(":pipeline-step-sdk:files"))
     implementation(project(":pipeline-step-sdk:scm-git"))
+    // `core.junit.publishReports` verifies reports through the certified JUnit parser the
+    // junit module owns; the runtime consumes that reading rather than redefining it.
+    implementation(project(":pipeline-step-sdk:junit"))
     // The credential scope the engine admits and leases.
     implementation(project(":pipeline-credentials-api"))
     // `api`, not `implementation`: [CredentialScopeFailure.SecretNotMaskable] is part of this

@@ -463,7 +463,7 @@ core.sh
   deprecation   (none)
 ```
 
-The payload schema is the one the step's codec declares: 31 of the 33 core steps declare an input schema —only `core.agent` and `core.when` declare none— and nine entries declare a schema of the output, the eight of `core-utils` and `http.request`. A step that declares no schema publishes none, and its card says `(none)`.
+The payload schema is the one the step's codec declares: 32 of the 34 core steps declare an input schema —only `core.agent` and `core.when` declare none— and nine entries declare a schema of the output, the eight of `core-utils` and `http.request`. A step that declares no schema publishes none, and its card says `(none)`.
 
 The table of equivalences with Jenkins is NOT written here, and that is the point: it lives in the catalogue, which is built from the code —every step declares its equivalent and its divergence in the descriptor that describes it, and the catalogue reads them. A table written in a document is a second authority for a fact the code already owns, and it drifts the first time a step is added. This README names the verbs that read it (`pipelinek steps` for the index, `pipelinek describe` for the card of one entry, `pipelinek migrate` for what it offers for a step of Jenkins) and the document that carries it; the readable table is generated from that same code for the web.
 
@@ -1028,6 +1028,18 @@ fun StageScope.uppercase(text: String) {
 **For agents.** A pipeline is a typed, readable artifact, and every run leaves a machine-readable trail: typed events, a resumable cursor, and a durable journal. An agent can read a run, decide what to do next, and be refused with a precise reason when the answer is not there.
 
 **For platform teams.** One binary, no daemon that starts itself, no controller, no remote state. The runtime is designed to be embedded: a plugin declares the capabilities it needs, and the engine refuses anything it did not declare. The network is behind a capability — a plugin that wants to reach it declares `network.egress`, and a step that wants it must have declared it.
+
+---
+
+## Offline automation tooling (source tree)
+
+The repository now includes small, dependency-free local adapters in `scripts/`:
+
+- [DSL signature index](docs/local-automation.md#1-índice-de-firmas-dsl): source-derived Kotlin signatures, receivers and KDoc, cross-referenced with `pipelinek steps --json` without inventing one-to-one runtime bindings.
+- [Local performance reports](docs/local-automation.md#3-datos-locales-de-tiempo-y-recursos): typed events → private per-run JSON, per-stage/step timings, pre-run CPU/memory/disk/cgroup snapshot, and an offline static HTML trend dashboard.
+- [Crash-safe local continuation](docs/local-automation.md#5-reanudación-local-tras-reinicio-caída-del-proceso-o-pérdida-de-alimentación): the installed distribution includes a universal `tools/pipelinek-run-with-metrics.py` with `--status`, `--resume` and `--resume-or-new`. Its private journal and OS lock survive process crashes; PipelineK's native durable cursor, leases and replay policy decide whether effects can actually resume. No re-execution of an uncertain external effect is promised.
+
+The helper scripts are distributed under `tools/`, not required by the JVM CLI. The `pipelinek dsl index` and `pipelinek dsl describe <symbol>` verbs query the packaged core Kotlin signature index; `pipelinek steps --json` remains authoritative for installed runtime/plugin capabilities. No GitHub Actions or hosted telemetry is required. Run `python3 scripts/test_pipelinek_automation_tools.py`, `python3 scripts/test_pipelinek_resume_state.py` and `python3 scripts/test_pipelinek_metrics_runner.py` to exercise the local behavioral checks. The authoritative pipeline engine, `inspect --profile` and build/test policy are unchanged.
 
 ---
 

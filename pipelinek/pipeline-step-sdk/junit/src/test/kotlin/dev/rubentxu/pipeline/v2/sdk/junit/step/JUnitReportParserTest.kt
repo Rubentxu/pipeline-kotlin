@@ -33,6 +33,285 @@ import java.io.ByteArrayInputStream
  */
 class JUnitReportParserTest {
 
+    private data class SmallSuite(
+        val tests: Int? = null,
+        val failures: Int? = null,
+        val errors: Int? = null,
+        val skipped: Int? = null,
+        val cases: List<Int> = emptyList(),
+        val children: List<SmallSuite> = emptyList(),
+    )
+
+    // Four disjoint outcomes: success, failure, error, skipped. Enumerate concrete
+    // assignments rather than reproducing the production bounds calculation.
+    private fun possibilities(suite: SmallSuite): Set<List<Int>> {
+        var detail = setOf(List(4) { outcome -> suite.cases.count { it == outcome } })
+        for (child in suite.children) {
+            detail = detail.flatMap { left ->
+                possibilities(child).map { right -> left.indices.map { left[it] + right[it] } }
+            }.toSet()
+        }
+        return detail.flatMap { observed ->
+            val observedCount = observed.sum()
+            val total = suite.tests ?: observedCount
+            if (total < observedCount) return@flatMap emptyList()
+            require(total <= 3) { "small oracle only" }
+            fun assignments(remaining: Int): List<List<Int>> = if (remaining == 0) {
+                listOf(List(4) { 0 })
+            } else {
+                assignments(remaining - 1).flatMap { vector ->
+                    (0..3).map { outcome -> vector.indices.map { vector[it] + if (it == outcome) 1 else 0 } }
+                }
+            }
+            assignments(total - observedCount).map { extra -> observed.indices.map { observed[it] + extra[it] } }
+                .filter { vector ->
+                    (suite.failures == null || suite.failures == vector[1]) &&
+                        (suite.errors == null || suite.errors == vector[2]) &&
+                        (suite.skipped == null || suite.skipped == vector[3])
+                }
+        }.toSet()
+    }
+
+    @Test
+    fun `small independent oracle enumerates partial trees and unknown outcomes`() {
+        val unknown = SmallSuite(tests = 1)
+        assertEquals(4, possibilities(unknown).size)
+        assertEquals(setOf(listOf(0, 1, 0, 0)), possibilities(SmallSuite(cases = listOf(1))))
+        assertTrue(possibilities(SmallSuite(failures = 1, cases = listOf(0))).isEmpty())
+        assertEquals(
+            setOf(listOf(1, 1, 0, 0)),
+            possibilities(SmallSuite(tests = 2, failures = 1, errors = 0, skipped = 0, cases = listOf(0))),
+        )
+        val children = listOf(SmallSuite(tests = 1, failures = 0, errors = 0), unknown)
+        val parent = SmallSuite(tests = 2, failures = 1, errors = 1, skipped = 0, children = children)
+        assertTrue(possibilities(parent).isEmpty())
+        assertEquals(setOf(listOf(1, 1, 0, 0)), possibilities(parent.copy(errors = 0)))
+        assertEquals(
+            setOf(listOf(0, 1, 0, 0)),
+            possibilities(SmallSuite(children = listOf(SmallSuite(cases = listOf(1))))),
+        )
+    }
+
+    @Test
+    fun `small trees agree with the independent assignment oracle`() {
+        val declarations = listOf(
+            SmallSuite(tests = 1),
+            SmallSuite(tests = 1, failures = 0, errors = 0),
+            SmallSuite(tests = 1, failures = 1),
+            SmallSuite(tests = 1, errors = 1),
+            SmallSuite(tests = 1, skipped = 1),
+        )
+        fun xml(suite: SmallSuite): String {
+            val attributes = listOf(
+                "tests" to suite.tests, "failures" to suite.failures,
+                "errors" to suite.errors, "skipped" to suite.skipped,
+            ).mapNotNull { (name, value) -> value?.let { " $name=\"$it\"" } }.joinToString("")
+            val cases = suite.cases.joinToString("") { outcome ->
+                val content = when (outcome) {
+                    0 -> ""
+                    1 -> "<failure/>"
+                    2 -> "<error/>"
+                    3 -> "<skipped/>"
+                    else -> error("unknown outcome")
+                }
+                "<testcase>$content</testcase>"
+            }
+            return "<testsuite$attributes>$cases${suite.children.joinToString("") { xml(it) }}</testsuite>"
+        }
+        val disagreements = mutableListOf<String>()
+        val shapes = declarations.flatMap { left -> declarations.map { right -> listOf(left, right) } } + listOf(
+            listOf(SmallSuite(cases = listOf(0)), SmallSuite(tests = 1)),
+            listOf(SmallSuite(children = listOf(SmallSuite(cases = listOf(1)))), SmallSuite(tests = 1)),
+            listOf(SmallSuite(tests = 2, cases = listOf(0))),
+            listOf(SmallSuite(children = listOf(SmallSuite(tests = 1, failures = 0, errors = 0), SmallSuite(tests = 1)))),
+        )
+        for (children in shapes) {
+            for (first in 0..3) for (second in 0..3) {
+                val outcomes = listOf(first, second)
+                val parent = SmallSuite(
+                    tests = 2, failures = outcomes.count { it == 1 }, errors = outcomes.count { it == 2 },
+                    skipped = outcomes.count { it == 3 }, children = children,
+                )
+                val report = xml(parent)
+                val expected = possibilities(parent)
+                val summary = try { parse(report) } catch (_: JUnitReportParseException) { null }
+                if ((summary != null) != expected.isNotEmpty()) {
+                    disagreements.add("expected feasible=${expected.isNotEmpty()} $report")
+                } else if (summary != null) {
+                    val vector = listOf(summary.successful, summary.failures, summary.errors, summary.skipped)
+                    if (vector !in expected || summary.tests != vector.sum()) {
+                        disagreements.add("published=$vector expected=$expected $report")
+                    }
+                }
+            }
+        }
+        assertTrue(disagreements.isEmpty(), "${disagreements.size} disagreements; first: ${disagreements.firstOrNull()}")
+    }
+
+    @Test
+    fun `missing outcome remains unknown even when other declarations exhaust the total`() {
+        // The current contract requires an explicit or detail-derived outcome,
+        // rather than inferring an omitted attribute from arithmetic alone.
+        val unknown = "<testsuite tests=\"1\" failures=\"1\" errors=\"0\"/>"
+        assertThrows(JUnitReportParseException::class.java) { parse(unknown) }
+        val complete = parse("<testsuite tests=\"1\" failures=\"1\" errors=\"0\" skipped=\"0\"/>")
+        assertEquals(listOf(0, 1, 0, 0), listOf(complete.successful, complete.failures, complete.errors, complete.skipped))
+        val fromDetail = parse("<testsuite tests=\"1\" failures=\"1\" errors=\"0\"><testcase><failure/></testcase></testsuite>")
+        assertEquals(listOf(0, 1, 0, 0), listOf(fromDetail.successful, fromDetail.failures, fromDetail.errors, fromDetail.skipped))
+    }
+
+    @Test
+    fun `subset bounds handle maximum counters without integer wraparound`() {
+        val max = Int.MAX_VALUE
+        val result = parse("<testsuite tests=\"$max\" failures=\"$max\" errors=\"0\" skipped=\"0\"/>")
+        assertEquals(max, result.failures)
+        assertEquals(0, result.successful)
+        assertThrows(JUnitReportParseException::class.java) {
+            parse("<testsuites><testsuite tests=\"$max\"/><testsuite tests=\"1\"/></testsuites>")
+        }
+    }
+
+    @Test
+    fun `failure policy preserves the parsed summary`() {
+        val summary = parse("<testsuite><testcase><failure/></testcase></testsuite>")
+        val strict = junitResultsOutcome(summary, true)
+        val informational = junitResultsOutcome(summary, false)
+        assertTrue(strict.outcome is dev.rubentxu.pipeline.v2.domain.StepOutcome.Failure)
+        assertTrue(informational.outcome is dev.rubentxu.pipeline.v2.domain.StepOutcome.Success)
+        assertEquals(summary, strict.summary)
+        assertEquals(summary, informational.summary)
+    }
+
+
+    @Test
+    fun `different outcomes cannot occupy the same unknown testcase`() {
+        val children = "<testsuite tests=\"1\" failures=\"0\" errors=\"0\"/><testsuite tests=\"1\"/>"
+        val valid = parse("<testsuite tests=\"2\" failures=\"1\" errors=\"0\" skipped=\"0\">$children</testsuite>")
+        assertEquals(1, valid.failures)
+        assertThrows(JUnitReportParseException::class.java) {
+            parse("<testsuite tests=\"2\" failures=\"1\" errors=\"1\" skipped=\"0\">$children</testsuite>")
+        }
+    }
+
+    @Test
+    fun `multiple children bound each outcome without guessing unknown counts`() {
+        for (axis in listOf("failures", "errors", "skipped")) {
+            val children = "<testsuite tests=\"1\" $axis=\"0\"/><testsuite tests=\"1\"/>"
+            val invalid = "<testsuite tests=\"2\" $axis=\"2\">$children</testsuite>"
+            val failure = assertThrows(JUnitReportParseException::class.java) { parse(invalid) }
+            assertTrue(failure.message!!.contains(axis))
+            val counts = listOf("failures", "errors", "skipped").joinToString(" ") { name ->
+                "$name=\"${if (name == axis) 1 else 0}\""
+            }
+            val valid = "<testsuite tests=\"2\" $counts>$children</testsuite>"
+            assertEquals(2, parse(valid).tests)
+            val nested = "<testsuites tests=\"2\" $counts><testsuite tests=\"2\">$children</testsuite></testsuites>"
+            assertEquals(2, parse(nested).tests)
+            val invalidCounts = listOf("failures", "errors", "skipped").joinToString(" ") { name ->
+                "$name=\"${if (name == axis) 2 else 0}\""
+            }
+            val nestedImpossible = "<testsuites tests=\"2\" $invalidCounts><testsuite tests=\"2\">$children</testsuite></testsuites>"
+            val nestedFailure = assertThrows(JUnitReportParseException::class.java) { parse(nestedImpossible) }
+            assertTrue(nestedFailure.message!!.contains(axis))
+        }
+    }
+
+    @Test
+    fun `complete nested detail agrees on each known outcome axis`() {
+        val child = "<testsuite tests=\"1\" failures=\"0\"/>"
+        val contradictory = "<testsuite tests=\"1\" failures=\"1\" errors=\"0\" skipped=\"0\">$child</testsuite>"
+        val failure = assertThrows(JUnitReportParseException::class.java) { parse(contradictory) }
+        assertTrue(failure.message!!.contains("failures"))
+        for (axis in listOf("errors", "skipped")) {
+            val xml = "<testsuite tests=\"1\" failures=\"0\" $axis=\"1\"><testsuite tests=\"1\" $axis=\"0\"/></testsuite>"
+            val mismatch = assertThrows(JUnitReportParseException::class.java) { parse(xml) }
+            assertTrue(mismatch.message!!.contains(axis))
+        }
+        val partial = parse("<testsuite tests=\"2\" failures=\"1\" errors=\"0\" skipped=\"0\">$child</testsuite>")
+        assertEquals(1, partial.failures)
+        val unknown = parse("<testsuite tests=\"1\" failures=\"1\" errors=\"0\" skipped=\"0\"><testsuite tests=\"1\"/></testsuite>")
+        assertEquals(1, unknown.failures)
+    }
+
+    @Test
+    fun `unknown summary outcomes are refused unless an ancestor supplies them`() {
+        val unknown = assertThrows(JUnitReportParseException::class.java) { parse("<testsuite tests=\"1\"/>") }
+        assertTrue(unknown.message!!.contains("unknown"))
+        val complete = parse("<testsuite tests=\"1\" failures=\"0\" errors=\"0\" skipped=\"0\"><testsuite tests=\"1\"/></testsuite>")
+        assertEquals(1, complete.successful)
+    }
+
+    @Test
+    fun `nested summaries must fit their parents outcome totals`() {
+        val child = "<testsuite tests=\"1\" failures=\"0\" errors=\"0\" skipped=\"0\"/>"
+        val valid = parse("<testsuite tests=\"2\" failures=\"1\" errors=\"0\" skipped=\"0\">$child</testsuite>")
+        assertEquals(1, valid.successful)
+        val unknown = parse("<testsuite tests=\"2\" failures=\"1\" errors=\"0\" skipped=\"0\"><testsuite tests=\"2\"/></testsuite>")
+        assertEquals(1, unknown.failures)
+        assertEquals(1, unknown.successful)
+        val error = assertThrows(JUnitReportParseException::class.java) {
+            parse("<testsuite tests=\"2\" failures=\"2\">$child</testsuite>")
+        }
+        assertTrue(error.message!!.contains("successful"))
+        assertTrue(error.message!!.contains(reportPath))
+        assertThrows(JUnitReportParseException::class.java) {
+            parse("<testsuites><testsuite tests=\"2147483647\"/><testsuite tests=\"1\"/></testsuites>")
+        }
+    }
+
+    @Test
+    fun `partial testcase outcomes fit within declared totals`() {
+        val valid = listOf(
+            "<testsuite tests=\"2\" failures=\"1\" errors=\"0\" skipped=\"0\"><testcase/></testsuite>",
+            "<testsuite tests=\"3\" failures=\"1\" errors=\"0\" skipped=\"0\"><testsuite><testcase/></testsuite></testsuite>",
+            "<testsuites tests=\"2\" failures=\"1\" errors=\"0\" skipped=\"0\"><testsuite><testcase/></testsuite></testsuites>",
+        )
+        valid.forEach { assertEquals(1, parse(it).failed, it) }
+        val invalid = listOf(
+            "<testsuite tests=\"2\" failures=\"2\"><testcase/></testsuite>",
+            "<testsuite tests=\"3\" failures=\"2\" errors=\"1\"><testsuite><testcase/></testsuite></testsuite>",
+            "<testsuites tests=\"2\" skipped=\"2\"><testsuite><testcase/></testsuite></testsuites>",
+        )
+        invalid.forEach { xml ->
+            val error = assertThrows(JUnitReportParseException::class.java, { parse(xml) }, xml)
+            assertTrue(error.message!!.contains("successful testcases"), error.message)
+            assertTrue(error.message!!.contains(reportPath), error.message)
+        }
+    }
+
+    @Test
+    fun `reports reconcile declarations and testcase outcomes without overflowing`() {
+        val valid = listOf(
+            "<testsuite tests=\"1\"><testcase/></testsuite>" to 0,
+            "<testsuite><testcase><failure/></testcase></testsuite>" to 1,
+            "<testsuites tests=\"2\" failures=\"1\" errors=\"0\" skipped=\"0\"/>" to 1,
+            "<testsuite><testsuite><testcase><error/></testcase></testsuite></testsuite>" to 1,
+        )
+        valid.forEach { (xml, failed) -> assertEquals(failed, parse(xml).failed, xml) }
+        val invalid = listOf(
+            "<testsuite failures=\"1\"><testcase/></testsuite>",
+            "<testsuite tests=\"1\" failures=\"1\"><testcase/></testsuite>",
+            "<testsuites tests=\"1\" failures=\"1\"><testsuite><testcase/></testsuite></testsuites>",
+            "<testsuite tests=\"1\" errors=\"1\"><testsuite><testcase/></testsuite></testsuite>",
+            "<testsuite tests=\"1\" skipped=\"1\"><testcase/></testsuite>",
+            "<testsuite tests=\"1\" failures=\"2\"/>",
+            "<testsuite tests=\"1\" failures=\"0\"><testcase><failure/></testcase></testsuite>",
+            "<testsuite failures=\"1\"><testsuite tests=\"2\" failures=\"2\"/></testsuite>",
+            "<testsuites tests=\"0\"><testsuite tests=\"1\"/></testsuites>",
+            "<testsuites><testsuite tests=\"2147483647\"/><testsuite tests=\"2147483647\"/><testsuite tests=\"3\"/></testsuites>",
+            "<testsuite tests=\"2147483647\" failures=\"2147483647\" errors=\"1\"/>",
+            "<testsuite><error/></testsuite>",
+            "<testsuite><testcase><failure/><error/></testcase></testsuite>",
+        )
+        invalid.forEach { xml -> assertThrows(JUnitReportParseException::class.java, { parse(xml) }, xml) }
+        val contradiction = assertThrows(JUnitReportParseException::class.java) {
+            parse("<testsuites tests=\"1\" failures=\"1\"><testsuite><testcase/></testsuite></testsuites>")
+        }
+        assertTrue(contradiction.message!!.contains("failures contradict complete testcases"))
+        assertTrue(contradiction.message!!.contains(reportPath))
+    }
+
+
     private val reportPath = "/workspace/target/surefire-reports/TEST-suite.xml"
 
     /** The counter attribute the refusals name. */
@@ -220,20 +499,17 @@ class JUnitReportParserTest {
 
     @Test
     fun `a suite takes what it declares and what its nested suites leave out`() {
-        // Per axis: the parent's own declaration wins, and where the parent
-        // declares nothing the nested suites fill it in. The parent declares
-        // one failure and the nested suite declares two — the nested suite does
-        // not add its failures to the parent's, it is part of the parent's run.
+        // Missing axes are filled by nested suites without counting them twice.
         val summary = parse(
             """
-            <testsuite name="parent" failures="1">
+            <testsuite name="parent" failures="2" errors="0" skipped="0">
               <testsuite name="child" tests="2" failures="2" time="0.5"/>
             </testsuite>
             """.trimIndent(),
         )
 
         assertEquals(2, summary.tests)
-        assertEquals(1, summary.failures)
+        assertEquals(2, summary.failures)
         assertEquals(0, summary.errors)
         assertEquals(0.5, summary.durationSeconds)
     }
@@ -343,11 +619,9 @@ class JUnitReportParserTest {
         // is not a count of zero, it is the absence of a count. The parser
         // reads it as the absence, and the axis it leaves open is filled by
         // whatever the rest of the document declares.
-        val summary = parse(
-            """<testsuite name="suite" tests="" failures="1" errors="0" skipped="0" time="1.0"/>""",
-        )
-
-        assertEquals(0, summary.tests)
-        assertEquals(1, summary.failures)
+        val failure = assertThrows(JUnitReportParseException::class.java) {
+            parse("""<testsuite name="suite" tests="" failures="1" errors="0" skipped="0" time="1.0"/>""")
+        }
+        assertTrue(failure.message!!.contains("exceed tests"))
     }
 }

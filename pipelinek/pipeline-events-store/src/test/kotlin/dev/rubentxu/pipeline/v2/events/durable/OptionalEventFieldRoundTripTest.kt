@@ -53,6 +53,35 @@ import java.time.Instant
  */
 class OptionalEventFieldRoundTripTest {
 
+    @Test
+    fun `archive publication metadata round trips and old rows stay readable`() {
+        val publication = dev.rubentxu.pipeline.v2.events.ArtifactPublication(
+            version = 1, publicationId = "publication-1", operationId = "operation-1", classification = "junit",
+        )
+        val event = dev.rubentxu.pipeline.v2.events.ArtifactArchived(
+            "publication-1", "run-1", 1, Instant.EPOCH, emptyList(), publication,
+        )
+        val wire = EventJsonCodec.encodeEvent(event)
+        assertEquals(EventDecodeOutcome.Decoded(event), EventJsonCodec.decode(wire))
+        val old = dev.rubentxu.pipeline.v2.events.ArtifactArchived(
+            "publication-1", "run-1", 1, Instant.EPOCH, emptyList(),
+        )
+        assertEquals(EventDecodeOutcome.Decoded(old), EventJsonCodec.decode(EventJsonCodec.encodeEvent(old)))
+        val legacyReader = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val legacy = legacyReader.decodeFromString<LegacyArchive>(wire)
+        assertEquals("publication-1", legacy.eventId)
+        assertEquals(emptyList<String>(), legacy.files)
+    }
+
+    @kotlinx.serialization.Serializable
+    private data class LegacyArchive(
+        val eventId: String,
+        val runId: String,
+        val sequence: Long,
+        val occurredAt: String,
+        val files: List<String>,
+    )
+
     /**
      * One optional field of the contract: the name the contract gives it, and the event with
      * the field absent and with it present.

@@ -611,6 +611,7 @@ class RuntimeCapabilityAccess internal constructor(
             // The archive source follows the shared location, so a
             // `dir(...)` scope narrows what the pattern can match.
             executionLocation = executionLocationFor(context),
+            operationId = context.opId.format(),
         )
         builder[ARTIFACT_ARCHIVE_OPERATIONS_CAPABILITY] = CapabilitySlot.of(archiveOps)
         // Stash/unstash capability. Same anchor as

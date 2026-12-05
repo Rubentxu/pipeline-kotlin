@@ -887,6 +887,20 @@ data class FileExistsChecked(
  * @param occurredAt Timestamp
  * @param files List of archived artifact entries
 */
+/**
+ * Identifies one publication without changing file identity or access rights.
+ * Version 1 classifies captures as `artifact` or `junit`. Unknown versions or values
+ * must not be interpreted as a known classification; absent operation or attempt is unknown.
+ */
+@Serializable
+data class ArtifactPublication(
+    val version: Int,
+    val publicationId: String,
+    val operationId: String? = null,
+    val attempt: Int? = null,
+    val classification: String,
+)
+
 @Serializable
 @SerialName("ArtifactArchived")
 data class ArtifactArchived(
@@ -896,7 +910,32 @@ data class ArtifactArchived(
     @Serializable(with = InstantWireSerializer::class)
     override val occurredAt: Instant,
     val files: List<ArtifactEntry>,
+    val publication: ArtifactPublication? = null,
 ) : DomainEvent {
+    /** Retains the constructor used by consumers compiled before publication metadata existed. */
+    constructor(eventId: String, runId: String, sequence: Long, occurredAt: Instant, files: List<ArtifactEntry>) :
+        this(eventId, runId, sequence, occurredAt, files, null)
+
+    /** Preserves the five-field copy used by older compiled consumers. */
+    fun copy(eventId: String, runId: String, sequence: Long, occurredAt: Instant, files: List<ArtifactEntry>): ArtifactArchived =
+        copy(eventId, runId, sequence, occurredAt, files, publication)
+
+    companion object {
+        /** Implements the default-argument bridge used by older compiled consumers. */
+        @JvmStatic
+        @Suppress("UNUSED_PARAMETER")
+        fun `copy$default`(
+            event: ArtifactArchived, eventId: String?, runId: String?, sequence: Long,
+            occurredAt: Instant?, files: List<ArtifactEntry>?, mask: Int, marker: Any?,
+        ): ArtifactArchived = event.copy(
+            if (mask and 1 != 0) event.eventId else requireNotNull(eventId),
+            if (mask and 2 != 0) event.runId else requireNotNull(runId),
+            if (mask and 4 != 0) event.sequence else sequence,
+            if (mask and 8 != 0) event.occurredAt else requireNotNull(occurredAt),
+            if (mask and 16 != 0) event.files else requireNotNull(files),
+        )
+    }
+
     override val kind: String get() = "ArtifactArchived"
     override fun withSequence(sequence: Long): ArtifactArchived = copy(sequence = sequence)
 }

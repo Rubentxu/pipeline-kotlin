@@ -28,30 +28,21 @@ import javax.xml.parsers.SAXParserFactory
  *     <testcase>...</testcase>
  *   </testsuite>
  *
- * What makes a document a report:
- *  - **The root.** The first element of the document has to be
- *    `<testsuite>` or `<testsuites>`. A document whose root is something
- *    else is not a JUnit report even when it carries a suite inside, and
- *    the parser refuses it naming the root it found. A `<testsuites>`
- *    element is the root and nothing else: it carries the totals of the
- *    whole run, so it cannot sit inside a suite.
- *  - **The wrapper.** A report may wrap its suites in a `<testsuites>`
- *    root. That wrapper REPEATS the totals of the suites it wraps, so its
- *    attributes are never added to theirs: the suites are the finest
- *    declaration of the run and they are counted once. The wrapper's own
- *    totals are used only when the document declares no suite at all, so a
- *    report that carries its totals nowhere else does not become a report
- *    with no tests.
- *  - **A nested suite.** A suite inside another suite is a PART of its
- *    parent, not an alternative declaration of the same run. Per axis the
- *    parent's own declaration wins, and where the parent declares nothing
- *    the nested suites fill it in. The nested suite's declaration is never
- *    added to its parent's, so the run is never counted twice.
- *  - **A counter.** An absent counter declares nothing: a zero is a claim
- *    about the run, and an absent attribute makes no claim. A counter that
- *    IS present and is not a valid non-negative finite number is refused,
- *    naming the attribute and the value, because reading it as a zero
- *    would publish a total the report never declared.
+ * Counters are non-negative Ints. Missing or blank attributes are filled from
+ * nested suites and direct testcases. A nonempty report is refused when its
+ * final failure, error or skipped counts remain unknown; zero tests are empty.
+ * A declaration may include unlisted tests, but may not be smaller than
+ * the detail it contains. The wrapper follows the same rule and never adds its
+ * totals twice. Each outcome is constrained by the minimum and maximum
+ * possible counts of its contained suites and any unlisted tests. The counts
+ * must leave room for observed testcases and
+ * successes established by complete nested outcome counters. Missing counters
+ * do not establish success for consistency checks. When the declared or inferred
+ * test count equals the number of testcase elements, those cases are complete
+ * and every declared outcome count must match them. Inconsistent counts,
+ * arithmetic overflow and non-finite summed
+ * durations are refused. Each testcase has at most one failure, error or skip.
+
 */
 object JUnitReportParser {
 
@@ -111,7 +102,13 @@ object JUnitReportParser {
                 "Empty or XML without a <testsuite(s)> root: $reportPath",
             )
         }
-        val totals = handler.totals
+        val totals = try {
+            handler.totals.also { it.validate() }
+        } catch (e: ArithmeticException) {
+            throw JUnitReportParseException("JUnit counter overflow at $reportPath", e)
+        } catch (e: IllegalArgumentException) {
+            throw JUnitReportParseException("Inconsistent JUnit report at $reportPath: ${e.message}", e)
+        }
         return JUnitReportSummary(
             tests = totals.tests,
             failures = totals.failures,
@@ -153,12 +150,21 @@ private data class Totals(
     val durationSeconds: Double = 0.0,
 ) {
     operator fun plus(other: Totals): Totals = Totals(
-        tests = tests + other.tests,
-        failures = failures + other.failures,
-        errors = errors + other.errors,
-        skipped = skipped + other.skipped,
-        durationSeconds = durationSeconds + other.durationSeconds,
+        tests = Math.addExact(tests, other.tests),
+        failures = Math.addExact(failures, other.failures),
+        errors = Math.addExact(errors, other.errors),
+        skipped = Math.addExact(skipped, other.skipped),
+        durationSeconds = (durationSeconds + other.durationSeconds).also { require(it.isFinite()) { "duration overflow" } },
     )
+
+    fun successful(): Int = Math.subtractExact(
+        Math.subtractExact(Math.subtractExact(tests, failures), errors), skipped,
+    )
+
+    fun validate() {
+        val unsuccessful = Math.addExact(Math.addExact(failures, errors), skipped)
+        require(unsuccessful <= tests) { "failures, errors and skipped exceed tests" }
+    }
 }
 
 /**
@@ -176,17 +182,76 @@ private data class Declared(
     val skipped: Int? = null,
     val durationSeconds: Double? = null,
 ) {
-    /**
-     * The declared axes as totals, where the axes that declare nothing
-     * count as nothing.
-     */
-    fun toTotals(): Totals = Totals(
-        tests = tests ?: 0,
-        failures = failures ?: 0,
-        errors = errors ?: 0,
-        skipped = skipped ?: 0,
-        durationSeconds = durationSeconds ?: 0.0,
-    )
+    fun resolve(detail: Totals, cases: Totals, knownSuccessful: Int): Totals {
+        if (cases.tests > 0 && (tests ?: detail.tests) == cases.tests) {
+            require(failures == null || failures == cases.failures) { "failures contradict complete testcases" }
+            require(errors == null || errors == cases.errors) { "errors contradict complete testcases" }
+            require(skipped == null || skipped == cases.skipped) { "skipped contradict complete testcases" }
+        }
+        fun count(name: String, declared: Int?, observed: Int): Int {
+            require(declared == null || declared >= observed) { "$name is smaller than contained detail" }
+            return declared ?: observed
+        }
+        return Totals(
+            tests = count("tests", tests, detail.tests),
+            failures = count("failures", failures, detail.failures),
+            errors = count("errors", errors, detail.errors),
+            skipped = count("skipped", skipped, detail.skipped),
+            durationSeconds = durationSeconds ?: detail.durationSeconds,
+        ).also {
+            it.validate()
+            require(it.successful() >= cases.successful()) { "successful testcases exceed the declared successful total" }
+            require(it.successful() >= knownSuccessful) { "successful contained tests exceed the declared successful total" }
+        }
+    }
+
+    fun knownSuccessful(total: Totals, contained: Int): Int =
+        if (failures != null && errors != null && skipped != null) total.successful() else contained
+
+    fun maximum(total: Totals, detail: Totals, children: List<Contribution>, knownSuccessful: Int): OutcomeMaximum {
+        fun upper(name: String, declared: Int?, base: Int, available: Int, extra: (Contribution) -> Int): Int {
+            var limit = Math.addExact(base.toLong(), Math.subtractExact(total.tests, detail.tests).toLong())
+            for (child in children) limit = Math.addExact(limit, extra(child).toLong())
+            limit = minOf(limit, available.toLong())
+            require(declared == null || declared.toLong() <= limit) { "$name exceeds the possible contained outcomes" }
+            return declared ?: limit.toInt()
+        }
+        fun available(otherA: Int, otherB: Int): Int = Math.subtractExact(
+            Math.subtractExact(Math.subtractExact(total.tests, otherA), otherB), knownSuccessful,
+        )
+        return OutcomeMaximum(
+            failures = upper("failures", failures, detail.failures, available(total.errors, total.skipped)) {
+                Math.subtractExact(it.maximum.failures, it.totals.failures)
+            },
+            errors = upper("errors", errors, detail.errors, available(total.failures, total.skipped)) {
+                Math.subtractExact(it.maximum.errors, it.totals.errors)
+            },
+            skipped = upper("skipped", skipped, detail.skipped, available(total.failures, total.errors)) {
+                Math.subtractExact(it.maximum.skipped, it.totals.skipped)
+            },
+        )
+    }
+
+    fun known(total: Totals, detail: Totals, children: List<Contribution>): OutcomeKnown {
+        val complete = total.tests == detail.tests
+        if (complete) {
+            require(failures == null || children.any { !it.known.failures } || failures == detail.failures) {
+                "failures contradict complete contained detail"
+            }
+            require(errors == null || children.any { !it.known.errors } || errors == detail.errors) {
+                "errors contradict complete contained detail"
+            }
+            require(skipped == null || children.any { !it.known.skipped } || skipped == detail.skipped) {
+                "skipped contradict complete contained detail"
+            }
+        }
+        return OutcomeKnown(
+            failures = total.tests == 0 || failures != null || (complete && children.all { it.known.failures }),
+            errors = total.tests == 0 || errors != null || (complete && children.all { it.known.errors }),
+            skipped = total.tests == 0 || skipped != null || (complete && children.all { it.known.skipped }),
+        )
+    }
+
 }
 
 /**
@@ -196,29 +261,108 @@ private data class Declared(
  * is a part of its parent, and the parent already declares the total of its
  * own subtree.
  */
+private data class OutcomeKnown(val failures: Boolean, val errors: Boolean, val skipped: Boolean) {
+    fun requireComplete() {
+        require(failures && errors && skipped) { "unknown test outcomes: missing failure, error or skipped counts" }
+    }
+}
+
+private data class OutcomeMaximum(val failures: Int, val errors: Int, val skipped: Int)
+
+// Bounds of every subset of the four mutually exclusive outcomes. All suites
+// have a fixed inferred or declared total; the free remainder is a simplex.
+private class OutcomeRegion(val lower: LongArray, val upper: LongArray) {
+    operator fun plus(other: OutcomeRegion): OutcomeRegion = OutcomeRegion(
+        LongArray(16) { lower[it] + other.lower[it] },
+        LongArray(16) { upper[it] + other.upper[it] },
+    )
+
+    fun constrain(declared: Declared, total: Int): OutcomeRegion {
+        val fixed = arrayOf(null, declared.failures, declared.errors, declared.skipped)
+        val lo = LongArray(16)
+        val hi = LongArray(16)
+        for (mask in 0 until 16) for (axis in 0 until 4) {
+            if (mask and (1 shl axis) != 0) {
+                lo[mask] += fixed[axis]?.toLong() ?: 0L
+                hi[mask] += fixed[axis]?.toLong() ?: total.toLong()
+            }
+        }
+        for (mask in 0 until 16) {
+            require(lo[mask] <= upper[mask] && lower[mask] <= hi[mask]) {
+                "declared outcomes contradict contained detail"
+            }
+        }
+        val nextLower = LongArray(16)
+        val nextUpper = LongArray(16)
+        for (z in 0 until 16) {
+            var minimum = Long.MIN_VALUE
+            var maximum = Long.MAX_VALUE
+            for (a in 0 until 16) {
+                minimum = maxOf(minimum, lower[a] - hi[a and z.inv()] + lo[z and a.inv()])
+                maximum = minOf(maximum, upper[a] - lo[a and z.inv()] + hi[z and a.inv()])
+            }
+            nextLower[z] = minimum
+            nextUpper[z] = maximum
+        }
+        return OutcomeRegion(nextLower, nextUpper)
+    }
+
+    companion object {
+        fun remainder(count: Int): OutcomeRegion = OutcomeRegion(
+            LongArray(16) { if (it == 15) count.toLong() else 0L },
+            LongArray(16) { if (it == 0) 0L else count.toLong() },
+        )
+
+        fun cases(totals: Totals): OutcomeRegion {
+            val values = intArrayOf(totals.successful(), totals.failures, totals.errors, totals.skipped)
+            val sums = LongArray(16) { mask -> values.indices.sumOf { if (mask and (1 shl it) != 0) values[it].toLong() else 0L } }
+            return OutcomeRegion(sums, sums.copyOf())
+        }
+    }
+}
+
+private fun region(
+    total: Totals,
+    detail: Totals,
+    cases: Totals,
+    children: List<Contribution>,
+    declaration: Declared,
+): OutcomeRegion {
+    var result = OutcomeRegion.cases(cases)
+    for (child in children) result += child.region
+    result += OutcomeRegion.remainder(Math.subtractExact(total.tests, detail.tests))
+    return result.constrain(declaration, total.tests)
+}
+
+private data class Contribution(
+    val totals: Totals,
+    val cases: Totals,
+    val knownSuccessful: Int,
+    val known: OutcomeKnown,
+    val maximum: OutcomeMaximum,
+    val region: OutcomeRegion,
+)
+
 private class Suite(
     val name: String?,
     val declared: Declared,
 ) {
     val nested: MutableList<Suite> = mutableListOf()
+    var cases: Totals = Totals()
 
-    /**
-     * What this suite contributes to the report's totals.
-     *
-     * Per axis: what THIS suite declares, and where it declares nothing, the
-     * sum of what its nested suites contribute. The nested suites never add to
-     * what their parent declares.
-     */
-    fun contribution(): Totals {
-        val nestedTotals = nested.fold(Totals()) { acc, suite -> acc + suite.contribution() }
-        return Totals(
-            tests = declared.tests ?: nestedTotals.tests,
-            failures = declared.failures ?: nestedTotals.failures,
-            errors = declared.errors ?: nestedTotals.errors,
-            skipped = declared.skipped ?: nestedTotals.skipped,
-            durationSeconds = declared.durationSeconds ?: nestedTotals.durationSeconds,
+    fun contribution(): Contribution {
+        val children = nested.map { it.contribution() }
+        val detail = children.fold(cases) { acc, child -> acc + child.totals }
+        val allCases = children.fold(cases) { acc, child -> acc + child.cases }
+        val knownSuccessful = children.fold(cases.successful()) { acc, child -> Math.addExact(acc, child.knownSuccessful) }
+        val total = declared.resolve(detail, allCases, knownSuccessful)
+        return Contribution(
+            total, allCases, declared.knownSuccessful(total, knownSuccessful),
+            declared.known(total, detail, children), declared.maximum(total, detail, children, knownSuccessful),
+            region(total, detail, cases, children, declared),
         )
     }
+
 }
 
 /**
@@ -248,11 +392,21 @@ private class CountingHandler(
      * declares none.
      */
     val totals: Totals
-        get() = if (topLevel.isNotEmpty()) {
-            topLevel.fold(Totals()) { acc, suite -> acc + suite.contribution() }
-        } else {
-            wrapper?.toTotals() ?: Totals()
+        get() {
+            val contributions = topLevel.map { it.contribution() }
+            val detail = contributions.fold(Totals()) { acc, suite -> acc + suite.totals }
+            val cases = contributions.fold(Totals()) { acc, suite -> acc + suite.cases }
+            val knownSuccessful = contributions.fold(0) { acc, suite -> Math.addExact(acc, suite.knownSuccessful) }
+            val declaration = wrapper ?: Declared()
+            val total = declaration.resolve(detail, cases, knownSuccessful)
+            declaration.known(total, detail, contributions).requireComplete()
+            declaration.maximum(total, detail, contributions, knownSuccessful)
+            region(total, detail, Totals(), contributions, declaration)
+            return total
         }
+
+    private var caseOutcome: String? = null
+    private var inCase = false
 
     override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes?) {
         val first = elements == 0
@@ -284,14 +438,39 @@ private class CountingHandler(
                 wrapper = readDeclared(attributes, "testsuites")
             }
             "testsuite" -> {
+                if (inCase) refuse("A suite cannot be nested in a testcase")
                 val suite = Suite(attributes?.getValue("name"), readDeclared(attributes, "testsuite"))
                 if (open.isEmpty()) topLevel.add(suite) else open.last().nested.add(suite)
                 open.add(suite)
+            }
+            "testcase" -> {
+                if (open.isEmpty() || inCase) refuse("A testcase must belong to a suite")
+                inCase = true
+                caseOutcome = null
+            }
+            "failure", "error", "skipped" -> {
+                if (!inCase) refuse("A <$qName> outcome must belong to a testcase")
+                if (caseOutcome != null) refuse("A testcase has multiple outcomes")
+                caseOutcome = qName
             }
         }
     }
 
     override fun endElement(uri: String?, localName: String?, qName: String?) {
+        if (qName == "testcase" && inCase) {
+            val outcome = caseOutcome
+            try {
+                open.last().cases += Totals(
+                    tests = 1,
+                    failures = if (outcome == "failure") 1 else 0,
+                    errors = if (outcome == "error") 1 else 0,
+                    skipped = if (outcome == "skipped") 1 else 0,
+                )
+            } catch (e: ArithmeticException) {
+                refuse("Testcase count overflow")
+            }
+            inCase = false
+        }
         if (qName == "testsuite" && open.isNotEmpty()) {
             open.removeAt(open.size - 1)
         }

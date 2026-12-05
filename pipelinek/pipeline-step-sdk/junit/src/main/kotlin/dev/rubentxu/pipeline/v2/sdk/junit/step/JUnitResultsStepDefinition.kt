@@ -178,21 +178,7 @@ class JUnitResultsStepDefinition : StepDefinition<JUnitResultsInput, JUnitResult
             }
         }
 
-        if (input.failOnFailure && summary.failed > 0) {
-            return@StepHandler JUnitResultsOutput(
-                summary = summary,
-                outcome = StepOutcome.Failure(
-                    PipelineFailure(
-                        kind = FailureKind.USER,
-                        message = "junit.results: report has ${summary.failed} failed test(s) " +
-                            "(${summary.failures} failures + ${summary.errors} errors out of ${summary.tests}); " +
-                            "report=$reportPath",
-                    ),
-                ),
-            )
-        }
-
-        JUnitResultsOutput.success(summary)
+        junitResultsOutcome(summary, input.failOnFailure)
     }
 
     private fun fail(message: String): JUnitResultsOutput = JUnitResultsOutput(
@@ -223,3 +209,20 @@ class JUnitResultsStepDefinition : StepDefinition<JUnitResultsInput, JUnitResult
             userPath = rawPath,
         )
 }
+
+internal fun junitResultsOutcome(summary: JUnitReportSummary, failOnFailure: Boolean): JUnitResultsOutput =
+    if (failOnFailure && summary.failed > 0) {
+        JUnitResultsOutput(
+            summary = summary,
+            outcome = StepOutcome.Failure(
+                PipelineFailure(
+                    kind = FailureKind.USER,
+                    message = "junit.results: report has ${summary.failed} failed test(s) " +
+                        "(${summary.failures} failures + ${summary.errors} errors out of ${summary.tests}); " +
+                        "report=${summary.reportPath}",
+                ),
+            ),
+        )
+    } else {
+        JUnitResultsOutput.success(summary)
+    }

@@ -210,7 +210,37 @@ data class ArchiveArtifactsInput(
      *    continue to compile and behave the same.
 */
     val name: String? = null,
+    val publicationClassification: String,
 ) {
+    /** Preserves the historical archive input and its default-argument constructor. */
+    constructor(
+        artifacts: String,
+        allowEmptyArchive: Boolean = false,
+        excludes: String = "",
+        fingerprint: Boolean = false,
+        name: String? = null,
+    ) : this(artifacts, allowEmptyArchive, excludes, fingerprint, name, "artifact")
+
+    /** Preserves the historical copy while retaining this input's classification. */
+    fun copy(artifacts: String, allowEmptyArchive: Boolean, excludes: String, fingerprint: Boolean, name: String?):
+        ArchiveArtifactsInput = copy(artifacts, allowEmptyArchive, excludes, fingerprint, name, publicationClassification)
+
+    companion object {
+        /** Retains the default-argument bridge for callers compiled against the earlier input. */
+        @JvmStatic
+        @Suppress("UNUSED_PARAMETER")
+        fun `copy$default`(
+            input: ArchiveArtifactsInput, artifacts: String?, allowEmptyArchive: Boolean, excludes: String?,
+            fingerprint: Boolean, name: String?, mask: Int, marker: Any?,
+        ): ArchiveArtifactsInput = input.copy(
+            if (mask and 1 != 0) input.artifacts else requireNotNull(artifacts),
+            if (mask and 2 != 0) input.allowEmptyArchive else allowEmptyArchive,
+            if (mask and 4 != 0) input.excludes else requireNotNull(excludes),
+            if (mask and 8 != 0) input.fingerprint else fingerprint,
+            if (mask and 16 != 0) input.name else name,
+        )
+    }
+
     init {
         require(artifacts.isNotBlank()) { "core.archiveArtifacts requires a non-blank artifacts pattern" }
         if (name != null) {
@@ -268,7 +298,18 @@ open class ArchiveArtifactsOperationsAdapter(
      * retiring the fallback is.
 */
     private val executionLocation: dev.rubentxu.pipeline.v2.domain.workspace.ExecutionLocation? = null,
+    private val operationId: String?,
 ) : ArchiveArtifactsOperations {
+    /** Preserves the constructor and defaults used by existing archive clients. */
+    constructor(
+        runIdString: String,
+        stageIdentity: StageIdentity,
+        controlDirRoot: Path,
+        eventSink: dev.rubentxu.pipeline.v2.events.EventSink,
+        workspaceBase: Path? = null,
+        executionLocation: dev.rubentxu.pipeline.v2.domain.workspace.ExecutionLocation? = null,
+    ) : this(runIdString, stageIdentity, controlDirRoot, eventSink, workspaceBase, executionLocation, null)
+
 
     /**
      * The directory the user pattern is resolved against.
@@ -321,9 +362,10 @@ open class ArchiveArtifactsOperationsAdapter(
 
         return try {
             val entries = captureAll(workspace, matched, resolver)
+            val publicationId = java.util.UUID.randomUUID().toString()
             eventSink.append(
                 dev.rubentxu.pipeline.v2.events.ArtifactArchived(
-                    eventId = java.util.UUID.randomUUID().toString(),
+                    eventId = publicationId,
                     runId = runIdString,
                     sequence = 0L,
                     occurredAt = java.time.Instant.now(),
@@ -338,6 +380,12 @@ open class ArchiveArtifactsOperationsAdapter(
                             captureId = it.captureId.value,
                         )
                     },
+                    publication = dev.rubentxu.pipeline.v2.events.ArtifactPublication(
+                        version = 1,
+                        publicationId = publicationId,
+                        operationId = operationId,
+                        classification = input.publicationClassification,
+                    ),
                 ),
             )
             ArchiveArtifactsSuccess(files = entries.toList())

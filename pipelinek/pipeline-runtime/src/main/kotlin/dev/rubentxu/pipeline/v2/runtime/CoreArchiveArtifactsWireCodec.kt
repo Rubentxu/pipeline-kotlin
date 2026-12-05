@@ -35,6 +35,8 @@ import kotlinx.serialization.json.jsonPrimitive
  * this codec writes is therefore byte-for-byte the one the compiler has always
  * written: `{"kind":"archiveArtifacts","artifacts":...,"allowEmptyArchive":...,
  * "excludes":...,"fingerprint":...}`, plus `name` only when it is not null.
+ * This format represents only `artifact` classification; encoding another classification
+ * is refused rather than silently losing it or changing the durable fingerprint.
  *
  * ## The boundary this preserves
  * The compiler knows the `StepSpec.ArchiveArtifacts -> ArchiveArtifactsInput`
@@ -44,8 +46,11 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 object CoreArchiveArtifactsWireCodec : StepCodec<ArchiveArtifactsInput> {
 
-    override fun encode(value: ArchiveArtifactsInput): EncodedStepValue =
-        EncodedStepValue(
+    override fun encode(value: ArchiveArtifactsInput): EncodedStepValue {
+        require(value.publicationClassification == "artifact") {
+            "core.archiveArtifacts cannot encode a non-artifact publication classification"
+        }
+        return EncodedStepValue(
             Json.encodeToString(
                 JsonObject.serializer(),
                 buildJsonObject {
@@ -61,6 +66,7 @@ object CoreArchiveArtifactsWireCodec : StepCodec<ArchiveArtifactsInput> {
                 },
             ),
         )
+    }
 
     override fun decode(encoded: EncodedStepValue): ArchiveArtifactsInput {
         val obj = Json.parseToJsonElement(encoded.value).jsonObject

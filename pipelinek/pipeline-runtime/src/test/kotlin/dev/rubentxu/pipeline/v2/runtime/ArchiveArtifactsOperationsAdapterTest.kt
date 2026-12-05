@@ -64,6 +64,42 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class ArchiveArtifactsOperationsAdapterTest {
 
+    @Test
+    fun `concurrent publications retain independent identity and explicit classification`() {
+        prepare()
+        Files.writeString(workspace.resolve("first.bin"), "first")
+        Files.writeString(workspace.resolve("second.xml"), "second")
+        val events = Collections.synchronizedList(mutableListOf<DomainEvent>())
+        val sink = object : EventSink {
+            override fun append(event: DomainEvent) { events.add(event) }
+            override fun eventsFor(runId: String): Sequence<DomainEvent> = events.toList().asSequence()
+        }
+        val executor = java.util.concurrent.Executors.newFixedThreadPool(2)
+        val start = CountDownLatch(1)
+        try {
+            val tasks = listOf("first.bin" to "junit", "second.xml" to "artifact").map { (path, kind) ->
+                executor.submit<ArchiveArtifactsResult> {
+                    start.await()
+                    adapter(sink).archive(ArchiveArtifactsInput(artifacts = path, publicationClassification = kind))
+                }
+            }
+            start.countDown()
+            tasks.forEach { assertInstanceOf(ArchiveArtifactsSuccess::class.java, it.get(30, TimeUnit.SECONDS)) }
+            val publications = events.filterIsInstance<ArtifactArchived>()
+            assertEquals(2, publications.size)
+            assertEquals(2, publications.map { it.publication!!.publicationId }.toSet().size)
+            assertEquals(mapOf("first.bin" to "junit", "second.xml" to "artifact"),
+                publications.associate { it.files.single().relPath to it.publication!!.classification })
+            publications.forEach {
+                assertEquals(it.eventId, it.publication!!.publicationId)
+                assertEquals("operation-1", it.publication!!.operationId)
+                assertEquals(null, it.publication!!.attempt)
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
     @TempDir
     lateinit var tempDir: Path
 
@@ -92,6 +128,7 @@ class ArchiveArtifactsOperationsAdapterTest {
             stageIdentity = StageIdentity(name = "stage-a", index = 0),
             controlDirRoot = controlRoot,
             eventSink = sink,
+            operationId = "operation-1",
             executionLocation = ExecutionLocation(
                 workspace = WorkspaceLease.Managed(workspace),
                 cwd = workspace,

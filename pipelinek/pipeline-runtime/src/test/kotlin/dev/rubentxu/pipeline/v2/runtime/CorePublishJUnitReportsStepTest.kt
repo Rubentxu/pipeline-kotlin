@@ -55,6 +55,12 @@ import kotlin.reflect.KClass
 @Timeout(value = 120, unit = TimeUnit.SECONDS)
 class CorePublishJUnitReportsStepTest {
 
+    @Test
+    fun `archive wire refuses classification it cannot represent`() {
+        val input = ArchiveArtifactsInput(artifacts = "reports.bin", publicationClassification = "junit")
+        assertThrows(IllegalArgumentException::class.java) { CoreArchiveArtifactsWireCodec.encode(input) }
+    }
+
     @TempDir
     lateinit var tempDir: Path
 
@@ -990,6 +996,7 @@ class CorePublishJUnitReportsStepTest {
             assertEquals(report.skipped, capturedSummary.skipped)
         }
         assertTrue(sink.appended.filterIsInstance<ArtifactArchived>().size == 1, "one success event for one publication")
+        assertEquals("junit", sink.appended.filterIsInstance<ArtifactArchived>().single().publication?.classification)
     }
 
     @Test

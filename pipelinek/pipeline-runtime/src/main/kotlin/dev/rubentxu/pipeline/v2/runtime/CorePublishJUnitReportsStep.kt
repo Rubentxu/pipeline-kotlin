@@ -497,6 +497,7 @@ object CorePublishJUnitReportsStep {
                     excludes = "",
                     fingerprint = false,
                     name = input.archiveName,
+                    publicationClassification = "junit",
                 ),
             )) {
                 is ArchiveArtifactsFailed -> PublishJUnitReportsFailureOutput(

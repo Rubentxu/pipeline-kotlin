@@ -878,16 +878,6 @@ data class FileExistsChecked(
 }
 
 /**
- * Emitted when archiveArtifacts completes successfully.
- * ONE event per call (not per file) — journal hygiene
- * Each ArtifactEntry carries sha256 + size for auditability.
- * Payload is restricted to typed ArtifactEntry list — NEVER content/bytes/data.
- * No secret material.
- * @param runId Run ID
- * @param occurredAt Timestamp
- * @param files List of archived artifact entries
-*/
-/**
  * Identifies one publication without changing file identity or access rights.
  * Version 1 classifies captures as `artifact` or `junit`. Unknown versions or values
  * must not be interpreted as a known classification; absent operation or attempt is unknown.
@@ -901,6 +891,11 @@ data class ArtifactPublication(
     val classification: String,
 )
 
+/**
+ * Records a successful artifact publication as one event containing file metadata, not file bytes.
+ * Publication metadata may be absent for events written without it; absence does not imply a class.
+ * File identity and access rights are unaffected by publication metadata.
+ */
 @Serializable
 @SerialName("ArtifactArchived")
 data class ArtifactArchived(
@@ -920,6 +915,7 @@ data class ArtifactArchived(
     fun copy(eventId: String, runId: String, sequence: Long, occurredAt: Instant, files: List<ArtifactEntry>): ArtifactArchived =
         copy(eventId, runId, sequence, occurredAt, files, publication)
 
+    /** Provides the serializer and the legacy default-copy bridge for archived events. */
     companion object {
         /** Implements the default-argument bridge used by older compiled consumers. */
         @JvmStatic

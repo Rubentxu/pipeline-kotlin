@@ -547,6 +547,153 @@ class CorePublishJUnitReportsStepTest {
     }
 
     @Test
+    fun `a selection at the exact published reports limit succeeds while excess stops before archiving`() {
+        Files.createDirectories(workspace.resolve("r"))
+        Files.writeString(workspace.resolve("r/a.xml"), surefireXml)
+        Files.writeString(workspace.resolve("r/b.xml"), vitestXml)
+        val context = StepHandlerContext(
+            runId = RunId("run-1"),
+            stepIndex = 0,
+            capabilities = Seams(
+                site = ExecutionLocation(
+                    workspace = WorkspaceLease.Managed(workspace),
+                    cwd = workspace,
+                ),
+                ops = successOps("r/a.xml", "r/b.xml"),
+            ),
+        )
+
+        val exact = CorePublishJUnitReportsStep.executeWithLimits(
+            input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+            ctx = context,
+            maxPublishedReports = 2,
+        )
+        assertEquals(2, assertInstanceOf(PublishedReportsOutput::class.java, exact).receipts.size)
+
+        Files.writeString(workspace.resolve("r/c.xml"), surefireXml)
+        Files.writeString(workspace.resolve("r/d.xml"), vitestXml)
+        val excessOps = successOps("r/a.xml", "r/b.xml", "r/c.xml", "r/d.xml")
+        val excessCtx = StepHandlerContext(
+            runId = RunId("run-1"),
+            stepIndex = 0,
+            capabilities = Seams(
+                site = ExecutionLocation(
+                    workspace = WorkspaceLease.Managed(workspace),
+                    cwd = workspace,
+                ),
+                ops = excessOps,
+            ),
+        )
+
+        val refused = CorePublishJUnitReportsStep.executeWithLimits(
+            input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+            ctx = excessCtx,
+            maxPublishedReports = 2,
+        )
+        val failed = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, refused)
+        assertEquals(FailureKind.USER, failed.failureKind)
+        assertTrue(failed.message.contains("ceiling of 2"), failed.message)
+        assertTrue(excessOps.inputs.isEmpty(), "excess selection must stop before invoking the capture port")
+    }
+
+    @Test
+    fun `an unreadable directory during JUnit selection fails as infrastructure even when optional`() {
+        val locked = Files.createDirectories(workspace.resolve("locked"))
+        Files.writeString(locked.resolve("a.xml"), surefireXml)
+        assertTrue(locked.toFile().setExecutable(false) && locked.toFile().setReadable(false))
+        try {
+            val ops = successOps()
+            val output = execute(
+                PublishJUnitReportsInput(artifacts = "locked/*.xml", required = false),
+                ops,
+            )
+
+            val failed = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, output)
+            assertEquals(FailureKind.INFRASTRUCTURE, failed.failureKind)
+            assertTrue(ops.inputs.isEmpty(), "an unreadable directory must not invoke the capture port")
+        } finally {
+            locked.toFile().setReadable(true)
+            locked.toFile().setExecutable(true)
+        }
+    }
+
+    @Test
+    fun `overflowing aggregate receipt sizes are refused before any read-back`() {
+        Files.createDirectories(workspace.resolve("r"))
+        Files.writeString(workspace.resolve("r/a.xml"), surefireXml)
+        val huge = (Long.MAX_VALUE / 2L) + 10L
+        val ops = FakeArchiveOps(
+            ArchiveArtifactsSuccess(
+                listOf(
+                    receiptNaming("g/huge-1.xml", BlobId("0".repeat(64)), huge),
+                    receiptNaming("g/huge-2.xml", BlobId("1".repeat(64)), huge),
+                ),
+            ),
+            workspace,
+        )
+
+        val output = execute(PublishJUnitReportsInput(artifacts = "r/*.xml"), ops)
+
+        val failed = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, output)
+        assertEquals(FailureKind.USER, failed.failureKind)
+        assertTrue(failed.message.contains("aggregate ceiling"), failed.message)
+        assertEquals(0, ops.readBacks.size)
+    }
+
+    @Test
+    fun `a set at the exact aggregate byte ceiling is published while one byte over is refused before read-back`() {
+        Files.createDirectories(workspace.resolve("r"))
+        val fileA = workspace.resolve("r/a.xml")
+        val fileB = workspace.resolve("r/b.xml")
+        Files.writeString(fileA, surefireXml)
+        Files.writeString(fileB, vitestXml)
+        val exactTotal = Files.size(fileA) + Files.size(fileB)
+
+        val exactOps = successOps("r/a.xml", "r/b.xml")
+        val exactCtx = StepHandlerContext(
+            runId = RunId("run-1"),
+            stepIndex = 0,
+            capabilities = Seams(
+                site = ExecutionLocation(
+                    workspace = WorkspaceLease.Managed(workspace),
+                    cwd = workspace,
+                ),
+                ops = exactOps,
+            ),
+        )
+        val exact = CorePublishJUnitReportsStep.executeWithLimits(
+            input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+            ctx = exactCtx,
+            maxTotalPublishedBytes = exactTotal,
+        )
+        val published = assertInstanceOf(PublishedReportsOutput::class.java, exact)
+        assertEquals(2, published.receipts.size)
+        assertEquals(exactTotal, published.receipts.sumOf { it.sizeBytes })
+
+        val overOps = successOps("r/a.xml", "r/b.xml")
+        val overCtx = StepHandlerContext(
+            runId = RunId("run-1"),
+            stepIndex = 0,
+            capabilities = Seams(
+                site = ExecutionLocation(
+                    workspace = WorkspaceLease.Managed(workspace),
+                    cwd = workspace,
+                ),
+                ops = overOps,
+            ),
+        )
+        val over = CorePublishJUnitReportsStep.executeWithLimits(
+            input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+            ctx = overCtx,
+            maxTotalPublishedBytes = exactTotal - 1L,
+        )
+        val failed = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, over)
+        assertEquals(FailureKind.USER, failed.failureKind)
+        assertTrue(failed.message.contains("aggregate ceiling"), failed.message)
+        assertEquals(0, overOps.readBacks.size)
+    }
+
+    @Test
     fun `an optional publication with a declared expectation still fails on no-match`() {
         Files.createDirectories(workspace.resolve("empty-dir"))
         val output = execute(

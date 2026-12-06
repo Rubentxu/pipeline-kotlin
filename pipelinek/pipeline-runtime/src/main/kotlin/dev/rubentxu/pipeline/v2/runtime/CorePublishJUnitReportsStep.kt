@@ -1,6 +1,7 @@
 package dev.rubentxu.pipeline.v2.runtime
 
 import dev.rubentxu.pipeline.v2.artefacts.local.AntStyleGlob
+import dev.rubentxu.pipeline.v2.artefacts.local.GlobSelectionLimitExceeded
 import dev.rubentxu.pipeline.v2.domain.ExecutionLocation
 import dev.rubentxu.pipeline.v2.domain.FailureKind
 import dev.rubentxu.pipeline.v2.domain.PipelineFailure
@@ -18,11 +19,14 @@ import dev.rubentxu.pipeline.v2.domain.step.StepCodec
 import dev.rubentxu.pipeline.v2.domain.step.StepContract
 import dev.rubentxu.pipeline.v2.domain.step.StepDefinition
 import dev.rubentxu.pipeline.v2.domain.step.StepHandler
+import dev.rubentxu.pipeline.v2.domain.step.StepHandlerContext
 import dev.rubentxu.pipeline.v2.domain.step.StepRegistryBuilder
 import dev.rubentxu.pipeline.v2.domain.step.EXECUTION_LOCATION_CAPABILITY
 import dev.rubentxu.pipeline.v2.domain.workspace.ExecutionLocation as ExecutionSite
 import dev.rubentxu.pipeline.v2.sdk.junit.step.JUnitReportParseException
 import dev.rubentxu.pipeline.v2.sdk.junit.step.JUnitReportParser
+import java.io.IOException
+import java.io.UncheckedIOException
 import java.nio.file.Path
 import java.util.Locale
 
@@ -437,76 +441,112 @@ object CorePublishJUnitReportsStep {
     )
 
     private val handler: StepHandler<PublishJUnitReportsInput, TypedStepOutput> =
-        StepHandler { input, ctx ->
-            val site: ExecutionSite = ctx.capabilities.get(EXECUTION_LOCATION_CAPABILITY, ExecutionSite::class)
-            val root: Path = site.cwd
-            val matched: List<Path> = try {
-                AntStyleGlob(input.artifacts).match(root = root, excludes = emptyList(), defaultExcludes = true)
-            } catch (e: Exception) {
-                return@StepHandler PublishJUnitReportsFailureOutput(
-                    failureKind = FailureKind.SCRIPT,
-                    message = "core.junit.publishReports: glob pattern '${input.artifacts}' failed: ${e.message ?: "unknown"}",
-                )
-            }
+        StepHandler { input, ctx -> executeWithLimits(input, ctx) }
 
-            if (matched.isEmpty()) {
-                // No-match is never a pass. Only the author's explicit "optional" turns the
-                // absence into a (still not-published) success verdict.
-                if (input.required) {
-                    return@StepHandler PublishJUnitReportsFailureOutput(
-                        failureKind = FailureKind.SCRIPT,
-                        message = "core.junit.publishReports: no report matched '${input.artifacts}' and the " +
-                            "publication is required — a glob that matched nothing is not a pass",
-                    )
-                }
-                if (input.expectedCount != null && input.expectedCount > 0) {
-                    return@StepHandler PublishJUnitReportsFailureOutput(
-                        failureKind = FailureKind.SCRIPT,
-                        message = "core.junit.publishReports: the publication expected ${input.expectedCount} " +
-                            "report(s) and matched none ('${input.artifacts}')",
-                    )
-                }
-                return@StepHandler AbsentOptionalReportsOutput(
-                    artifacts = input.artifacts,
-                    group = input.expectedGroup,
-                )
-            }
-
-            if (input.expectedCount != null && matched.size != input.expectedCount) {
-                // Fail-fast only: this glob and the port's own glob select a LIVE tree at two
-                // moments, so passing here buys nothing for the publication — the count is
-                // revalidated against the receipts below, and that check is the authority.
-                return@StepHandler PublishJUnitReportsFailureOutput(
-                    failureKind = FailureKind.SCRIPT,
-                    message = "core.junit.publishReports: expected ${input.expectedCount} report(s) " +
-                        "from '${input.artifacts}' and matched ${matched.size}",
-                )
-            }
-
-            // The capture comes FIRST: the port secures the matched bytes write-once and
-            // answers with receipts whose digest and size are read back from the store.
-            // Everything the publication declares below is read from THE CAPTURE, never
-            // from the workspace files again, so a report rewritten after this point
-            // cannot change what the publication says about it.
-            val ops: ArchiveArtifactsOperations =
-                ctx.capabilities.get(ARTIFACT_ARCHIVE_OPERATIONS_CAPABILITY, ArchiveArtifactsOperations::class)
-            return@StepHandler when (val result = ops.archive(
-                ArchiveArtifactsInput(
-                    artifacts = input.artifacts,
-                    allowEmptyArchive = false,
-                    excludes = "",
-                    fingerprint = false,
-                    name = input.archiveName,
-                    publicationClassification = "junit",
-                ),
-            )) {
-                is ArchiveArtifactsFailed -> PublishJUnitReportsFailureOutput(
-                    failureKind = result.failureKind,
-                    message = "core.junit.publishReports: capture failed: ${result.message}",
-                )
-                is ArchiveArtifactsSuccess -> publishFromCapture(input, ops, result)
-            }
+    internal fun executeWithLimits(
+        input: PublishJUnitReportsInput,
+        ctx: StepHandlerContext,
+        maxPublishedReports: Int = MAX_PUBLISHED_REPORTS,
+        maxTotalPublishedBytes: Long = MAX_TOTAL_PUBLISHED_BYTES,
+    ): TypedStepOutput {
+        require(maxPublishedReports >= 0) { "maxPublishedReports must not be negative" }
+        require(maxTotalPublishedBytes >= 0L) { "maxTotalPublishedBytes must not be negative" }
+        val site: ExecutionSite = ctx.capabilities.get(EXECUTION_LOCATION_CAPABILITY, ExecutionSite::class)
+        val root: Path = site.cwd
+        val matched: List<Path> = try {
+            AntStyleGlob(input.artifacts).matchBounded(
+                root = root,
+                excludes = emptyList(),
+                defaultExcludes = true,
+                maxFiles = maxPublishedReports,
+            )
+        } catch (e: GlobSelectionLimitExceeded) {
+            return PublishJUnitReportsFailureOutput(
+                failureKind = FailureKind.USER,
+                message = "core.junit.publishReports: selection for '${input.artifacts}' exceeds the ceiling of " +
+                    "$maxPublishedReports reports per publication; refusing to publish",
+            )
+        } catch (e: UncheckedIOException) {
+            return PublishJUnitReportsFailureOutput(
+                failureKind = FailureKind.INFRASTRUCTURE,
+                message = "core.junit.publishReports: selection '${input.artifacts}' cannot be read: ${e.cause?.message ?: "unknown"}",
+            )
+        } catch (e: IOException) {
+            return PublishJUnitReportsFailureOutput(
+                failureKind = FailureKind.INFRASTRUCTURE,
+                message = "core.junit.publishReports: selection '${input.artifacts}' cannot be read: ${e.message ?: "unknown"}",
+            )
+        } catch (e: Exception) {
+            return PublishJUnitReportsFailureOutput(
+                failureKind = FailureKind.SCRIPT,
+                message = "core.junit.publishReports: glob pattern '${input.artifacts}' failed: ${e.message ?: "unknown"}",
+            )
         }
+
+        if (matched.isEmpty()) {
+            // No-match is never a pass. Only the author's explicit "optional" turns the
+            // absence into a (still not-published) success verdict.
+            if (input.required) {
+                return PublishJUnitReportsFailureOutput(
+                    failureKind = FailureKind.SCRIPT,
+                    message = "core.junit.publishReports: no report matched '${input.artifacts}' and the " +
+                        "publication is required — a glob that matched nothing is not a pass",
+                )
+            }
+            if (input.expectedCount != null && input.expectedCount > 0) {
+                return PublishJUnitReportsFailureOutput(
+                    failureKind = FailureKind.SCRIPT,
+                    message = "core.junit.publishReports: the publication expected ${input.expectedCount} " +
+                        "report(s) and matched none ('${input.artifacts}')",
+                )
+            }
+            return AbsentOptionalReportsOutput(
+                artifacts = input.artifacts,
+                group = input.expectedGroup,
+            )
+        }
+
+        if (input.expectedCount != null && matched.size != input.expectedCount) {
+            // Fail-fast only: this glob and the port's own glob select a LIVE tree at two
+            // moments, so passing here buys nothing for the publication — the count is
+            // revalidated against the receipts below, and that check is the authority.
+            return PublishJUnitReportsFailureOutput(
+                failureKind = FailureKind.SCRIPT,
+                message = "core.junit.publishReports: expected ${input.expectedCount} report(s) " +
+                    "from '${input.artifacts}' and matched ${matched.size}",
+            )
+        }
+
+        // The capture comes FIRST: the port secures the matched bytes write-once and
+        // answers with receipts whose digest and size are read back from the store.
+        // Everything the publication declares below is read from THE CAPTURE, never
+        // from the workspace files again, so a report rewritten after this point
+        // cannot change what the publication says about it.
+        val ops: ArchiveArtifactsOperations =
+            ctx.capabilities.get(ARTIFACT_ARCHIVE_OPERATIONS_CAPABILITY, ArchiveArtifactsOperations::class)
+        return when (val result = ops.archive(
+            ArchiveArtifactsInput(
+                artifacts = input.artifacts,
+                allowEmptyArchive = false,
+                excludes = "",
+                fingerprint = false,
+                name = input.archiveName,
+                publicationClassification = "junit",
+            ),
+        )) {
+            is ArchiveArtifactsFailed -> PublishJUnitReportsFailureOutput(
+                failureKind = result.failureKind,
+                message = "core.junit.publishReports: capture failed: ${result.message}",
+            )
+            is ArchiveArtifactsSuccess -> publishFromCapture(
+                input = input,
+                ops = ops,
+                result = result,
+                maxPublishedReports = maxPublishedReports,
+                maxTotalPublishedBytes = maxTotalPublishedBytes,
+            )
+        }
+    }
 
     /**
      * Publishes from the capture, never from the workspace: each receipt is read back
@@ -522,6 +562,8 @@ object CorePublishJUnitReportsStep {
         input: PublishJUnitReportsInput,
         ops: ArchiveArtifactsOperations,
         result: ArchiveArtifactsSuccess,
+        maxPublishedReports: Int = MAX_PUBLISHED_REPORTS,
+        maxTotalPublishedBytes: Long = MAX_TOTAL_PUBLISHED_BYTES,
     ): TypedStepOutput {
         // A success naming no receipt would publish "PUBLISHED" about nothing: the
         // capture is the authority and it names the bytes it holds.
@@ -545,20 +587,29 @@ object CorePublishJUnitReportsStep {
         }
         // The ceilings of the set decide from the receipts alone — before any byte leaves
         // the store and before any parse starts.
-        if (result.files.size > MAX_PUBLISHED_REPORTS) {
+        if (result.files.size > maxPublishedReports) {
             return PublishJUnitReportsFailureOutput(
                 failureKind = FailureKind.USER,
                 message = "core.junit.publishReports: the capture answered ${result.files.size} " +
-                    "reports for '${input.artifacts}', over the ceiling of $MAX_PUBLISHED_REPORTS " +
+                    "reports for '${input.artifacts}', over the ceiling of $maxPublishedReports " +
                     "per publication; refusing to read back",
             )
         }
-        val totalCapturedBytes = result.files.sumOf { it.size }
-        if (totalCapturedBytes > MAX_TOTAL_PUBLISHED_BYTES) {
+        var totalCapturedBytes = 0L
+        var totalOverflow = false
+        for (receipt in result.files) {
+            if (receipt.size > Long.MAX_VALUE - totalCapturedBytes) {
+                totalOverflow = true
+                break
+            }
+            totalCapturedBytes += receipt.size
+        }
+        if (totalOverflow || totalCapturedBytes > maxTotalPublishedBytes) {
+            val described = if (totalOverflow) "more than $maxTotalPublishedBytes" else "$totalCapturedBytes"
             return PublishJUnitReportsFailureOutput(
                 failureKind = FailureKind.USER,
                 message = "core.junit.publishReports: the captured set for '${input.artifacts}' holds " +
-                    "$totalCapturedBytes bytes, over the aggregate ceiling of $MAX_TOTAL_PUBLISHED_BYTES " +
+                    "$described bytes, over the aggregate ceiling of $maxTotalPublishedBytes " +
                     "per publication; refusing to read back",
             )
         }

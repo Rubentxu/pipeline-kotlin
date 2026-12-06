@@ -242,8 +242,8 @@ fun StepBodyScope.waitUntil(
  * @param name the name of the publication
  * @param reportDir the workspace-relative directory of the reports
  * @param reportFiles the patterns of the files that are published
- * @param keepAll whether every run keeps its reports
- * @param allowMissing whether a missing report is accepted
+ * @param keepAll unsupported retention flag; passing `true` is refused (`false` is the default)
+ * @param allowMissing whether a missing report directory or empty selection is skipped instead of refused
  * @param escapeUnderscores whether the underscores are escaped
  */
 fun StepBodyScope.publishHTML(

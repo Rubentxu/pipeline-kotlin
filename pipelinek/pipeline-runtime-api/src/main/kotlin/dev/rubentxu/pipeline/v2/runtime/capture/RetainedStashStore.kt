@@ -18,6 +18,8 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.SecureDirectoryStream
+import java.nio.channels.Channels
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.PosixFilePermission
 
@@ -40,7 +42,40 @@ import java.nio.file.attribute.PosixFilePermission
  * The store only reads. The runtime that ran the stash is the one that writes generations;
  * this class neither creates nor repairs them.
  */
-class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPort {
+class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPort, StashGenerationStreamReadPort {
+    private var afterRootOpened: () -> Unit = {}
+
+    internal constructor(controlRoot: Path, afterRootOpened: () -> Unit) : this(controlRoot) {
+        this.afterRootOpened = afterRootOpened
+    }
+
+    override fun openGenerationStream(id: StashGenerationId): StashGenerationStreamResult {
+        fun refused(refusal: StashGenerationRefusal) = StashGenerationStreamResult.Refused(refusal)
+        fun unreadable(detail: String) = refused(StashGenerationRefusal.Unreadable(id, detail))
+        if (!namesALocation(id)) return refused(StashGenerationRefusal.UnknownGeneration(id))
+        var anchor: RootAnchor? = null
+        try {
+            anchor = try {
+                RootAnchor(openControlRoot())
+            } catch (e: java.nio.file.NoSuchFileException) {
+                return refused(StashGenerationRefusal.UnknownGeneration(id))
+            }
+            val heldRoot = anchor
+            afterRootOpened()
+            val files = heldRoot.files(id)
+            val result = StashGenerationStreamResult.Content(id, files) { heldRoot.close() }
+            anchor = null
+            return result
+        } catch (e: MissingGeneration) {
+            return refused(StashGenerationRefusal.UnknownGeneration(id))
+        } catch (e: IOException) {
+            return unreadable(e.message ?: "unreadable")
+        } catch (e: UnsupportedOperationException) {
+            return unreadable("the file store cannot read without following links")
+        } finally {
+            anchor?.close()
+        }
+    }
 
     override fun open(id: StashGenerationId): StashGenerationResult {
         if (!namesALocation(id)) return refused(StashGenerationRefusal.UnknownGeneration(id))
@@ -55,6 +90,156 @@ class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPor
             refused(StashGenerationRefusal.Unreadable(id, e.message ?: "unreadable"))
         } catch (e: UnsupportedOperationException) {
             refused(StashGenerationRefusal.Unreadable(id, "the file store cannot read without following links"))
+        }
+    }
+
+    private fun openControlRoot(): SecureDirectoryStream<Path> {
+        val absolute = controlRoot.toAbsolutePath().normalize()
+        val first = Files.newDirectoryStream(absolute.root)
+        var current = first as? SecureDirectoryStream<Path> ?: run {
+            first.close()
+            throw IOException("the file store cannot anchor retained reads")
+        }
+        try {
+            for (segment in absolute) {
+                val next = current.newDirectoryStream(segment, LinkOption.NOFOLLOW_LINKS)
+                try {
+                    current.close()
+                } catch (failure: Throwable) {
+                    next.close()
+                    throw failure
+                }
+                current = next
+            }
+            return current
+        } catch (failure: Throwable) {
+            try { current.close() } catch (closeFailure: Throwable) { failure.addSuppressed(closeFailure) }
+            throw failure
+        }
+    }
+
+    private inner class RootAnchor(private val root: SecureDirectoryStream<Path>) : java.io.Closeable {
+        private var closed = false
+        private var snapshot: SecureDirectoryStream<Path>? = null
+
+        @Synchronized
+        fun files(id: StashGenerationId): List<StashStreamFile> {
+            if (closed) throw IOException("the generation is closed")
+            val segments = listOf(STASHES_DIR, id.runId, id.name, GENERATION_PREFIX + id.generation)
+            return withDirectories(root, segments) { generation ->
+                val record = generation.newByteChannel(
+                    Path.of(RECORD_FILE_NAME), setOf(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS),
+                ).use { channel ->
+                    val size = channel.size()
+                    if (size > MAX_RECORD_BYTES) throw IOException("the record of the generation exceeds $MAX_RECORD_BYTES bytes")
+                    val buffer = ByteBuffer.allocate(size.toInt())
+                    while (buffer.hasRemaining()) if (channel.read(buffer) < 0) break
+                    String(buffer.array(), 0, buffer.position(), StandardCharsets.UTF_8)
+                }
+                val rows = when (val parsed = parseRecord(id, record)) {
+                    is ParsedRecord.Malformed -> throw IOException("the record of the generation is malformed: ${parsed.detail}")
+                    is ParsedRecord.Rows -> parsed.rows
+                }
+                val missing = rows.associateBy { it.relPath }.toMutableMap()
+                val executable = mutableMapOf<String, Boolean>()
+                val tree = generation.newDirectoryStream(Path.of(TREE_DIR), LinkOption.NOFOLLOW_LINKS)
+                snapshot = tree
+                inventory(tree, "", missing, executable)
+                if (missing.isNotEmpty()) throw IOException("the tree misses '${missing.keys.first()}'")
+                rows.map { row ->
+                    StashStreamFile(row.relPath, row.sha256, row.sizeBytes, executable.getValue(row.relPath)) {
+                        open(row)
+                    }
+                }
+            }
+        }
+
+        private fun inventory(
+            directory: SecureDirectoryStream<Path>,
+            prefix: String,
+            missing: MutableMap<String, Row>,
+            executable: MutableMap<String, Boolean>,
+        ) {
+            for (entry in directory) {
+                val name = entry.fileName
+                val relPath = if (prefix.isEmpty()) name.toString() else "$prefix/$name"
+                val view = directory.getFileAttributeView(
+                    name, java.nio.file.attribute.BasicFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS,
+                ) ?: throw IOException("cannot inspect '$relPath'")
+                val attrs = view.readAttributes()
+                when {
+                    attrs.isDirectory -> directory.newDirectoryStream(name, LinkOption.NOFOLLOW_LINKS).use {
+                        inventory(it, relPath, missing, executable)
+                    }
+                    attrs.isRegularFile -> {
+                        if (missing.remove(relPath) == null) throw IOException("the tree holds unrecorded '$relPath'")
+                        val posix = directory.getFileAttributeView(
+                            name, java.nio.file.attribute.PosixFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS,
+                        )
+                        executable[relPath] = posix?.readAttributes()?.permissions()?.contains(PosixFilePermission.OWNER_EXECUTE) ?: false
+                    }
+                    else -> throw IOException("the tree holds '$relPath', which is not a regular file")
+                }
+            }
+        }
+
+        private fun <T> withDirectories(
+            directory: SecureDirectoryStream<Path>, segments: List<String>, action: (SecureDirectoryStream<Path>) -> T,
+        ): T {
+            if (segments.isEmpty()) return action(directory)
+            val next = try {
+                directory.newDirectoryStream(Path.of(segments.first()), LinkOption.NOFOLLOW_LINKS)
+            } catch (e: java.nio.file.NoSuchFileException) {
+                throw MissingGeneration()
+            }
+            return next.use { withDirectories(it, segments.drop(1), action) }
+        }
+
+        @Synchronized
+        fun open(row: Row): java.io.InputStream {
+            if (closed) throw IOException("the generation is closed")
+            return openRetainedFile(snapshot ?: throw IOException("the generation has no snapshot"), row)
+        }
+
+        @Synchronized
+        override fun close() {
+            if (!closed) {
+                closed = true
+                try {
+                    snapshot?.close()
+                } finally {
+                    root.close()
+                }
+            }
+        }
+    }
+
+    private fun openRetainedFile(root: SecureDirectoryStream<Path>, row: Row): java.io.InputStream {
+        val segments = row.relPath.split('/')
+        if (segments.any { !isSingleSegment(it) }) throw IOException("the retained file has an unsafe path")
+        val opened = ArrayList<java.nio.file.DirectoryStream<Path>>()
+        var channel: java.nio.channels.SeekableByteChannel? = null
+        try {
+            var directory = root
+            for (segment in segments.dropLast(1)) {
+                val next = directory.newDirectoryStream(Path.of(segment), LinkOption.NOFOLLOW_LINKS)
+                opened.add(next)
+                directory = next
+            }
+            channel = directory.newByteChannel(
+                Path.of(segments.last()), setOf(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS),
+            )
+            if (channel.size() != row.sizeBytes) throw IOException("'${row.relPath}' size differs from the record")
+            while (opened.isNotEmpty()) opened.removeAt(opened.lastIndex).close()
+            val stream = VerifiedRetainedInputStream(Channels.newInputStream(channel), row.sizeBytes, row.sha256)
+            channel = null
+            return stream
+        } finally {
+            try {
+                channel?.close()
+            } finally {
+                for (directory in opened.asReversed()) runCatching { directory.close() }
+            }
         }
     }
 
@@ -110,7 +295,7 @@ class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPor
      * not a regular file, and refused as such.
      */
     private fun treeMismatch(tree: Path, rows: List<Row>): String? {
-        val found = sortedSetOf<String>()
+        val missing = rows.mapTo(mutableSetOf()) { it.relPath }
         Files.walk(tree).use { stream ->
             for (node in stream) {
                 if (node == tree) continue
@@ -118,14 +303,14 @@ class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPor
                 val relPath = tree.relativize(node).joinToString(PATH_SEPARATOR)
                 when {
                     attributes.isDirectory -> Unit
-                    attributes.isRegularFile -> found.add(relPath)
+                    attributes.isRegularFile -> if (!missing.remove(relPath)) {
+                        return "the tree holds '$relPath', which the record does not name"
+                    }
                     else -> return "the tree holds '$relPath', which is not a regular file"
                 }
             }
         }
-        val recorded = rows.map { it.relPath }.toSortedSet()
-        (recorded - found).firstOrNull()?.let { return "the tree misses '$it', which the record names" }
-        (found - recorded).firstOrNull()?.let { return "the tree holds '$it', which the record does not name" }
+        missing.minOrNull()?.let { return "the tree misses '$it', which the record names" }
         return null
     }
 
@@ -216,6 +401,8 @@ class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPor
 
     private fun refused(refusal: StashGenerationRefusal): StashGenerationResult =
         StashGenerationResult.Refused(refusal)
+
+    private class MissingGeneration : IOException()
 
     private class Row(val relPath: String, val sha256: String, val sizeBytes: Long)
 

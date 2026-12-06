@@ -7,6 +7,9 @@ import dev.rubentxu.pipeline.v2.events.DomainEvent
 import dev.rubentxu.pipeline.v2.events.EventSink
 import dev.rubentxu.pipeline.v2.runtime.capture.CapturedContentRefusal
 import dev.rubentxu.pipeline.v2.runtime.capture.CapturedContentResult
+import dev.rubentxu.pipeline.v2.runtime.capture.CapturedContentStreamResult
+import java.io.IOException
+import org.junit.jupiter.api.Assertions.assertThrows
 import dev.rubentxu.pipeline.v2.runtime.capture.RetainedCaptureStore
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -60,6 +63,38 @@ class RetainedCaptureReadBackTest {
             CapturedContentResult.Refused::class.java,
             RetainedCaptureStore(controlRoot).open(captureId),
         ).refusal
+
+    @Test
+    fun `incremental capture validates the retained bytes and closes an abandoned read`() {
+        Files.createDirectories(workspace.resolve("build"))
+        Files.writeString(workspace.resolve("build/a.txt"), "captured-content")
+        val receipt = archive("build/**")
+        Files.delete(workspace.resolve("build/a.txt"))
+        val store = RetainedCaptureStore(controlRoot)
+        val opened = assertInstanceOf(CapturedContentStreamResult.Content::class.java, store.openStream(receipt.captureId.value))
+        assertEquals(receipt.size, opened.sizeBytes)
+        assertEquals(receipt.blobId.value, opened.sha256)
+        val buffer = ByteArray(3)
+        val bytes = java.io.ByteArrayOutputStream()
+        opened.stream.use { stream ->
+            while (true) {
+                val n = stream.read(buffer)
+                if (n < 0) break
+                bytes.write(buffer, 0, n)
+            }
+        }
+        assertArrayEquals("captured-content".toByteArray(), bytes.toByteArray())
+        val abandoned = assertInstanceOf(CapturedContentStreamResult.Content::class.java, store.openStream(receipt.captureId.value))
+        abandoned.stream.read()
+        abandoned.stream.close()
+        assertThrows(IOException::class.java) { abandoned.stream.read() }
+        assertArrayEquals(bytes.toByteArray(), content(receipt.captureId.value).bytes)
+        Files.writeString(controlRoot.resolve("artefacts/run-1/stage-a/_blobs").resolve(receipt.blobId.value), "z".repeat(receipt.size.toInt()))
+        val corrupt = assertInstanceOf(CapturedContentStreamResult.Content::class.java, store.openStream(receipt.captureId.value))
+        assertThrows(IOException::class.java) { corrupt.stream.use { it.readBytes() } }
+        assertThrows(IOException::class.java) { corrupt.stream.read() }
+        assertInstanceOf(CapturedContentRefusal.Diverged::class.java, refusal(receipt.captureId.value))
+    }
 
     @Test
     fun `an archived file that was deleted from the workspace is read back with the captured content`() {

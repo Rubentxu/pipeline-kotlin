@@ -63,6 +63,53 @@ interface StashGenerationReadPort {
     }
 }
 
+/**
+ * Incremental access to individual files of a retained generation.
+ *
+ * The retained store requires a trusted local filesystem: standard JVM file opens cannot
+ * atomically refuse a FIFO without potentially blocking while opening it. A process able to
+ * replace retained files can therefore stall an open; cancellation cannot be guaranteed to
+ * interrupt such an operating-system call.
+ */
+interface StashGenerationStreamReadPort {
+    /** Resolves the generation and checks its tree without gathering its contents. */
+    fun openGenerationStream(id: StashGenerationId): StashGenerationStreamResult
+}
+
+/** A generation's recorded file metadata and its incremental reader, or a refusal. */
+sealed interface StashGenerationStreamResult {
+    /**
+     * Each file must be read to completion to establish its digest; partial bytes are provisional.
+     * Close this handle when finished to release the generation's retained directory. Closing it
+     * prevents later opens but does not close file streams already handed to the caller.
+     */
+    class Content @JvmOverloads constructor(
+        val id: StashGenerationId,
+        val files: List<StashStreamFile>,
+        private val release: () -> Unit = {},
+    ) : StashGenerationStreamResult, java.io.Closeable {
+        override fun close() = release()
+    }
+    /** The generation or its tree cannot be resolved. */
+    class Refused(val refusal: StashGenerationRefusal) : StashGenerationStreamResult
+}
+
+/**
+ * A retained file with expected identity; each opened stream must be closed by its caller.
+ * The provider's opener must verify size and digest before successful completion and close
+ * its source on failure. Until completion the bytes are provisional.
+ */
+class StashStreamFile(
+    val relPath: String,
+    val sha256: String,
+    val sizeBytes: Long,
+    val executable: Boolean,
+    private val opener: () -> java.io.InputStream,
+) {
+    /** Opens the retained file; EOF verifies the bytes, and errors throw IOException. */
+    fun open(): java.io.InputStream = opener()
+}
+
 /** The closed answer of a read-back by generation. */
 sealed interface StashGenerationResult {
 

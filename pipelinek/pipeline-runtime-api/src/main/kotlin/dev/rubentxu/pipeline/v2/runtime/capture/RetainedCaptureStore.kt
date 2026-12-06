@@ -30,7 +30,40 @@ import java.util.UUID
  * must sit physically inside the retention root, nothing is followed through a final
  * symbolic link, and the bytes delivered are the bytes that were digested.
  */
-class RetainedCaptureStore(private val controlRoot: Path) : CapturedContentReadPort {
+class RetainedCaptureStore(private val controlRoot: Path) : CapturedContentReadPort, CapturedContentStreamReadPort {
+
+    override fun openStream(captureId: String): CapturedContentStreamResult {
+        fun refused(refusal: CapturedContentRefusal) = CapturedContentStreamResult.Refused(refusal)
+        if (!CAPTURE_ID.matches(captureId)) return refused(CapturedContentRefusal.UnknownCapture(captureId))
+        return try {
+            val recordPath = findRecord(captureId)
+                ?: return refused(CapturedContentRefusal.UnknownCapture(captureId))
+            val record = parseRecord(readSmall(recordPath))
+                ?: return refused(CapturedContentRefusal.Unreadable(captureId, "the capture record is malformed"))
+            val blob = recordPath.parent.parent.resolve(record.sha256)
+            if (!Files.isRegularFile(blob, LinkOption.NOFOLLOW_LINKS)) {
+                return refused(CapturedContentRefusal.Unreadable(captureId, "the digest address is not a regular file"))
+            }
+            val channel = FileChannel.open(blob, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+            try {
+                if (channel.size() != record.size) {
+                    channel.close()
+                    return refused(CapturedContentRefusal.Unreadable(captureId, "the address size differs from the record"))
+                }
+                CapturedContentStreamResult.Content(
+                    captureId, record.runId, record.stageName, record.name, record.sha256, record.size,
+                    VerifiedRetainedInputStream(java.nio.channels.Channels.newInputStream(channel), record.size, record.sha256),
+                )
+            } catch (failure: Throwable) {
+                try { channel.close() } catch (closeFailure: Throwable) { failure.addSuppressed(closeFailure) }
+                throw failure
+            }
+        } catch (e: IOException) {
+            refused(CapturedContentRefusal.Unreadable(captureId, e.message ?: "unreadable"))
+        } catch (e: UnsupportedOperationException) {
+            refused(CapturedContentRefusal.Unreadable(captureId, "the file store cannot open without following links"))
+        }
+    }
 
     override fun open(captureId: String): CapturedContentResult {
         if (!CAPTURE_ID.matches(captureId)) return refused(CapturedContentRefusal.UnknownCapture(captureId))

@@ -1,5 +1,9 @@
 package dev.rubentxu.pipeline.v2.runtime.capture
 
+import java.io.IOException
+import java.io.InputStream
+import java.security.MessageDigest
+
 /**
  * The id under which a build advertises the read-back of captured content by capture
  * identity.
@@ -45,6 +49,83 @@ interface CapturedContentReadPort {
          * retained and true; it is only not handed out in one read.
          */
         const val MAX_READ_BACK_BYTES: Long = 1_073_741_824L
+    }
+}
+
+/** Incremental capture read-back, independent of the bounded, verified array API. */
+interface CapturedContentStreamReadPort {
+    /** Opens retained content, or returns the same lookup refusals as the array API. */
+    fun openStream(captureId: String): CapturedContentStreamResult
+}
+
+/** An opened stream or a refusal before any bytes are delivered. */
+sealed interface CapturedContentStreamResult {
+    /** Metadata and a stream whose integrity is established only on reaching EOF. */
+    class Content(
+        val captureId: String,
+        val runId: String,
+        val stageName: String,
+        val name: String,
+        val sha256: String,
+        val sizeBytes: Long,
+        val stream: InputStream,
+    ) : CapturedContentStreamResult
+
+    /** The capture cannot be opened. */
+    class Refused(val refusal: CapturedContentRefusal) : CapturedContentStreamResult
+}
+
+/**
+ * Verifies an incremental retained read at its end. Bytes read before completion are
+ * provisional; callers must discard them when reading fails or is abandoned. Closing early
+ * releases the source without claiming verification. Read errors close the source.
+ */
+internal class VerifiedRetainedInputStream(
+    private val source: InputStream,
+    private val expectedSize: Long,
+    private val expectedSha256: String,
+) : InputStream() {
+    private val digest = MessageDigest.getInstance("SHA-256")
+    private var count = 0L
+    private var closed = false
+    private var verified = false
+
+    override fun read(): Int {
+        val one = ByteArray(1)
+        return if (read(one, 0, 1) == -1) -1 else one[0].toInt() and 0xff
+    }
+
+    override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+        java.util.Objects.checkFromIndexSize(offset, length, bytes.size)
+        if (closed && !verified) throw IOException("the retained stream is closed")
+        if (length == 0) return 0
+        if (verified) return -1
+        try {
+            val read = source.read(bytes, offset, minOf(length.toLong(), expectedSize - count).toInt())
+            if (read < 0 && count != expectedSize) throw IOException("the retained content ended early")
+            if (read > 0) {
+                digest.update(bytes, offset, read)
+                count += read
+            }
+            if (count == expectedSize) {
+                if (source.read() != -1) throw IOException("the retained content exceeded its recorded size")
+                val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                if (actual != expectedSha256) throw IOException("the retained content digest differs: $actual")
+                verified = true
+                close()
+            }
+            return if (verified && read == 0) -1 else read
+        } catch (failure: Throwable) {
+            try { close() } catch (closeFailure: Throwable) { failure.addSuppressed(closeFailure) }
+            throw failure
+        }
+    }
+
+    override fun close() {
+        if (!closed) {
+            closed = true
+            source.close()
+        }
     }
 }
 

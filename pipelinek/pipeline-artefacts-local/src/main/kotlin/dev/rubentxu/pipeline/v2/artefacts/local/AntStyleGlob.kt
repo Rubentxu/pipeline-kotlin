@@ -3,6 +3,9 @@ package dev.rubentxu.pipeline.v2.artefacts.local
 import java.nio.file.Files
 import java.nio.file.Path
 
+/** The complete selection cannot fit within the requested file count. */
+class GlobSelectionLimitExceeded(val maxFiles: Int) : RuntimeException("selection exceeds the limit of $maxFiles files")
+
 /**
  * Ant-style glob pattern matcher.
  *
@@ -160,28 +163,37 @@ class AntStyleGlob private constructor(internal val patternList: List<String>) {
         excludes: List<String> = emptyList(),
         defaultExcludes: Boolean = true,
     ): List<Path> {
+        return matchBounded(root, excludes, defaultExcludes, Int.MAX_VALUE)
+    }
+
+    /**
+     * Returns the complete sorted selection, or throws when it exceeds [maxFiles].
+     * Traversal stops at the first excess; no truncated selection is returned.
+     */
+    fun matchBounded(root: Path, excludes: List<String>, defaultExcludes: Boolean, maxFiles: Int): List<Path> {
+        require(maxFiles >= 0) { "maxFiles must not be negative" }
         val effectiveExcludes = if (defaultExcludes) excludes + DEFAULT_EXCLUDES else excludes
-
-        val allFiles = Files.walk(root).use { stream ->
-            stream.filter { Files.isRegularFile(it) }.toList()
-        }
-
-        // Each pattern is compiled ONCE, into the dialect the engine speaks, and then asked
-        // about every file. Compiling per file would re-parse the same pattern for every path
-        // under the root.
         val excludePatterns = effectiveExcludes.map { AntGlobPattern(it) }
         val includePatterns = patternList.map { AntGlobPattern(it) }
-
-        val matched = allFiles
-            .filter { file ->
-                val rel = root.relativize(file)
-                val relStr = rel.toString()
-                val matchesInclude = includePatterns.any { it.matches(relStr) }
-                val matchesExclude = excludePatterns.any { it.matches(relStr) }
-                matchesInclude && !matchesExclude
+        val matched = mutableListOf<Path>()
+        Files.walk(root).use { stream ->
+            val paths = stream.iterator()
+            while (paths.hasNext()) {
+                val file = paths.next()
+                val attributes = try {
+                    Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes::class.java)
+                } catch (e: java.nio.file.NoSuchFileException) {
+                    if (Files.isSymbolicLink(file)) continue
+                    throw e
+                }
+                if (!attributes.isRegularFile) continue
+                val relative = root.relativize(file).toString()
+                if (includePatterns.any { it.matches(relative) } && excludePatterns.none { it.matches(relative) }) {
+                    if (matched.size == maxFiles) throw GlobSelectionLimitExceeded(maxFiles)
+                    matched.add(file)
+                }
             }
-            .toSet()
-
+        }
         return matched.sortedBy { it.toString() }
     }
 }

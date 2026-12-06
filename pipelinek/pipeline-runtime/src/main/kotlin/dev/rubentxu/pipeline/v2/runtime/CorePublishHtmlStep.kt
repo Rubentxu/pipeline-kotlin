@@ -130,13 +130,13 @@ object CorePublishHtmlStep {
                     name = "keepAll",
                     type = StepArgumentType.BOOLEAN,
                     required = false,
-                    description = "whether every file of the report is published, and not only the ones that changed",
+                    description = "retention across runs is unsupported; true is refused and false is the default",
                 ),
                 StepArgument(
                     name = "allowMissing",
                     type = StepArgumentType.BOOLEAN,
                     required = false,
-                    description = "whether a report with no files is published instead of refused",
+                    description = "whether a missing directory or empty selection is skipped instead of refused",
                 ),
                 StepArgument(
                     name = "escapeUnderscores",

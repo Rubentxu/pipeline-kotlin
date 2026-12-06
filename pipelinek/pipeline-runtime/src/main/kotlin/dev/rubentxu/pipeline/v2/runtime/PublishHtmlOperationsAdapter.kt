@@ -2,6 +2,7 @@ package dev.rubentxu.pipeline.v2.runtime
 
 import dev.rubentxu.pipeline.v2.runtime.durable.WorkspaceResolver
 import dev.rubentxu.pipeline.v2.artefacts.local.AntStyleGlob
+import dev.rubentxu.pipeline.v2.artefacts.local.GlobSelectionLimitExceeded
 import dev.rubentxu.pipeline.v2.domain.FailureKind
 import dev.rubentxu.pipeline.v2.events.EventSink
 import dev.rubentxu.pipeline.v2.events.HtmlReportEntry
@@ -18,6 +19,16 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.attribute.BasicFileAttributes
 import java.time.Instant
 import java.util.UUID
+
+internal class HtmlCleanupFailure(cause: Exception) : Exception("cleanup failed (${cause.javaClass.simpleName})", cause)
+
+internal inline fun suppressCleanupFailure(original: Exception, cleanup: () -> Unit) {
+    try {
+        cleanup()
+    } catch (failure: Exception) {
+        original.addSuppressed(HtmlCleanupFailure(failure))
+    }
+}
 
 /**
  * The ceilings of one publication: how many files, how many bytes in one file and how many
@@ -88,7 +99,11 @@ class PublishHtmlOperationsAdapter(
         return resolver.ensureCreated(resolver.resolve(stageIdentity.name, stageIdentity.index))
     }
 
-    override fun publish(input: PublishHtmlInput): PublishHtmlResult {
+    override fun publish(input: PublishHtmlInput): PublishHtmlResult = publishWithSelection(input) { reportDir ->
+        AntStyleGlob(input.reportFiles).matchBounded(reportDir, emptyList(), true, limits.maxFiles)
+    }
+
+    internal fun publishWithSelection(input: PublishHtmlInput, select: (Path) -> List<Path>): PublishHtmlResult {
         publishRefusal(input)?.let { return it }
         // keepAll has NO interpreter: no retention decision exists that could give it a
         // meaning, and a declared-but-dropped policy is a silent lie, so a request that
@@ -167,12 +182,14 @@ class PublishHtmlOperationsAdapter(
         }
 
         val matched: List<Path> = try {
-            AntStyleGlob(input.reportFiles).match(
-                root = reportDir,
-                excludes = emptyList(),
-                defaultExcludes = true,
-            )
-        } catch (e: Exception) {
+            select(reportDir)
+        } catch (e: GlobSelectionLimitExceeded) {
+            return refuse(input, "reportFiles glob '${input.reportFiles}' failed: ${e.message}", FailureKind.SCRIPT)
+        } catch (e: java.io.UncheckedIOException) {
+            return refuse(input, "reportFiles glob '${input.reportFiles}' cannot be read: ${e.cause?.message}", FailureKind.INFRASTRUCTURE)
+        } catch (e: IOException) {
+            return refuse(input, "reportFiles glob '${input.reportFiles}' cannot be read: ${e.message}", FailureKind.INFRASTRUCTURE)
+        } catch (e: IllegalArgumentException) {
             return refuse(input, "reportFiles glob '${input.reportFiles}' failed: ${e.message}", FailureKind.SCRIPT)
         }
         if (matched.isEmpty()) {
@@ -183,7 +200,11 @@ class PublishHtmlOperationsAdapter(
                 FailureKind.SCRIPT,
             )
         }
-        publishLimitRefusal(matched)?.let { return refuse(input, it, FailureKind.SCRIPT) }
+        try {
+            publishLimitRefusal(matched)?.let { return refuse(input, it, FailureKind.SCRIPT) }
+        } catch (e: IOException) {
+            return refuse(input, "report files cannot be read: ${e.message}", FailureKind.INFRASTRUCTURE)
+        }
 
         return capture(input, reportDir, matched)
     }
@@ -241,7 +262,13 @@ class PublishHtmlOperationsAdapter(
         return null
     }
 
-    private fun capture(input: PublishHtmlInput, reportDir: Path, matched: List<Path>): PublishHtmlResult {
+    internal fun capture(
+        input: PublishHtmlInput,
+        reportDir: Path,
+        matched: List<Path>,
+        cleanup: (Path) -> Unit = ::deleteTree,
+        openSource: (Path) -> java.io.InputStream = { Files.newInputStream(it, LinkOption.NOFOLLOW_LINKS) },
+    ): PublishHtmlResult {
         val publicationId = UUID.randomUUID().toString()
         val zone = "html-" + PublishHtmlSanitiser.sanitize(input.name, input.escapeUnderscores)
             .take(MAX_ZONE_LABEL) + "-" + publicationId
@@ -252,8 +279,23 @@ class PublishHtmlOperationsAdapter(
             eventSink = NullEventSink,
             workspaceBase = workspaceBase,
         )
-        return try {
-            val receipts = captureAdapter.captureAll(reportDir, matched)
+        var staging: Path? = null
+        val published = try {
+            Files.createDirectories(controlDirRoot)
+            val snapshot = Files.createTempDirectory(controlDirRoot, ".html-capture-")
+            staging = snapshot
+            val staged = stageWithinLimits(reportDir, matched, snapshot, openSource)
+            val receipts = captureAdapter.captureAll(snapshot, staged)
+            var total = 0L
+            for (receipt in receipts) {
+                if (receipt.size > limits.maxFileBytes || receipt.size > limits.maxTotalBytes - total) {
+                    throw ArchiveCaptureRefusal("captured receipt exceeds the publication byte limit")
+                }
+                total += receipt.size
+            }
+            if (receipts.size > limits.maxFiles) {
+                throw ArchiveCaptureRefusal("captured receipts exceed the publication file limit")
+            }
             val entries = receipts.map {
                 HtmlReportEntry(
                     relPath = it.name.value.replace(File.separatorChar, '/'),
@@ -267,34 +309,98 @@ class PublishHtmlOperationsAdapter(
             val entryPoints = entries.filter { it.relPath == INDEX_ENTRY }.map { it.relPath }
             val targetPath = WorkspaceResolver(controlDirRoot, workspaceBase)
                 .resolveArchiveDir(runIdString, zone).toString()
-            eventSink.append(
-                HtmlReportPublished(
-                    eventId = UUID.randomUUID().toString(),
-                    runId = runIdString,
-                    sequence = 0L,
-                    occurredAt = Instant.now(),
-                    stageName = stageIdentity.name,
-                    reportName = input.name,
-                    reportDir = input.reportDir,
-                    entries = entries,
-                    targetPath = targetPath,
-                    publicationId = publicationId,
-                    format = BUNDLE_FORMAT,
-                    entryPoints = entryPoints,
-                ),
-            )
+            try {
+                cleanup(snapshot)
+            } catch (e: Exception) {
+                throw HtmlCleanupFailure(e)
+            }
+            staging = null
             PublishHtmlPublished(
                 entries = entries,
                 targetPath = targetPath,
                 publicationId = publicationId,
                 entryPoints = entryPoints,
             )
-        } catch (e: ArchiveCaptureRefusal) {
-            discardZone(zone)
-            refuse(input, "publishHTML '${input.name}' failed: ${e.message}", FailureKind.SCRIPT)
         } catch (e: Exception) {
-            discardZone(zone)
-            refuse(input, "publishHTML '${input.name}' failed: ${e.message}", FailureKind.INFRASTRUCTURE)
+            staging?.let { suppressCleanupFailure(e) { cleanup(it) } }
+            suppressCleanupFailure(e) { discardZone(zone) }
+            val kind = if (e is ArchiveCaptureRefusal) FailureKind.SCRIPT else FailureKind.INFRASTRUCTURE
+            val secondaryFailures = e.suppressed.joinToString("") {
+                if (it is HtmlCleanupFailure) "; cleanup failed (${it.cause?.javaClass?.simpleName})"
+                else "; secondary failure (${it.javaClass.simpleName})"
+            }
+            return refuse(input, "publishHTML '${input.name}' failed: ${e.message}$secondaryFailures", kind)
+        }
+        eventSink.append(
+            HtmlReportPublished(
+                eventId = UUID.randomUUID().toString(),
+                runId = runIdString,
+                sequence = 0L,
+                occurredAt = Instant.now(),
+                stageName = stageIdentity.name,
+                reportName = input.name,
+                reportDir = input.reportDir,
+                entries = published.entries,
+                targetPath = published.targetPath,
+                publicationId = published.publicationId,
+                format = BUNDLE_FORMAT,
+                entryPoints = published.entryPoints,
+            ),
+        )
+        return published
+    }
+
+    internal fun stageWithinLimits(
+        root: Path,
+        matched: List<Path>,
+        staging: Path,
+        openSource: (Path) -> java.io.InputStream = { Files.newInputStream(it, LinkOption.NOFOLLOW_LINKS) },
+    ): List<Path> {
+        return try {
+            stageFiles(root, matched, staging, openSource)
+        } catch (e: Exception) {
+            suppressCleanupFailure(e) { deleteTree(staging) }
+            throw e
+        }
+    }
+
+    private fun stageFiles(
+        root: Path,
+        matched: List<Path>,
+        staging: Path,
+        openSource: (Path) -> java.io.InputStream,
+    ): List<Path> {
+        if (matched.size > limits.maxFiles) throw ArchiveCaptureRefusal("report exceeds the file limit")
+        var total = 0L
+        return matched.map { source ->
+            val target = staging.resolve(root.relativize(source))
+            Files.createDirectories(target.parent)
+            var fileBytes = 0L
+            openSource(source).use { input ->
+                Files.newOutputStream(target).use { output ->
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val remaining = minOf(limits.maxFileBytes - fileBytes, limits.maxTotalBytes - total)
+                        val readSize = if (remaining >= buffer.size) buffer.size else (remaining.coerceAtLeast(0) + 1).toInt()
+                        val count = input.read(buffer, 0, readSize)
+                        if (count < 0) break
+                        if (count.toLong() > remaining) {
+                            throw ArchiveCaptureRefusal("report exceeds the byte limit during capture")
+                        }
+                        output.write(buffer, 0, count)
+                        fileBytes += count
+                        total += count
+                    }
+                }
+            }
+            target
+        }
+    }
+
+    private fun deleteTree(path: Path) {
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return
+        Files.walk(path).use { stream ->
+            stream.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
         }
     }
 

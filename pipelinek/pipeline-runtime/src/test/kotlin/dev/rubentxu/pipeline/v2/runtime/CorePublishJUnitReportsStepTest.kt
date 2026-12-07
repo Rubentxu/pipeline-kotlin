@@ -235,6 +235,19 @@ class CorePublishJUnitReportsStepTest {
         workspace,
     )
 
+    /** The context the limits are asked against, with the capture port the verdict reads from. */
+    private fun contextWith(ops: ArchiveArtifactsOperations): StepHandlerContext = StepHandlerContext(
+        runId = RunId("run-1"),
+        stepIndex = 0,
+        capabilities = Seams(
+            site = ExecutionLocation(
+                workspace = WorkspaceLease.Managed(workspace),
+                cwd = workspace,
+            ),
+            ops = ops,
+        ),
+    )
+
     // ---- AC #1: the producer declares type and format; nothing is guessed from names ----
 
     @Test
@@ -636,8 +649,52 @@ class CorePublishJUnitReportsStepTest {
 
         val failed = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, output)
         assertEquals(FailureKind.USER, failed.failureKind)
+        assertTrue(failed.message.contains("more than"), failed.message)
         assertTrue(failed.message.contains("aggregate ceiling"), failed.message)
         assertEquals(0, ops.readBacks.size)
+    }
+
+    @Test
+    fun `a capture whose total is the largest representable one is refused naming the total it holds`() {
+        Files.createDirectories(workspace.resolve("r"))
+        Files.writeString(workspace.resolve("r/a.xml"), surefireXml)
+        val ops = FakeArchiveOps(
+            ArchiveArtifactsSuccess(
+                listOf(receiptNaming("g/huge.xml", BlobId("0".repeat(64)), Long.MAX_VALUE)),
+            ),
+            workspace,
+        )
+
+        val output = execute(PublishJUnitReportsInput(artifacts = "r/*.xml"), ops)
+
+        val failed = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, output)
+        assertEquals(FailureKind.USER, failed.failureKind)
+        assertTrue(failed.message.contains(Long.MAX_VALUE.toString()), failed.message)
+        assertEquals(0, ops.readBacks.size)
+    }
+
+    @Test
+    fun `a budget of zero reports and a budget of zero bytes are limits and not crashes`() {
+        Files.createDirectories(workspace.resolve("r"))
+        Files.writeString(workspace.resolve("r/a.xml"), surefireXml)
+
+        val noReports = CorePublishJUnitReportsStep.executeWithLimits(
+            input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+            ctx = contextWith(successOps()),
+            maxPublishedReports = 0,
+        )
+        val refusedByCount = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, noReports)
+        assertEquals(FailureKind.USER, refusedByCount.failureKind)
+        assertTrue(refusedByCount.message.contains("ceiling of 0"), refusedByCount.message)
+
+        val noBytes = CorePublishJUnitReportsStep.executeWithLimits(
+            input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+            ctx = contextWith(successOps("r/a.xml")),
+            maxTotalPublishedBytes = 0L,
+        )
+        val refusedByBytes = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, noBytes)
+        assertEquals(FailureKind.USER, refusedByBytes.failureKind)
+        assertTrue(refusedByBytes.message.contains("aggregate ceiling"), refusedByBytes.message)
     }
 
     @Test

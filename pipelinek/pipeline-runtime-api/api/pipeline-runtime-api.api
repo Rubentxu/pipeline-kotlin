@@ -51,7 +51,30 @@ public final class dev/rubentxu/pipeline/v2/runtime/capture/CapturedContentResul
 	public final fun getRefusal ()Ldev/rubentxu/pipeline/v2/runtime/capture/CapturedContentRefusal;
 }
 
-public final class dev/rubentxu/pipeline/v2/runtime/capture/RetainedCaptureStore : dev/rubentxu/pipeline/v2/runtime/capture/CapturedContentReadPort {
+public abstract interface class dev/rubentxu/pipeline/v2/runtime/capture/CapturedContentStreamReadPort {
+	public abstract fun openStream (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/runtime/capture/CapturedContentStreamResult;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/runtime/capture/CapturedContentStreamResult {
+}
+
+public final class dev/rubentxu/pipeline/v2/runtime/capture/CapturedContentStreamResult$Content : dev/rubentxu/pipeline/v2/runtime/capture/CapturedContentStreamResult {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/io/InputStream;)V
+	public final fun getCaptureId ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getRunId ()Ljava/lang/String;
+	public final fun getSha256 ()Ljava/lang/String;
+	public final fun getSizeBytes ()J
+	public final fun getStageName ()Ljava/lang/String;
+	public final fun getStream ()Ljava/io/InputStream;
+}
+
+public final class dev/rubentxu/pipeline/v2/runtime/capture/CapturedContentStreamResult$Refused : dev/rubentxu/pipeline/v2/runtime/capture/CapturedContentStreamResult {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/runtime/capture/CapturedContentRefusal;)V
+	public final fun getRefusal ()Ldev/rubentxu/pipeline/v2/runtime/capture/CapturedContentRefusal;
+}
+
+public final class dev/rubentxu/pipeline/v2/runtime/capture/RetainedCaptureStore : dev/rubentxu/pipeline/v2/runtime/capture/CapturedContentReadPort, dev/rubentxu/pipeline/v2/runtime/capture/CapturedContentStreamReadPort {
 	public static final field ARTEFACTS_DIR Ljava/lang/String;
 	public static final field BLOB_ZONE Ljava/lang/String;
 	public static final field MAX_RECORD_BYTES J
@@ -59,10 +82,11 @@ public final class dev/rubentxu/pipeline/v2/runtime/capture/RetainedCaptureStore
 	public static final field RECORD_HEADER Ljava/lang/String;
 	public fun <init> (Ljava/nio/file/Path;)V
 	public fun open (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/runtime/capture/CapturedContentResult;
+	public fun openStream (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/runtime/capture/CapturedContentStreamResult;
 	public final fun record (Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V
 }
 
-public final class dev/rubentxu/pipeline/v2/runtime/capture/RetainedStashStore : dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationReadPort {
+public final class dev/rubentxu/pipeline/v2/runtime/capture/RetainedStashStore : dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationReadPort, dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationStreamReadPort {
 	public static final field GENERATION_PREFIX Ljava/lang/String;
 	public static final field MAX_RECORD_BYTES J
 	public static final field PATH_SEPARATOR Ljava/lang/String;
@@ -72,6 +96,7 @@ public final class dev/rubentxu/pipeline/v2/runtime/capture/RetainedStashStore :
 	public static final field TREE_DIR Ljava/lang/String;
 	public fun <init> (Ljava/nio/file/Path;)V
 	public fun open (Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;)Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationResult;
+	public fun openGenerationStream (Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;)Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationStreamResult;
 }
 
 public final class dev/rubentxu/pipeline/v2/runtime/capture/StashFileContent {
@@ -149,6 +174,27 @@ public final class dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationResul
 	public final fun getRefusal ()Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationRefusal;
 }
 
+public abstract interface class dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationStreamReadPort {
+	public abstract fun openGenerationStream (Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;)Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationStreamResult;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationStreamResult {
+}
+
+public final class dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationStreamResult$Content : dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationStreamResult, java/io/Closeable {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;Ljava/util/List;)V
+	public fun <init> (Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;Ljava/util/List;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;Ljava/util/List;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public final fun getFiles ()Ljava/util/List;
+	public final fun getId ()Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;
+}
+
+public final class dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationStreamResult$Refused : dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationStreamResult {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationRefusal;)V
+	public final fun getRefusal ()Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationRefusal;
+}
+
 public final class dev/rubentxu/pipeline/v2/runtime/capture/StashImportEntry {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;JZ)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;JZILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -186,6 +232,15 @@ public final class dev/rubentxu/pipeline/v2/runtime/capture/StashImportManifest$
 
 public final class dev/rubentxu/pipeline/v2/runtime/capture/StashImportManifestKt {
 	public static final field STASH_IMPORT_CAPABILITY_ID Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/runtime/capture/StashStreamFile {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;JZLkotlin/jvm/functions/Function0;)V
+	public final fun getExecutable ()Z
+	public final fun getRelPath ()Ljava/lang/String;
+	public final fun getSha256 ()Ljava/lang/String;
+	public final fun getSizeBytes ()J
+	public final fun open ()Ljava/io/InputStream;
 }
 
 public abstract interface class dev/rubentxu/pipeline/v2/runtime/control/CancelOutcome {

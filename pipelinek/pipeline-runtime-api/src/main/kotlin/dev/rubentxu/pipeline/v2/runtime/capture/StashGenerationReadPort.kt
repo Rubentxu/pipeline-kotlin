@@ -1,5 +1,9 @@
 package dev.rubentxu.pipeline.v2.runtime.capture
 
+import java.io.Closeable
+import java.io.IOException
+import java.io.InputStream
+
 /**
  * The id under which a build advertises the read-back of a stash by generation.
  *
@@ -61,6 +65,84 @@ interface StashGenerationReadPort {
          */
         const val MAX_READ_BACK_BYTES: Long = 1_073_741_824L
     }
+}
+
+/**
+ * Opens one generation of a retained stash for incremental, per-file streaming.
+ *
+ * Unlike [StashGenerationReadPort.open], this port validates the generation record and tree
+ * inventory without loading the file contents into memory or enforcing
+ * [StashGenerationReadPort.MAX_READ_BACK_BYTES]. Each file is read incrementally via
+ * [StashStreamFile.open] and verified for size and digest upon reaching EOF.
+ *
+ * The read needs a TRUSTED LOCAL CONTROL ROOT. Java 21 standard NIO cannot issue an open that
+ * checks the kind of a node and does not wait for one — an anchored directory stream anchors the
+ * DIRECTORY and not the open of a file inside it — so a writer able to swap a regular file for a
+ * FIFO between the check of its kind and the open of it can still make the open wait for a
+ * writer to appear; a control root whose contents only a trusted principal can modify takes
+ * that writer out of the scope of the threat. Where the filesystem offers no directory
+ * file-descriptor anchoring, the store validates the canonical path of every node instead.
+ *
+ * What the port holds in every case is narrower and is not conditional: a node that is not a
+ * regular file is refused and never served, a node that resolves outside the control root is
+ * refused, and the bytes are verified against the digest the record states when the read reaches
+ * its end, so a read that does not reach its end delivers nothing the consumer may keep.
+ */
+interface StashGenerationStreamReadPort {
+
+    /**
+     * Resolves the generation [id] and inventories its tree without gathering file bytes.
+     *
+     * An unknown or unnameable identity returns [StashGenerationRefusal.UnknownGeneration]; a
+     * missing or malformed record or an inconsistent tree returns
+     * [StashGenerationRefusal.Unreadable].
+     */
+    fun openGenerationStream(id: StashGenerationId): StashGenerationStreamResult
+}
+
+/** The closed answer of an incremental stash generation read-back: an opened handle or a refusal. */
+sealed interface StashGenerationStreamResult {
+
+    /**
+     * The recorded files of the generation, ready to be opened incrementally.
+     *
+     * Each file's stream must be read to EOF to verify its size and digest; bytes read before
+     * EOF are provisional and must be discarded if reading fails or is abandoned. Call [close]
+     * when finished to release any retained directory anchor. Closing prevents later
+     * [StashStreamFile.open] calls, while already-opened streams remain owned and closeable by
+     * their callers.
+     */
+    class Content @JvmOverloads constructor(
+        val id: StashGenerationId,
+        val files: List<StashStreamFile>,
+        private val release: () -> Unit = {},
+    ) : StashGenerationStreamResult, Closeable {
+        override fun close() = release()
+    }
+
+    /** The generation or its tree could not be opened; `refusal` names the fact that stopped it. */
+    class Refused(val refusal: StashGenerationRefusal) : StashGenerationStreamResult
+}
+
+/**
+ * One retained file in a stash generation with expected identity and incremental stream access.
+ *
+ * Each stream returned by [open] must be closed by its caller to release the underlying file
+ * handle. Implementations verify size and digest before completion and close the underlying
+ * source on error or early close; until EOF, delivered bytes are provisional.
+ */
+class StashStreamFile(
+    val relPath: String,
+    val sha256: String,
+    val sizeBytes: Long,
+    val executable: Boolean,
+    private val opener: () -> InputStream,
+) {
+    /**
+     * Opens an incremental stream for this retained file; EOF verifies size and digest, and
+     * reading or validation failures throw [IOException].
+     */
+    fun open(): InputStream = opener()
 }
 
 /** The closed answer of a read-back by generation. */

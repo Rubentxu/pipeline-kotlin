@@ -64,6 +64,15 @@ interface CapturedContentReadPort {
  *
  * Implementations never throw for a capture they cannot serve at lookup time: they return
  * [CapturedContentStreamResult.Refused].
+ *
+ * The read needs a TRUSTED LOCAL CONTROL ROOT. Java 21 standard NIO cannot issue an open that
+ * checks the kind of a node and does not wait for one, so a writer able to replace the retained
+ * file between the check of its kind and the open of it can still make the open wait for a
+ * writer to appear; a control root whose contents only a trusted principal can modify takes
+ * that writer out of the scope of the threat. What the port holds in every case is narrower
+ * and is not conditional: a node that is not a regular file is refused and never served, and
+ * the bytes are verified against the digest the capture recorded when the read reaches its
+ * end, so a read that does not reach its end delivers nothing the consumer may keep.
  */
 interface CapturedContentStreamReadPort {
 

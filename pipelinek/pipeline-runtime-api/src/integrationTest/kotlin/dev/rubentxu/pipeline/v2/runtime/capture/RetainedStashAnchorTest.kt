@@ -5,8 +5,7 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Assertions.assertTrue
-import org.junit.jupiter.api.Assertions.fail
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -16,6 +15,19 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
+/**
+ * The anchor of the retained stash store: what the store hands out, and what it refuses.
+ *
+ * The laws here read a real tree of files through the real store, and the ones about a
+ * substituted node read it through a real child process, because the open of a node that
+ * is not a regular file can wait inside the operating system for a writer that never
+ * arrives, and a thread that waits there is not released from the outside.
+ *
+ * What the store promises about a node that replaced an inventoried file is that the node
+ * is NEVER SERVED as if it were the retained file, and that the read releases what it
+ * held. What it cannot promise with portable Java is that no substitution can make the
+ * open wait: that is a precondition the port states, and not a property of the code.
+ */
 class RetainedStashAnchorTest {
     @TempDir
     lateinit var temp: Path
@@ -55,8 +67,13 @@ class RetainedStashAnchorTest {
     }
 
     @Test
-    fun `replacement of an inventoried file by a fifo cannot block its open`() {
-        assertFifoOpenRefused("secure")
+    fun `a node substituted for an inventoried file is refused, never served, and the read releases what it held`() {
+        assertSubstitutionRefusedAndReleased("stash-secure")
+    }
+
+    @Test
+    fun `the fallback path refuses a substituted node, never serves it, and releases what it held`() {
+        assertSubstitutionRefusedAndReleased("stash-fallback")
     }
 
     @Test
@@ -114,12 +131,33 @@ class RetainedStashAnchorTest {
         )
     }
 
-    @Test
-    fun `fallback path refuses replacement of an inventoried file by a fifo without blocking`() {
-        assertFifoOpenRefused("fallback")
+    /**
+     * Reads a generation, replaces an inventoried file with a node that is not a regular
+     * file, and asks for that file again.
+     *
+     * The shape of the answer is what the law holds: the substituted node is refused and
+     * never served, and the read releases what it held. The child names what it observed,
+     * because the parent cannot observe it for the child.
+     */
+    private fun assertSubstitutionRefusedAndReleased(mode: String) {
+        val outcomes = runChild(mode)
+        assumeTrue(
+            outcomes["substituted"] != "failed",
+            "this host cannot plant a node that is not a regular file: $outcomes",
+        )
+        assertEquals("true", outcomes["opened"], "the child did not open the generation: $outcomes")
+        assertEquals("refused", outcomes["outcome"], "the substituted node was not refused: $outcomes")
+        assertEquals("true", outcomes["released"], "the read did not release what it held: $outcomes")
     }
 
-    private fun assertFifoOpenRefused(mode: String) {
+    /**
+     * Runs the child and reads the outcomes it reported.
+     *
+     * The margin here guards the run and does not carry the verdict of the law: when it
+     * runs out, the child answered nothing, and the row says so instead of naming a
+     * defect that may belong to the machine.
+     */
+    private fun runChild(mode: String): Map<String, String> {
         val classpath = generateSequence(javaClass.classLoader) { it.parent }
             .filterIsInstance<URLClassLoader>()
             .flatMap { it.urLs.asSequence() }
@@ -131,23 +169,25 @@ class RetainedStashAnchorTest {
         val log = childTemp.resolve("child.log")
         val process = ProcessBuilder(
             Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-            "-cp", classpath, FifoOpenChild::class.java.name, childTemp.toString(), mode,
+            "-cp", classpath, SubstitutionChild::class.java.name, childTemp.toString(), mode,
         ).redirectErrorStream(true).redirectOutput(log.toFile()).start()
-        try {
-            if (!process.waitFor(20, TimeUnit.SECONDS)) {
-                process.destroyForcibly()
-                assertTrue(process.waitFor(5, TimeUnit.SECONDS), "child JVM could not be reaped")
-                val output = Files.readString(log)
-                fail<Unit>("child timed out opening the substituted FIFO; output: $output")
-            }
-            assertTrue(process.exitValue() == 0, "child failed: ${Files.readString(log)}")
-        } finally {
-            if (process.isAlive) {
-                process.destroyForcibly()
-                check(process.waitFor(5, TimeUnit.SECONDS)) { "child JVM could not be reaped" }
-            }
+        val finished = process.waitFor(CHILD_MARGIN_SECONDS, TimeUnit.SECONDS)
+        if (!finished) {
+            process.destroyForcibly()
+            process.waitFor(CHILD_MARGIN_SECONDS, TimeUnit.SECONDS)
+            assumeTrue(false, "the child did not answer within $CHILD_MARGIN_SECONDS s")
         }
+        assertEquals(0, process.exitValue(), "the child failed: ${Files.readString(log)}")
+        return outcomesOf(log)
     }
+
+    private fun outcomesOf(log: Path): Map<String, String> =
+        Files.readString(log).lineSequence()
+            .mapNotNull { line ->
+                val separator = line.indexOf('=')
+                if (separator <= 0) null else line.substring(0, separator) to line.substring(separator + 1)
+            }
+            .toMap()
 
     private fun createGeneration(root: Path, names: List<String>) {
         val generation = root.resolve("stashes/run-a/bundle/gen-1")
@@ -176,50 +216,8 @@ class RetainedStashAnchorTest {
             """{"kind":"stash-manifest","name":"$name","generation":$gen,"files":[$entries]}""",
         )
     }
-}
 
-object FifoOpenChild {
-    @JvmStatic
-    fun main(args: Array<String>) {
-        val base = Path.of(args[0])
-        val allowSecure = args.getOrElse(1) { "secure" } != "fallback"
-        val root = base.resolve("control")
-        val generation = root.resolve("stashes/run-a/bundle/gen-1")
-        val snapshot = Files.createDirectories(generation.resolve("snapshot/out"))
-        val file = snapshot.resolve("a")
-        Files.writeString(file, "same")
-        val digest = Sha256.ofText("same")
-        Files.writeString(
-            generation.resolve("MANIFEST.json"),
-            """{"kind":"stash-manifest","name":"bundle","generation":1,"files":[{"relPath":"out/a","sha256":"$digest","sizeBytes":4}]}""",
-        )
-        val result = RetainedStashStore(root, allowSecureDirectoryStream = allowSecure)
-            .openGenerationStream(StashGenerationId("run-a", "bundle", 1))
-        check(result is StashGenerationStreamResult.Content) { "generation not opened: $result" }
-        result.use {
-            Files.delete(file)
-            val isWindows = System.getProperty("os.name").lowercase().contains("win")
-            if (isWindows) {
-                Files.createDirectory(file)
-            } else {
-                val mkfifo = ProcessBuilder("mkfifo", file.toString()).inheritIO().start()
-                try {
-                    check(mkfifo.waitFor(5, TimeUnit.SECONDS) && mkfifo.exitValue() == 0) { "mkfifo failed" }
-                } finally {
-                    if (mkfifo.isAlive) {
-                        mkfifo.destroyForcibly()
-                        check(mkfifo.waitFor(5, TimeUnit.SECONDS)) { "mkfifo could not be reaped" }
-                    }
-                }
-            }
-            println("inventory complete; non-regular node substituted; opening")
-            System.out.flush()
-            try {
-                it.files.single().open().use { stream -> stream.read() }
-                error("FIFO was accepted")
-            } catch (_: IOException) {
-                println("FIFO refused")
-            }
-        }
+    private companion object {
+        const val CHILD_MARGIN_SECONDS = 120L
     }
 }

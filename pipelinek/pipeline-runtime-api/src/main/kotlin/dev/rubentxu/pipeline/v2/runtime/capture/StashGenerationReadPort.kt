@@ -75,11 +75,18 @@ interface StashGenerationReadPort {
  * [StashGenerationReadPort.MAX_READ_BACK_BYTES]. Each file is read incrementally via
  * [StashStreamFile.open] and verified for size and digest upon reaching EOF.
  *
- * The retained store requires a trusted local control root: Java 21 standard NIO cannot issue
- * an atomic `O_NONBLOCK` open across platforms, so a concurrent process able to swap a regular
- * file for a FIFO in the microsecond between attribute inspection and channel open can still
- * stall the OS open call, and filesystems without `SecureDirectoryStream` rely on validated
- * canonical path traversal instead of directory file-descriptor anchoring.
+ * The read needs a TRUSTED LOCAL CONTROL ROOT. Java 21 standard NIO cannot issue an open that
+ * checks the kind of a node and does not wait for one — an anchored directory stream anchors the
+ * DIRECTORY and not the open of a file inside it — so a writer able to swap a regular file for a
+ * FIFO between the check of its kind and the open of it can still make the open wait for a
+ * writer to appear; a control root whose contents only a trusted principal can modify takes
+ * that writer out of the scope of the threat. Where the filesystem offers no directory
+ * file-descriptor anchoring, the store validates the canonical path of every node instead.
+ *
+ * What the port holds in every case is narrower and is not conditional: a node that is not a
+ * regular file is refused and never served, a node that resolves outside the control root is
+ * refused, and the bytes are verified against the digest the record states when the read reaches
+ * its end, so a read that does not reach its end delivers nothing the consumer may keep.
  */
 interface StashGenerationStreamReadPort {
 

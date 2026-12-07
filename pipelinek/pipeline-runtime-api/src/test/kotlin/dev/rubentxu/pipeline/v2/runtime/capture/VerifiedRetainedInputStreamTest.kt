@@ -7,12 +7,18 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.HexFormat
 
 class VerifiedRetainedInputStreamTest {
+
+    /** The bound of a read that asks for the end of the content, so a read that never ends fails instead of waiting. */
+    private companion object {
+        const val MAX_READS = 10_000
+    }
 
     private class TrackingInputStream(private val delegate: InputStream) : InputStream() {
         var closed = false
@@ -68,12 +74,15 @@ class VerifiedRetainedInputStreamTest {
         val stream = VerifiedRetainedInputStream(syntheticSource, totalSize, expectedSha)
         val buffer = ByteArray(513)
         var readTotal = 0L
+        var reads = 0
         stream.use {
-            while (true) {
+            while (reads < MAX_READS) {
                 val n = it.read(buffer)
                 if (n < 0) break
                 readTotal += n
+                reads++
             }
+            assertEquals(-1, it.read(), "the read does not report the end of the content")
         }
         assertEquals(totalSize, readTotal)
         assertTrue(sourceClosed)
@@ -145,5 +154,84 @@ class VerifiedRetainedInputStreamTest {
         assertEquals(-1, stream.read())
         assertArrayEquals(payload, out)
         assertTrue(source.closed)
+    }
+
+    @Test
+    fun `a read that asks for no bytes consumes nothing and reports no bytes, before and after the end`() {
+        val payload = "hello".toByteArray()
+        val source = TrackingInputStream(ByteArrayInputStream(payload))
+        val stream = VerifiedRetainedInputStream(source, payload.size.toLong(), Sha256.ofBytes(payload))
+        assertEquals(0, stream.read(ByteArray(4), 0, 0))
+        val delivered = ByteArrayOutputStream()
+        val buffer = ByteArray(8)
+        var reads = 0
+        while (reads < MAX_READS) {
+            val read = stream.read(buffer, 0, buffer.size)
+            if (read < 0) break
+            delivered.write(buffer, 0, read)
+            reads++
+        }
+        assertArrayEquals(payload, delivered.toByteArray())
+        assertEquals(0, stream.read(ByteArray(4), 0, 0))
+    }
+
+    @Test
+    fun `a read that spans the end of the content hands out only the bytes it holds`() {
+        val source = TrackingInputStream(ByteArrayInputStream("hello!".toByteArray()))
+        val stream = VerifiedRetainedInputStream(source, 5L, Sha256.ofText("hello"))
+        val buffer = ByteArray(64)
+        assertEquals(2, stream.read(buffer, 0, 2))
+        assertThrows(IOException::class.java) { stream.read(buffer, 0, 64) }
+        assertTrue(source.closed)
+    }
+
+    @Test
+    fun `a source that yields its bytes in pieces of any size delivers exactly the recorded content`() {
+        val payload = "retained-bytes".toByteArray()
+        val pieces = intArrayOf(0, 1, 1, 3, 7)
+        var served = 0
+        var piece = 0
+        val source = object : InputStream() {
+            override fun read(): Int {
+                val one = ByteArray(1)
+                val read = read(one, 0, 1)
+                return if (read < 0) -1 else one[0].toInt() and 0xff
+            }
+
+            override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                if (length == 0) return 0
+                if (served >= payload.size) return -1
+                val step = minOf(length, pieces[piece % pieces.size]).coerceAtMost(payload.size - served)
+                piece++
+                if (step == 0) return 0
+                payload.copyInto(bytes, offset, served, served + step)
+                served += step
+                return step
+            }
+        }
+        val stream = VerifiedRetainedInputStream(source, payload.size.toLong(), Sha256.ofBytes(payload))
+        val delivered = ByteArrayOutputStream()
+        val buffer = ByteArray(4)
+        while (true) {
+            val read = stream.read(buffer, 0, buffer.size)
+            if (read < 0) break
+            delivered.write(buffer, 0, read)
+        }
+        assertArrayEquals(payload, delivered.toByteArray())
+    }
+
+    @Test
+    fun `a source that cannot be released does not hide the failure of the read`() {
+        val source = object : InputStream() {
+            override fun read(): Int = throw IOException("the disk failed")
+            override fun close(): Unit = throw IOException("the handle could not be released")
+        }
+        val stream = VerifiedRetainedInputStream(source, 4L, Sha256.ofText("abcd"))
+
+        val failure = assertThrows(IOException::class.java) { stream.read(ByteArray(4)) }
+
+        assertEquals("the disk failed", failure.message)
+        assertEquals(1, failure.suppressed.size)
+        assertEquals("the handle could not be released", failure.suppressed.first().message)
     }
 }

@@ -30,6 +30,11 @@ import java.util.UUID
  * read outside the retention tree. Every read honours the write-side guards — the zone
  * must sit physically inside the retention root, nothing is followed through a final
  * symbolic link, and the bytes delivered are the bytes that were digested.
+ *
+ * The control root must be a trusted local directory, for the reason
+ * [CapturedContentStreamReadPort] states: the read resolves the digest address by path,
+ * and Java 21 standard NIO has no open that checks the kind of a node and does not wait
+ * for one.
  */
 class RetainedCaptureStore(private val controlRoot: Path) : CapturedContentReadPort, CapturedContentStreamReadPort {
 

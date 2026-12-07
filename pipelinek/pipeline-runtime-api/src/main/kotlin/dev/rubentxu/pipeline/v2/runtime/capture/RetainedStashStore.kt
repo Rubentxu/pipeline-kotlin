@@ -49,13 +49,15 @@ import java.nio.file.attribute.PosixFilePermission
  * The store only reads. The runtime that ran the stash is the one that writes generations;
  * this class neither creates nor repairs them.
  *
- * For incremental reads ([openGenerationStream]), Java 21 NIO cannot issue an atomic `O_NONBLOCK`
- * open across platforms, so a concurrent process able to swap a regular file for a FIFO in the
- * microsecond between attribute inspection and channel open can still stall the OS open call.
- * Where the underlying filesystem exposes `SecureDirectoryStream`, directory traversal is
- * anchored to open directory streams; otherwise it falls back to validated canonical paths under
- * the resolved control root with `NOFOLLOW_LINKS`. `controlRoot` must therefore reside on a
- * trusted local directory.
+ * For incremental reads ([openGenerationStream]), the control root must be a trusted local
+ * directory, for the reason [StashGenerationStreamReadPort] states: Java 21 NIO cannot issue an
+ * open that checks the kind of a node and does not wait for one, so a writer able to swap a
+ * regular file for a FIFO between the check of its kind and the open of it can make the open
+ * wait for a writer to appear. That is a wait, and not a leak of bytes: a node that is not a
+ * regular file is refused and never served. Where the underlying filesystem exposes
+ * `SecureDirectoryStream`, directory traversal is anchored to open directory streams;
+ * otherwise it falls back to validated canonical paths under the resolved control root with
+ * `NOFOLLOW_LINKS`.
  */
 class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPort, StashGenerationStreamReadPort {
 

@@ -160,6 +160,239 @@ class PublishHtmlOperationsAdapterTest {
     }
 
     @Test
+    fun `publication is emitted only after snapshot cleanup and sink failure is not republished as refusal`() {
+        writeReport("index.html" to indexBytes)
+        val events = mutableListOf<DomainEvent>()
+        val sink = object : EventSink {
+            override fun append(event: DomainEvent) {
+                events.add(event)
+                if (event is HtmlReportPublished) {
+                    Files.list(controlRoot).use { paths ->
+                        assertTrue(paths.noneMatch { it.fileName.toString().startsWith(".html-capture-") })
+                    }
+                    throw java.io.IOException("sink failed after append")
+                }
+            }
+            override fun eventsFor(runId: String): Sequence<DomainEvent> = events.asSequence()
+        }
+        org.junit.jupiter.api.assertThrows<java.io.IOException> { publisher(sink).publish(input()) }
+        assertEquals(1, events.size)
+        assertInstanceOf(HtmlReportPublished::class.java, events.single())
+    }
+
+    @Test
+    fun `published schema describes refusal and skip semantics`() {
+        val schema = kotlinx.serialization.json.Json.parseToJsonElement(CorePublishHtmlStep.definition.contract.inputCodec.schema())
+        val properties = (schema as kotlinx.serialization.json.JsonObject).getValue("properties") as kotlinx.serialization.json.JsonObject
+        fun description(name: String): String =
+            ((properties.getValue(name) as kotlinx.serialization.json.JsonObject).getValue("description") as kotlinx.serialization.json.JsonPrimitive).content
+        assertTrue(description("keepAll").contains("refused"))
+        assertTrue(description("allowMissing").contains("skipped"))
+        assertFalse(description("allowMissing").contains("published"))
+    }
+
+    @Test
+    fun `access denial during selection is an infrastructure failure even when missing is allowed`() {
+        writeReport("index.html" to indexBytes)
+        val sink = RecordingSink()
+        val result = publisher(sink).publishWithSelection(input(allowMissing = true)) { path ->
+            throw java.nio.file.AccessDeniedException(path.resolve("private").toString())
+        }
+        val failed = assertInstanceOf(PublishHtmlFailed::class.java, result)
+        assertEquals(FailureKind.INFRASTRUCTURE, failed.failureKind)
+        assertTrue(failed.message.contains("private"))
+        assertTrue(sink.appended.none { it is HtmlReportPublished || it is dev.rubentxu.pipeline.v2.events.HtmlReportSkipped })
+    }
+
+    @Test
+    fun `capture refuses an ancestor replaced with an external symlink before source opening`() {
+        writeReport("sub/index.html" to "workspace".toByteArray())
+        val external = Files.createDirectory(tempDir.resolve("external"))
+        Files.writeString(external.resolve("index.html"), "outside")
+        val report = workspace.resolve("report")
+        val source = report.resolve("sub/index.html")
+        val sink = RecordingSink()
+        val result = publisher(sink).capture(input(), report, listOf(source), openSource = { path ->
+            Files.move(report.resolve("sub"), report.resolve("old-sub"))
+            Files.createSymbolicLink(report.resolve("sub"), external)
+            Files.newInputStream(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        })
+        val failed = assertInstanceOf(PublishHtmlFailed::class.java, result)
+        assertEquals(FailureKind.SCRIPT, failed.failureKind)
+        assertTrue(sink.appended.none { it is HtmlReportPublished })
+        assertEquals(emptyList<Path>(), captureRoots())
+        Files.list(controlRoot).use { paths ->
+            assertTrue(paths.noneMatch { it.fileName.toString().startsWith(".html-capture-") })
+        }
+    }
+
+    @Test
+    fun `capture refuses an ancestor symlink through SecureDirectoryStream anchored opening`() {
+        writeReport("index.html" to indexBytes)
+        val external = Files.createDirectory(tempDir.resolve("external"))
+        Files.writeString(external.resolve("secret.html"), "outside")
+        val report = workspace.resolve("report")
+        Files.createSymbolicLink(report.resolve("sub"), external)
+        val source = report.resolve("sub/secret.html")
+        val sink = RecordingSink()
+
+        val result = publisher(sink).capture(input(), report, listOf(source))
+
+        val failed = assertInstanceOf(PublishHtmlFailed::class.java, result)
+        assertEquals(FailureKind.SCRIPT, failed.failureKind)
+        assertTrue(failed.message.contains("symlink"), failed.message)
+        assertTrue(sink.appended.none { it is HtmlReportPublished })
+        assertEquals(emptyList<Path>(), captureRoots())
+        Files.list(controlRoot).use { paths ->
+            assertTrue(paths.noneMatch { it.fileName.toString().startsWith(".html-capture-") })
+        }
+    }
+
+    @Test
+    fun `capture refuses an ancestor symlink in the portable non-SecureDirectoryStream fallback`() {
+        writeReport("sub/index.html" to indexBytes)
+        val external = Files.createDirectory(tempDir.resolve("external"))
+        Files.writeString(external.resolve("index.html"), "outside")
+        val report = workspace.resolve("report")
+        Files.move(report.resolve("sub"), report.resolve("old-sub"))
+        Files.createSymbolicLink(report.resolve("sub"), external)
+        val source = report.resolve("sub/index.html")
+        val sink = RecordingSink()
+
+        val result = publisher(sink).capture(
+            input(),
+            report,
+            listOf(source),
+            allowSecureDirectoryStream = false,
+        )
+
+        val failed = assertInstanceOf(PublishHtmlFailed::class.java, result)
+        assertEquals(FailureKind.SCRIPT, failed.failureKind)
+        assertTrue(failed.message.contains("symlink"), failed.message)
+        assertTrue(sink.appended.none { it is HtmlReportPublished })
+        assertEquals(emptyList<Path>(), captureRoots())
+    }
+
+    @Test
+    fun `capture succeeds over nested directories via both SecureDirectoryStream and portable fallback`() {
+        writeReport("a/b/c/index.html" to indexBytes)
+        val report = workspace.resolve("report")
+        val source = report.resolve("a/b/c/index.html")
+
+        val anchored = assertInstanceOf(
+            PublishHtmlPublished::class.java,
+            publisher(RecordingSink()).capture(input(), report, listOf(source), allowSecureDirectoryStream = true),
+        )
+        val fallback = assertInstanceOf(
+            PublishHtmlPublished::class.java,
+            publisher(RecordingSink()).capture(input(), report, listOf(source), allowSecureDirectoryStream = false),
+        )
+
+        assertArrayEquals(indexBytes, readBack(anchored.entries.single().captureId))
+        assertArrayEquals(indexBytes, readBack(fallback.entries.single().captureId))
+    }
+
+    @Test
+    fun `source access denial is an infrastructure failure and never a missing report`() {
+        writeReport("index.html" to indexBytes)
+        val sink = RecordingSink()
+        val source = workspace.resolve("report/index.html")
+        val result = publisher(sink).capture(input(allowMissing = true), source.parent, listOf(source), openSource = {
+            throw java.nio.file.AccessDeniedException(it.toString())
+        })
+        val failed = assertInstanceOf(PublishHtmlFailed::class.java, result)
+        assertEquals(FailureKind.INFRASTRUCTURE, failed.failureKind)
+        assertTrue(failed.message.contains("index.html"))
+        assertTrue(sink.appended.none { it is HtmlReportPublished })
+    }
+
+    @Test
+    fun `stream close failure is secondary and is not reported as cleanup`() {
+        writeReport("index.html" to indexBytes)
+        val source = workspace.resolve("report/index.html")
+        val result = publisher(RecordingSink()).capture(input(), source.parent, listOf(source), openSource = {
+            object : java.io.InputStream() {
+                override fun read(): Int = throw java.io.IOException("primary read")
+                override fun read(bytes: ByteArray, offset: Int, length: Int): Int = throw java.io.IOException("primary read")
+                override fun close() { throw java.io.IOException("private close detail") }
+            }
+        })
+        val failure = assertInstanceOf(PublishHtmlFailed::class.java, result)
+        assertTrue(failure.message.contains("primary read"))
+        assertTrue(failure.message.contains("secondary failure (IOException)"), failure.message)
+        assertFalse(failure.message.contains("cleanup failed"), failure.message)
+        assertFalse(failure.message.contains("private close detail"), failure.message)
+    }
+
+    @Test
+    fun `cleanup failure inside publication refuses before a success event`() {
+        writeReport("index.html" to indexBytes)
+        val sink = RecordingSink()
+        var calls = 0
+        val result = publisher(sink).capture(input(), workspace.resolve("report"), listOf(workspace.resolve("report/index.html")), cleanup = { path ->
+            if (calls++ == 0) throw java.nio.file.AccessDeniedException(path.toString())
+            Files.walk(path).use { it.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+        })
+        val failed = assertInstanceOf(PublishHtmlFailed::class.java, result)
+        assertEquals(FailureKind.INFRASTRUCTURE, failed.failureKind)
+        assertTrue(failed.message.contains("failed"))
+        assertTrue(sink.appended.none { it is HtmlReportPublished })
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun `persistent cleanup failure reports the residue and emits no success`() {
+        writeReport("index.html" to indexBytes)
+        val sink = RecordingSink()
+        val source = workspace.resolve("report/index.html")
+        var residue: Path? = null
+        try {
+            val result = publisher(sink).capture(input(), source.parent, listOf(source), cleanup = { path ->
+                residue = path
+                throw java.nio.file.AccessDeniedException(path.toString())
+            })
+            val failure = assertInstanceOf(PublishHtmlFailed::class.java, result)
+            assertEquals(FailureKind.INFRASTRUCTURE, failure.failureKind)
+            assertTrue(failure.message.contains("cleanup failed"), failure.message)
+            assertTrue(failure.message.contains("AccessDeniedException"), failure.message)
+            assertFalse(failure.message.contains(requireNotNull(residue).toString()), failure.message)
+            assertTrue(Files.exists(residue))
+            assertTrue(sink.appended.none { it is HtmlReportPublished })
+        } finally {
+            residue?.let { path ->
+                if (Files.exists(path)) Files.walk(path).use { it.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+            }
+        }
+    }
+
+    @Test
+    fun `cleanup failure preserves an earlier capture failure inside publication`() {
+        writeReport("index.html" to indexBytes)
+        val sink = RecordingSink()
+        val missing = workspace.resolve("report/missing.html")
+        val result = publisher(sink).capture(input(), workspace.resolve("report"), listOf(missing), cleanup = {
+            throw java.nio.file.AccessDeniedException("cleanup-denied")
+        })
+        val failed = assertInstanceOf(PublishHtmlFailed::class.java, result)
+        assertEquals(FailureKind.INFRASTRUCTURE, failed.failureKind)
+        assertTrue(failed.message.contains("missing.html"), failed.message)
+        assertTrue(failed.message.contains("cleanup failed (AccessDeniedException)"), failed.message)
+        assertFalse(failed.message.contains("cleanup-denied"), failed.message)
+        assertTrue(sink.appended.none { it is HtmlReportPublished })
+    }
+
+    @Test
+    fun `cleanup failure preserves the original refusal`() {
+        val original = ArchiveCaptureRefusal("byte limit")
+        val cleanup = java.io.IOException("cleanup denied")
+        suppressCleanupFailure(original) { throw cleanup }
+        assertEquals("byte limit", original.message)
+        assertEquals(1, original.suppressed.size)
+        assertInstanceOf(HtmlCleanupFailure::class.java, original.suppressed.single())
+        assertEquals(cleanup, original.suppressed.single().cause)
+    }
+
+    @Test
     fun `a bundle without an index declares no entry point and receives no generated page`() {
         writeReport("page.html" to indexBytes)
 
@@ -219,6 +452,16 @@ class PublishHtmlOperationsAdapterTest {
     }
 
     @Test
+    fun `glob ignores an unrelated broken link and still selects a valid linked file`() {
+        writeReport("page.html" to indexBytes)
+        val root = workspace.resolve("report")
+        Files.createSymbolicLink(root.resolve("broken.txt"), Path.of("missing.txt"))
+        Files.createSymbolicLink(root.resolve("linked.html"), Path.of("page.html"))
+        val matched = dev.rubentxu.pipeline.v2.artefacts.local.AntStyleGlob("*.html").match(root)
+        assertEquals(listOf("linked.html", "page.html"), matched.map { it.fileName.toString() })
+    }
+
+    @Test
     fun `a symbolic link inside the report is refused and leaves no capture behind`() {
         writeReport("index.html" to indexBytes, "real.css" to cssBytes)
         Files.createSymbolicLink(workspace.resolve("report/alias.css"), workspace.resolve("report/real.css"))
@@ -228,6 +471,41 @@ class PublishHtmlOperationsAdapterTest {
         val failure = assertInstanceOf(PublishHtmlFailed::class.java, result)
         assertTrue(failure.message.contains("symlink"), failure.message)
         assertEquals(emptyList<Path>(), captureRoots())
+    }
+
+    @Test
+    fun `a growing source is refused while staging before excess bytes are written`() {
+        writeReport("a.html" to "abc".toByteArray())
+        val source = workspace.resolve("report/a.html")
+        val staging = Files.createDirectory(tempDir.resolve("staging"))
+        val adapter = publisher(RecordingSink(), PublishHtmlLimits(maxFileBytes = 4))
+        org.junit.jupiter.api.assertThrows<ArchiveCaptureRefusal> {
+            adapter.stageWithinLimits(workspace.resolve("report"), listOf(source), staging) { path ->
+                object : java.io.FilterInputStream(Files.newInputStream(path)) {
+                    var grew = false
+                    override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                        val count = super.read(bytes, offset, length)
+                        if (!grew && count > 0) {
+                            grew = true
+                            Files.writeString(path, "de", java.nio.file.StandardOpenOption.APPEND)
+                        }
+                        return count
+                    }
+                }
+            }
+        }
+        assertEquals(5L, Files.size(source))
+        assertFalse(Files.exists(staging), "refusal must remove the partially written snapshot")
+    }
+
+    @Test
+    fun `a report at the exact file limit is published whole`() {
+        writeReport("a.html" to indexBytes, "b.html" to cssBytes)
+
+        val result = publisher(RecordingSink(), PublishHtmlLimits(maxFiles = 2)).publish(input())
+
+        val published = assertInstanceOf(PublishHtmlPublished::class.java, result)
+        assertEquals(listOf("a.html", "b.html"), published.entries.map { it.relPath })
     }
 
     @Test
@@ -245,5 +523,57 @@ class PublishHtmlOperationsAdapterTest {
         assertTrue(assertInstanceOf(PublishHtmlFailed::class.java, tooBigFile).message.contains("per file"))
         assertTrue(assertInstanceOf(PublishHtmlFailed::class.java, tooBigTotal).message.contains("in total"))
         assertEquals(emptyList<Path>(), captureRoots())
+    }
+
+    @Test
+    fun `a report at the exact per-file and total byte limits is published whole`() {
+        val tenBytes = "0123456789".toByteArray()
+        writeReport("a.html" to tenBytes, "b.html" to tenBytes)
+
+        val exact = publisher(
+            RecordingSink(),
+            PublishHtmlLimits(maxFiles = 2, maxFileBytes = 10L, maxTotalBytes = 20L),
+        ).publish(input())
+
+        val published = assertInstanceOf(PublishHtmlPublished::class.java, exact)
+        assertEquals(listOf("a.html", "b.html"), published.entries.map { it.relPath })
+        assertEquals(listOf(10L, 10L), published.entries.map { it.sizeBytes })
+
+        val oneByteOverFile = publisher(
+            RecordingSink(),
+            PublishHtmlLimits(maxFiles = 2, maxFileBytes = 9L, maxTotalBytes = 20L),
+        ).publish(input())
+        val failedFile = assertInstanceOf(PublishHtmlFailed::class.java, oneByteOverFile)
+        assertEquals(FailureKind.SCRIPT, failedFile.failureKind)
+        assertTrue(failedFile.message.contains("per file"), failedFile.message)
+
+        val oneByteOverTotal = publisher(
+            RecordingSink(),
+            PublishHtmlLimits(maxFiles = 2, maxFileBytes = 10L, maxTotalBytes = 19L),
+        ).publish(input())
+        val failedTotal = assertInstanceOf(PublishHtmlFailed::class.java, oneByteOverTotal)
+        assertEquals(FailureKind.SCRIPT, failedTotal.failureKind)
+        assertTrue(failedTotal.message.contains("in total"), failedTotal.message)
+    }
+
+    @Test
+    fun `an unreadable subdirectory inside reportDir fails as infrastructure during real selection even when allowMissing is true`() {
+        writeReport("index.html" to indexBytes, "private/secret.html" to cssBytes)
+        val lockedSubdir = workspace.resolve("report/private")
+        assertTrue(lockedSubdir.toFile().setExecutable(false) && lockedSubdir.toFile().setReadable(false))
+        val sink = RecordingSink()
+        try {
+            val result = publisher(sink).publish(input(allowMissing = true))
+
+            val failure = assertInstanceOf(PublishHtmlFailed::class.java, result)
+            assertEquals(FailureKind.INFRASTRUCTURE, failure.failureKind)
+            assertTrue(
+                sink.appended.none { it is HtmlReportPublished || it is dev.rubentxu.pipeline.v2.events.HtmlReportSkipped },
+            )
+            assertEquals(emptyList<Path>(), captureRoots())
+        } finally {
+            lockedSubdir.toFile().setReadable(true)
+            lockedSubdir.toFile().setExecutable(true)
+        }
     }
 }

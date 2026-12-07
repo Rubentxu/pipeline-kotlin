@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
 
 /**
  * Bounded selection guarantees for [AntStyleGlob.matchBounded].
@@ -43,7 +44,7 @@ class AntStyleGlobBoundedTest {
     fun `selection stops traversal at the first excess without visiting remaining files`() {
         val root = Files.createDirectories(tempDir.resolve("excess"))
         repeat(60) { index ->
-            Files.writeString(root.resolve("file-%02d.html".format(index)), "body")
+            Files.writeString(root.resolve("file-%02d.html".format(Locale.ROOT, index)), "body")
         }
         var visited = 0
 

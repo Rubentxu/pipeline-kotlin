@@ -623,6 +623,7 @@ class CorePublishJUnitReportsStepTest {
 
             val failed = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, output)
             assertEquals(FailureKind.INFRASTRUCTURE, failed.failureKind)
+            assertTrue(failed.message.contains(locked.toString()), failed.message)
             assertTrue(ops.inputs.isEmpty(), "an unreadable directory must not invoke the capture port")
         } finally {
             locked.toFile().setReadable(true)
@@ -695,6 +696,21 @@ class CorePublishJUnitReportsStepTest {
         val refusedByBytes = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, noBytes)
         assertEquals(FailureKind.USER, refusedByBytes.failureKind)
         assertTrue(refusedByBytes.message.contains("aggregate ceiling"), refusedByBytes.message)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            CorePublishJUnitReportsStep.executeWithLimits(
+                input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+                ctx = contextWith(successOps()),
+                maxPublishedReports = -1,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            CorePublishJUnitReportsStep.executeWithLimits(
+                input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+                ctx = contextWith(successOps()),
+                maxTotalPublishedBytes = -1L,
+            )
+        }
     }
 
     @Test

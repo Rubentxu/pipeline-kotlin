@@ -3,6 +3,7 @@ package dev.rubentxu.pipeline.v2.runtime.capture
 import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
@@ -30,16 +31,65 @@ import java.util.UUID
  * must sit physically inside the retention root, nothing is followed through a final
  * symbolic link, and the bytes delivered are the bytes that were digested.
  */
-class RetainedCaptureStore(private val controlRoot: Path) : CapturedContentReadPort {
+class RetainedCaptureStore(private val controlRoot: Path) : CapturedContentReadPort, CapturedContentStreamReadPort {
+
+    override fun openStream(captureId: String): CapturedContentStreamResult {
+        fun refused(refusal: CapturedContentRefusal) = CapturedContentStreamResult.Refused(refusal)
+        if (!CAPTURE_ID.matches(captureId)) return refused(CapturedContentRefusal.UnknownCapture(captureId))
+        return try {
+            val located = findRecord(captureId)
+                ?: return refused(CapturedContentRefusal.UnknownCapture(captureId))
+            val record = parseRecord(readSmall(located.recordPath))
+                ?: return refused(CapturedContentRefusal.Unreadable(captureId, "the capture record is malformed"))
+            val blob = located.recordPath.parent.parent.resolve(record.sha256)
+            val blobError = validateBlob(blob, located.retentionRoot)
+            if (blobError != null) {
+                return refused(CapturedContentRefusal.Unreadable(captureId, blobError))
+            }
+            val channel = FileChannel.open(blob, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+            try {
+                val stored = channel.size()
+                if (stored != record.size) {
+                    channel.close()
+                    return refused(
+                        CapturedContentRefusal.Unreadable(
+                            captureId,
+                            "the address holds $stored bytes, the capture names ${record.size}",
+                        ),
+                    )
+                }
+                CapturedContentStreamResult.Content(
+                    captureId = captureId,
+                    runId = record.runId,
+                    stageName = record.stageName,
+                    name = record.name,
+                    sha256 = record.sha256,
+                    sizeBytes = record.size,
+                    stream = VerifiedRetainedInputStream(Channels.newInputStream(channel), record.size, record.sha256),
+                )
+            } catch (failure: Throwable) {
+                try {
+                    channel.close()
+                } catch (closeFailure: Throwable) {
+                    failure.addSuppressed(closeFailure)
+                }
+                throw failure
+            }
+        } catch (e: IOException) {
+            refused(CapturedContentRefusal.Unreadable(captureId, e.message ?: "unreadable"))
+        } catch (e: UnsupportedOperationException) {
+            refused(CapturedContentRefusal.Unreadable(captureId, "the file store cannot open without following links"))
+        }
+    }
 
     override fun open(captureId: String): CapturedContentResult {
         if (!CAPTURE_ID.matches(captureId)) return refused(CapturedContentRefusal.UnknownCapture(captureId))
         return try {
-            val recordPath = findRecord(captureId)
+            val located = findRecord(captureId)
                 ?: return refused(CapturedContentRefusal.UnknownCapture(captureId))
-            val record = parseRecord(readSmall(recordPath))
+            val record = parseRecord(readSmall(located.recordPath))
                 ?: return refused(CapturedContentRefusal.Unreadable(captureId, "the capture record is malformed"))
-            readVerified(captureId, record, recordPath.parent.parent)
+            readVerified(captureId, record, located.recordPath.parent.parent, located.retentionRoot)
         } catch (e: IOException) {
             refused(CapturedContentRefusal.Unreadable(captureId, e.message ?: "unreadable"))
         } catch (e: UnsupportedOperationException) {
@@ -86,7 +136,7 @@ class RetainedCaptureStore(private val controlRoot: Path) : CapturedContentReadP
         }
     }
 
-    private fun findRecord(captureId: String): Path? {
+    private fun findRecord(captureId: String): LocatedRecord? {
         val artefacts = controlRoot.resolve(ARTEFACTS_DIR)
         if (!Files.isDirectory(artefacts, LinkOption.NOFOLLOW_LINKS)) return null
         val retentionRoot = artefacts.toRealPath()
@@ -95,11 +145,16 @@ class RetainedCaptureStore(private val controlRoot: Path) : CapturedContentReadP
                 if (!Files.isDirectory(run, LinkOption.NOFOLLOW_LINKS)) continue
                 Files.newDirectoryStream(run).use { stages ->
                     for (stage in stages) {
-                        val candidate = stage.resolve(BLOB_ZONE).resolve(RECORD_DIR).resolve(captureId)
-                        if (Files.exists(candidate, LinkOption.NOFOLLOW_LINKS) &&
+                        if (!Files.isDirectory(stage, LinkOption.NOFOLLOW_LINKS)) continue
+                        val blobZone = stage.resolve(BLOB_ZONE)
+                        if (!Files.isDirectory(blobZone, LinkOption.NOFOLLOW_LINKS)) continue
+                        val recordDir = blobZone.resolve(RECORD_DIR)
+                        if (!Files.isDirectory(recordDir, LinkOption.NOFOLLOW_LINKS)) continue
+                        val candidate = recordDir.resolve(captureId)
+                        if (Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS) &&
                             candidate.toRealPath().startsWith(retentionRoot)
                         ) {
-                            return candidate
+                            return LocatedRecord(candidate, retentionRoot)
                         }
                     }
                 }
@@ -108,14 +163,29 @@ class RetainedCaptureStore(private val controlRoot: Path) : CapturedContentReadP
         return null
     }
 
-    private fun readVerified(captureId: String, record: Record, blobZone: Path): CapturedContentResult {
-        val blob = blobZone.resolve(record.sha256)
+    private fun validateBlob(blob: Path, retentionRoot: Path): String? {
         if (!Files.exists(blob, LinkOption.NOFOLLOW_LINKS)) {
-            return refused(CapturedContentRefusal.Unreadable(captureId, "the digest address holds no capture"))
+            return "the digest address holds no capture"
         }
         val attributes = Files.readAttributes(blob, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
         if (!attributes.isRegularFile) {
-            return refused(CapturedContentRefusal.Unreadable(captureId, "the digest address is not a regular file"))
+            return "the digest address is not a regular file"
+        }
+        if (!blob.toRealPath().startsWith(retentionRoot)) {
+            return "the digest address resolves outside the retention root"
+        }
+        return null
+    }
+
+    private fun readVerified(
+        captureId: String,
+        record: Record,
+        blobZone: Path,
+        retentionRoot: Path,
+    ): CapturedContentResult {
+        val blob = blobZone.resolve(record.sha256)
+        validateBlob(blob, retentionRoot)?.let {
+            return refused(CapturedContentRefusal.Unreadable(captureId, it))
         }
         if (record.size > CapturedContentReadPort.MAX_READ_BACK_BYTES) {
             return refused(
@@ -163,8 +233,10 @@ class RetainedCaptureStore(private val controlRoot: Path) : CapturedContentReadP
         )
     }
 
-    private fun readSmall(path: Path): String =
-        FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
+    private fun readSmall(path: Path): String {
+        val attributes = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        if (!attributes.isRegularFile) throw IOException("the capture record is not a regular file")
+        return FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
             val size = channel.size()
             if (size > MAX_RECORD_BYTES) throw IOException("the capture record exceeds $MAX_RECORD_BYTES bytes")
             val buffer = ByteBuffer.allocate(size.toInt())
@@ -173,6 +245,7 @@ class RetainedCaptureStore(private val controlRoot: Path) : CapturedContentReadP
             }
             String(buffer.array(), 0, buffer.position(), StandardCharsets.UTF_8)
         }
+    }
 
     private fun parseRecord(text: String): Record? {
         val lines = text.split("\n").dropLastWhile { it.isEmpty() }
@@ -184,6 +257,8 @@ class RetainedCaptureStore(private val controlRoot: Path) : CapturedContentReadP
 
     private fun refused(refusal: CapturedContentRefusal): CapturedContentResult =
         CapturedContentResult.Refused(refusal)
+
+    private class LocatedRecord(val recordPath: Path, val retentionRoot: Path)
 
     private class Record(
         val runId: String,

@@ -22,7 +22,7 @@ import java.io.InputStream
  */
 class JUnitReportParserLimitsTest {
 
-    private val reportPath = "/workspace/target/surefire-reports/TEST-nested.xml"
+    private val reportPath = "/reports/nested.xml"
 
     private fun parse(xml: String, limits: JUnitParseLimits = JUnitParseLimits()): JUnitReportSummary =
         JUnitReportParser.parse(ByteArrayInputStream(xml.toByteArray()), reportPath, limits)
@@ -69,11 +69,22 @@ class JUnitReportParserLimitsTest {
      * The whitespace is formatting, so it is not counted as text, and the
      * stream costs no memory: a report of ten megabytes is a fixture, not
      * a file this test writes.
+     *
+     * A report of this shape needs its head and its tail to be well
+     * formed, so the fixture refuses a size that cannot hold both: a
+     * stream shorter than that is not a report, and a test that built one
+     * would be measuring a malformed document instead of the budget.
      */
     private class WhitespaceReport(private val totalBytes: Int) : InputStream() {
         private val head = "<testsuite tests=\"1\" failures=\"0\" errors=\"0\" skipped=\"0\">".toByteArray()
         private val tail = "</testsuite>".toByteArray()
         private var position = 0
+
+        init {
+            require(totalBytes >= head.size + tail.size) {
+                "a report of this shape needs at least ${head.size + tail.size} bytes, not $totalBytes"
+            }
+        }
 
         override fun read(): Int {
             if (position >= totalBytes) return -1
@@ -162,18 +173,18 @@ class JUnitReportParserLimitsTest {
 
     @Test
     fun `a report with more bytes than the byte budget is refused while it is read`() {
-        val limits = JUnitParseLimits(maxBytes = 64, maxDepth = 100, maxElements = 100, maxTextChars = 100)
+        val limits = JUnitParseLimits(maxBytes = 100, maxDepth = 100, maxElements = 100, maxTextChars = 100)
         val failure = assertThrows(JUnitReportParseException::class.java) {
-            JUnitReportParser.parse(WhitespaceReport(65), reportPath, limits)
+            JUnitReportParser.parse(WhitespaceReport(101), reportPath, limits)
         }
-        assertTrue(failure.message!!.contains("reads more than 64 bytes"), failure.message)
+        assertTrue(failure.message!!.contains("reads more than 100 bytes"), failure.message)
         assertTrue(failure.message!!.contains(reportPath), failure.message)
     }
 
     @Test
     fun `a report of exactly the byte budget is read`() {
-        val limits = JUnitParseLimits(maxBytes = 64, maxDepth = 100, maxElements = 100, maxTextChars = 100)
-        val summary = JUnitReportParser.parse(WhitespaceReport(64), reportPath, limits)
+        val limits = JUnitParseLimits(maxBytes = 100, maxDepth = 100, maxElements = 100, maxTextChars = 100)
+        val summary = JUnitReportParser.parse(WhitespaceReport(100), reportPath, limits)
         assertEquals(1, summary.tests)
     }
 
@@ -194,14 +205,20 @@ class JUnitReportParserLimitsTest {
     }
 
     @Test
-    fun `the element and text budgets follow the byte budget`() {
-        val limits = JUnitParseLimits(maxBytes = 1_000)
-        // Every element the budget allows has room for its own bytes, and
-        // every character it allows has room for its own byte: the byte
-        // budget is the one that holds, and the other two follow it.
-        assertTrue(limits.maxElements * 4 <= limits.maxBytes, "the element budget must fit the bytes that are read")
-        assertTrue(limits.maxTextChars <= limits.maxBytes, "the text budget must fit the bytes that are read")
-        assertEquals(JUnitParseLimits.DEFAULT_MAX_DEPTH, limits.maxDepth)
+    fun `the depth budget does not follow the byte budget`() {
+        val limits = JUnitParseLimits(maxBytes = 10_000)
+        // The nesting is its own bound: a report that nests too deep is
+        // refused even when the bytes are plentiful, because the stack
+        // that would carry the nesting is not measured in bytes.
+        val failure = assertThrows(JUnitReportParseException::class.java) {
+            parse(nestedSuites(JUnitParseLimits.DEFAULT_MAX_DEPTH + 1), limits)
+        }
+        assertTrue(
+            failure.message!!.contains("nests deeper than ${JUnitParseLimits.DEFAULT_MAX_DEPTH} elements"),
+            failure.message,
+        )
+        val summary = parse(nestedSuites(JUnitParseLimits.DEFAULT_MAX_DEPTH), limits)
+        assertEquals(0, summary.tests)
     }
 
     @Test

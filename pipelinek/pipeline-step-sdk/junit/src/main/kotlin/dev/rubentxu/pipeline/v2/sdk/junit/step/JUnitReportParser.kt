@@ -196,10 +196,14 @@ object JUnitReportParser {
  * crosses one is refused before the tree it would have produced exists.
  *
  * The byte budget is the one the caller states; the element and the text
- * budgets follow it, because a document cannot hold more elements or more
- * text than its bytes allow. The nesting is not proportional to anything:
- * it is what a stack can summarise, and it is the bound that keeps a
- * document from choosing how deep the process goes.
+ * budgets follow it, and both are reachable on their own: the element
+ * budget charges every element what the smallest element of the schema
+ * costs, and the text budget takes half of the bytes, so a document can
+ * cross either of them before it has crossed the byte budget. A limit
+ * that only speaks once another limit has spoken is not a limit of its
+ * own. The nesting is not proportional to anything: it is what a stack
+ * can summarise, and it is the bound that keeps a document from choosing
+ * how deep the process goes.
  *
  * @property maxBytes the bytes the parser reads.
  * @property maxDepth the nesting of elements the parser reads.
@@ -241,12 +245,23 @@ data class JUnitParseLimits(
     }
 }
 
-/** The smallest element of the schema, in bytes: an empty tag is four. */
-private const val MIN_BYTES_PER_ELEMENT: Long = 4L
+/**
+ * The bytes an element of the schema costs, and the rate the element
+ * budget is derived at.
+ *
+ * The smallest element the schema declares is `<error/>`, eight bytes.
+ * The parser counts the elements the schema does not declare as well,
+ * and those can be cheaper — an empty unknown tag is four — so the
+ * budget is derived at the rate of a schema element: a document that
+ * floods elements with cheaper tags crosses the element budget before
+ * it spends the byte budget, and one whose elements cost more is
+ * refused for its bytes.
+ */
+private const val BYTES_PER_ELEMENT: Long = 8L
 
-/** The elements a byte budget can hold, never less than one. */
+/** The elements a byte budget holds, never less than one. */
 private fun elementsWithin(maxBytes: Long): Int =
-    (maxBytes / MIN_BYTES_PER_ELEMENT).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+    (maxBytes / BYTES_PER_ELEMENT).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
 
 /** The characters of text a byte budget can hold, never less than one. */
 private fun textWithin(maxBytes: Long): Long = (maxBytes / 2L).coerceAtLeast(1L)

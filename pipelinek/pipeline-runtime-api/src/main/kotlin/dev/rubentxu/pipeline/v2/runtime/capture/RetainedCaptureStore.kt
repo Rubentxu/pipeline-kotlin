@@ -141,6 +141,39 @@ class RetainedCaptureStore(private val controlRoot: Path) : CapturedContentReadP
         }
     }
 
+    /**
+     * Whether any recorded capture names [sha256] as the identity of its bytes.
+     *
+     * The answer is about the RECORDS next to the digest addresses, never about the
+     * workspace: a capture whose record names the digest adopted its address, so a
+     * failed capture must not take that address back. A digest with no record behind
+     * it belongs to nobody yet. An index that cannot be read is answered as adopted:
+     * taking back an address that may belong to a recorded capture destroys bytes a
+     * receipt names, while leaving an unowned address behind is only tidiness, so
+     * preservation wins when the index cannot answer.
+     */
+    fun isReferenced(blobDir: Path, sha256: String): Boolean {
+        if (!Sha256.isSha256Hex(sha256)) return false
+        val recordDir = blobDir.resolve(RECORD_DIR)
+        if (!Files.isDirectory(recordDir, LinkOption.NOFOLLOW_LINKS)) return false
+        try {
+            Files.newDirectoryStream(recordDir).use { records ->
+                for (candidate in records) {
+                    if (!Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) continue
+                    val record = try {
+                        parseRecord(readSmall(candidate))
+                    } catch (_: IOException) {
+                        continue
+                    } ?: continue
+                    if (record.sha256 == sha256) return true
+                }
+            }
+        } catch (_: IOException) {
+            return true
+        }
+        return false
+    }
+
     private fun findRecord(captureId: String): LocatedRecord? {
         val artefacts = controlRoot.resolve(ARTEFACTS_DIR)
         if (!Files.isDirectory(artefacts, LinkOption.NOFOLLOW_LINKS)) return null

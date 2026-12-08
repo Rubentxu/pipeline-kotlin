@@ -2823,6 +2823,7 @@ public final class dev/rubentxu/pipeline/v2/domain/credentials/ZipBindingSpec : 
 
 public final class dev/rubentxu/pipeline/v2/domain/digest/Sha256 {
 	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/digest/Sha256;
+	public final fun finish (Ljava/security/MessageDigest;)Ljava/lang/String;
 	public final fun isSha256Hex (Ljava/lang/String;)Z
 	public final fun ofBytes ([B)Ljava/lang/String;
 	public final fun ofBytesPrefix ([BI)Ljava/lang/String;

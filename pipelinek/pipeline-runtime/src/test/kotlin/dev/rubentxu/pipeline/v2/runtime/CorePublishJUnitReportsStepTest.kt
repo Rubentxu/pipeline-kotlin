@@ -1297,7 +1297,7 @@ class CorePublishJUnitReportsStepTest {
         assertTrue(Files.list(retention).use { it.findAny().isPresent }, "the captured bytes are the ones the parse refused")
     }
 
-    // ---- the budget belongs to the copy that retains the bytes (PKH-511) ----
+    // ---- the budget belongs to the copy that retains the bytes ----
     //
     // The publication's ceilings are not a preflight: the operation that copies is the
     // one that retains the bytes, so it is the one that consumes them. These rows are

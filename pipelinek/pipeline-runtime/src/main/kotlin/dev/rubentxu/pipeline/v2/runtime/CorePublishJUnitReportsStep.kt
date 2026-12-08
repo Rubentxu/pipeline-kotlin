@@ -23,6 +23,7 @@ import dev.rubentxu.pipeline.v2.domain.step.StepHandlerContext
 import dev.rubentxu.pipeline.v2.domain.step.StepRegistryBuilder
 import dev.rubentxu.pipeline.v2.domain.step.EXECUTION_LOCATION_CAPABILITY
 import dev.rubentxu.pipeline.v2.domain.workspace.ExecutionLocation as ExecutionSite
+import dev.rubentxu.pipeline.v2.sdk.junit.step.JUnitParseLimits
 import dev.rubentxu.pipeline.v2.sdk.junit.step.JUnitReportParseException
 import dev.rubentxu.pipeline.v2.sdk.junit.step.JUnitReportParser
 import java.io.IOException
@@ -643,7 +644,11 @@ object CorePublishJUnitReportsStep {
                 // The parse reads THE CAPTURE: the bytes the port just verified against the
                 // receipt. Reading the workspace file again here would publish totals about
                 // bytes no digest names — the window the capture→parse order exists to close.
-                JUnitReportParser.parse(java.io.ByteArrayInputStream(bytes), relative)
+                JUnitReportParser.parse(
+                    java.io.ByteArrayInputStream(bytes),
+                    relative,
+                    JUnitParseLimits(maxBytes = input.maxReportBytes),
+                )
             } catch (e: JUnitReportParseException) {
                 return PublishJUnitReportsFailureOutput(
                     failureKind = FailureKind.USER,

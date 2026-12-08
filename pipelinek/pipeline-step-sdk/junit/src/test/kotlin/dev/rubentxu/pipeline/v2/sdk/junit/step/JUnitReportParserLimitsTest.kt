@@ -1,6 +1,7 @@
 package dev.rubentxu.pipeline.v2.sdk.junit.step
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -38,7 +39,7 @@ class JUnitReportParserLimitsTest {
         val close = StringBuilder()
         repeat(levels) {
             open.append("<testsuite>")
-            close.insert(0, "</testsuite>")
+            close.append("</testsuite>")
         }
         return open.append(close).toString()
     }
@@ -112,6 +113,19 @@ class JUnitReportParserLimitsTest {
     fun `a report nested exactly at the shipped depth bound is read`() {
         val summary = parse(nestedSuites(JUnitParseLimits.DEFAULT_MAX_DEPTH))
         assertEquals(0, summary.tests)
+    }
+
+    @Test
+    fun `a report nested deeper than the stack could hold is refused while it is read`() {
+        // The nesting a hostile report uses is deep enough to exhaust the
+        // stack of the process that summarises the tree. The bound refuses
+        // it WHILE it is read, so the refusal is the documented one and
+        // not the Error that says the process could not hold the document.
+        val failure = assertThrows(JUnitReportParseException::class.java) {
+            parse(nestedSuites(20_000))
+        }
+        assertTrue(failure.message!!.contains("nests deeper than"), failure.message)
+        assertFalse(failure.message!!.contains("stack"), failure.message)
     }
 
     @Test

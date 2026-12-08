@@ -2,6 +2,8 @@ package dev.rubentxu.pipeline.v2.sdk.junit.step
 
 import org.xml.sax.Attributes
 import org.xml.sax.helpers.DefaultHandler
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import javax.xml.XMLConstants
 import javax.xml.parsers.SAXParserFactory
@@ -15,8 +17,8 @@ import javax.xml.parsers.SAXParserFactory
  *    so a malicious XML cannot smuggle a DTD that resolves remote
  *    schemas or reads local files. The factory is NOT the JVM default
  *    (which is namespace-aware but allows external entities).
- *  - **Bounded while it is read.** The parser keeps a tree of the
- *    suites it reads, so the document is bounded AS it is read and not
+ *  - **Bounded while it is read.** The report's bytes are read once,
+ *    under a budget, and the document is bounded AS it is read and not
  *    after: [JUnitParseLimits] caps the nesting, the number of elements,
  *    the characters of text and the bytes, and a document that crosses a
  *    cap is refused before the tree it would have retained exists.
@@ -113,8 +115,9 @@ object JUnitReportParser {
         // SAX driver still asks the EntityResolver for any DTD / external
         // entity it encounters. We reject all such requests by throwing.
         parser.xmlReader.entityResolver = REJECTING_ENTITY_RESOLVER
+        val bytes = readReportBytes(xml, limits.maxBytes, reportPath)
         try {
-            parser.parse(BoundedInputStream(xml, limits.maxBytes, reportPath), handler)
+            parser.parse(ByteArrayInputStream(bytes), handler)
         } catch (e: JUnitReportParseException) {
             throw e
         } catch (e: StackOverflowError) {
@@ -481,43 +484,36 @@ private class Suite(
 }
 
 /**
- * A stream that refuses to hand over more bytes than the budget allows.
+ * The bytes of the report, read once and under the budget.
  *
- * The budget is counted as the bytes are handed over, not as the length of
- * the stream: a stream that does not end is refused at the byte that
- * crosses the line, and a stream that lies about its length is refused
- * before the parser believes it.
+ * The bytes are read HERE, before the driver sees the document, because a
+ * SAX driver does not promise to read its input once — the JDK's own
+ * driver reads the first bytes to detect the encoding and reads them
+ * again — and a budget counted over the reads would count the same bytes
+ * twice and refuse a document that fits. The report is read once, the
+ * budget is applied to the bytes that are read, and the refusal happens
+ * at the byte that crosses the line.
  */
-private class BoundedInputStream(
-    private val delegate: InputStream,
-    private val limit: Long,
-    private val reportPath: String,
-) : InputStream() {
-
-    private var readBytes: Long = 0L
-
-    override fun read(): Int {
-        val byte = delegate.read()
-        if (byte >= 0) counted(1L)
-        return byte
-    }
-
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        val read = delegate.read(buffer, offset, length)
-        if (read > 0) counted(read.toLong())
-        return read
-    }
-
-    override fun close(): Unit = delegate.close()
-
-    private fun counted(count: Long) {
-        readBytes += count
-        if (readBytes > limit) {
+private fun readReportBytes(xml: InputStream, limit: Long, reportPath: String): ByteArray {
+    val bytes = ByteArrayOutputStream()
+    val chunk = ByteArray(8 * 1024)
+    var total = 0L
+    while (true) {
+        // One byte past the line is read to know that the line was
+        // crossed; the bytes beyond it are never read.
+        val remaining = limit - total
+        val wanted = if (remaining >= chunk.size.toLong()) chunk.size.toLong() else remaining + 1L
+        val read = xml.readNBytes(chunk, 0, wanted.toInt())
+        if (read <= 0) break
+        total += read
+        if (total > limit) {
             throw JUnitReportParseException(
                 "The report at $reportPath reads more than $limit bytes; refusing to parse it",
             )
         }
+        bytes.write(chunk, 0, read)
     }
+    return bytes.toByteArray()
 }
 
 /**

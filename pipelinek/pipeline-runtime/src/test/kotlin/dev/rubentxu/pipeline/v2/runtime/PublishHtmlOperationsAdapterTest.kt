@@ -395,15 +395,21 @@ class PublishHtmlOperationsAdapterTest {
     @Test
     fun `a bundle without an index declares no entry point and receives no generated page`() {
         writeReport("page.html" to indexBytes)
+        val sink = RecordingSink()
 
         val published = assertInstanceOf(
             PublishHtmlPublished::class.java,
-            publisher(RecordingSink()).publish(input()),
+            publisher(sink).publish(input()),
         )
 
         assertEquals(emptyList<String>(), published.entryPoints)
         assertEquals(listOf("page.html"), published.entries.map { it.relPath })
         assertFalse(Files.exists(Path.of(published.targetPath, "index.html")))
+        // The wire declares the same fallback the result does: no entry point, and the
+        // entries the viewer lists for itself.
+        val event = sink.appended.filterIsInstance<HtmlReportPublished>().single()
+        assertEquals(emptyList<String>(), event.entryPoints)
+        assertEquals(listOf("page.html"), event.entries.map { it.relPath })
     }
 
     @Test
@@ -575,5 +581,62 @@ class PublishHtmlOperationsAdapterTest {
             lockedSubdir.toFile().setReadable(true)
             lockedSubdir.toFile().setExecutable(true)
         }
+    }
+
+    @Test
+    fun `a tree that holds a link which cannot be captured is refused with its cause and allowMissing does not skip it`() {
+        Files.createDirectories(workspace.resolve("report"))
+        Files.createSymbolicLink(workspace.resolve("report/broken.html"), Path.of("missing-target.html"))
+        val sink = RecordingSink()
+
+        val refused = publisher(sink).publish(input(allowMissing = false))
+        val allowed = publisher(sink).publish(input(allowMissing = true))
+
+        for (result in listOf(refused, allowed)) {
+            val failure = assertInstanceOf(PublishHtmlFailed::class.java, result)
+            assertEquals(FailureKind.SCRIPT, failure.failureKind)
+            assertTrue(failure.message.contains("symlink"), failure.message)
+            assertTrue(failure.message.contains("broken.html"), failure.message)
+        }
+        assertTrue(
+            sink.appended.none { it is HtmlReportPublished || it is dev.rubentxu.pipeline.v2.events.HtmlReportSkipped },
+            "a refused publication emits neither a publication nor a skip",
+        )
+        assertEquals(emptyList<Path>(), captureRoots())
+    }
+
+    @Test
+    fun `a tree that holds a link to a directory is refused with its cause instead of publishing it in part`() {
+        writeReport("index.html" to indexBytes)
+        val outside = Files.createDirectory(tempDir.resolve("outside"))
+        Files.writeString(outside.resolve("secret.html"), "outside")
+        Files.createSymbolicLink(workspace.resolve("report/linked"), outside)
+        val sink = RecordingSink()
+
+        val result = publisher(sink).publish(input())
+
+        val failure = assertInstanceOf(PublishHtmlFailed::class.java, result)
+        assertEquals(FailureKind.SCRIPT, failure.failureKind)
+        assertTrue(failure.message.contains("symlink"), failure.message)
+        assertTrue(failure.message.contains("linked"), failure.message)
+        assertTrue(sink.appended.none { it is HtmlReportPublished })
+        assertEquals(emptyList<Path>(), captureRoots())
+    }
+
+    @Test
+    fun `a tree of regular files is published whole with its index, its relative resources, its identity and its budget`() {
+        writeReport("index.html" to indexBytes, "style.css" to cssBytes, "img/logo.png" to pngBytes)
+        val sink = RecordingSink()
+        val adapter = publisher(sink, PublishHtmlLimits(maxFiles = 3, maxFileBytes = 1024, maxTotalBytes = 1024))
+
+        val published = assertInstanceOf(PublishHtmlPublished::class.java, adapter.publish(input()))
+
+        assertEquals(listOf("img/logo.png", "index.html", "style.css"), published.entries.map { it.relPath })
+        assertEquals(listOf("index.html"), published.entryPoints)
+        assertTrue(published.publicationId.isNotBlank())
+        assertTrue(published.entries.sumOf { it.sizeBytes } <= 1024, "the publication stayed inside its budget")
+        val event = sink.appended.filterIsInstance<HtmlReportPublished>().single()
+        assertEquals(published.entryPoints, event.entryPoints)
+        assertEquals(published.entries, event.entries)
     }
 }

@@ -60,7 +60,8 @@ data class PublishHtmlLimits(
  *
  * The adapter is the ONLY place that:
  * - reads workspace files matching the glob and refuses what must not be published
- *   (symbolic links, more files or bytes than the limits allow),
+ *   (symbolic links, entries that are not regular files, more files or bytes than
+ *   the limits allow),
  * - hands the files to the capture primitives with their original bytes and relative paths,
  * - emits `HtmlReportPublished` / `HtmlReportSkipped` / `HtmlReportFailed` events.
  *
@@ -199,6 +200,15 @@ class PublishHtmlOperationsAdapter(
         } catch (e: IllegalArgumentException) {
             return refuse(input, "reportFiles glob '${input.reportFiles}' failed: ${e.message}", FailureKind.SCRIPT)
         }
+        // The entries the selection cannot publish are refused with their cause, and that
+        // refusal comes BEFORE the absence check: an entry that cannot be captured is not
+        // an absence, so `allowMissing` does not turn it into a skip.
+        val unpublishable = try {
+            unpublishableRefusal(input, reportDir)
+        } catch (e: IOException) {
+            return refuse(input, "reportDir '${input.reportDir}' cannot be read: ${e.message}", FailureKind.INFRASTRUCTURE)
+        }
+        if (unpublishable != null) return refuse(input, unpublishable, FailureKind.SCRIPT)
         if (matched.isEmpty()) {
             if (input.allowMissing) return skip(input, PublishHtmlSkipReason.NO_FILES_MATCHED)
             return refuse(
@@ -268,6 +278,59 @@ class PublishHtmlOperationsAdapter(
         }
         return null
     }
+
+    /**
+     * The refusal that names the entry the publication cannot capture, or null when
+     * every entry of the tree can be captured.
+     *
+     * The cause travels with the entry: a reader who is told that a symlink was refused
+     * knows which tree to fix, and one who is told only that the report failed has to
+     * go and look for it.
+     */
+    private fun unpublishableRefusal(input: PublishHtmlInput, reportDir: Path): String? {
+        val unpublishable = unpublishableEntries(reportDir)
+        if (unpublishable.isEmpty()) return null
+        val first = unpublishable.first()
+        val more = if (unpublishable.size > 1) " and ${unpublishable.size - 1} more" else ""
+        return "reportDir '${input.reportDir}' contains ${first.kind} at '${first.path}'$more; " +
+            "publishHTML captures regular files and refuses a report tree that holds an entry it cannot capture"
+    }
+
+    /**
+     * The entries of the tree that the publication cannot capture.
+     *
+     * A publication captures regular files. A directory is a container: the walk
+     * descends it and the files under it are captured with their relative paths,
+     * so a directory is admitted by what it holds. Every other entry — a symbolic
+     * link, a fifo, a socket, a device — carries no bytes this publication may
+     * capture, and the selection leaves it out of the manifest without saying so;
+     * naming it here is what turns that silence into a cause.
+     */
+    private fun unpublishableEntries(reportDir: Path): List<UnpublishableEntry> {
+        val unpublishable = mutableListOf<UnpublishableEntry>()
+        try {
+            Files.walk(reportDir).use { stream ->
+                stream.forEach { path ->
+                    val attributes = Files.readAttributes(
+                        path,
+                        BasicFileAttributes::class.java,
+                        LinkOption.NOFOLLOW_LINKS,
+                    )
+                    if (attributes.isRegularFile || attributes.isDirectory) return@forEach
+                    unpublishable += UnpublishableEntry(
+                        path = path,
+                        kind = if (attributes.isSymbolicLink) "symlink" else "special file",
+                    )
+                }
+            }
+        } catch (e: java.io.UncheckedIOException) {
+            throw IOException(e.cause?.message ?: e.message, e)
+        }
+        return unpublishable.sortedBy { it.path.toString() }
+    }
+
+    /** One entry of the tree that the publication cannot capture, and what it is. */
+    private data class UnpublishableEntry(val path: Path, val kind: String)
 
     internal fun capture(
         input: PublishHtmlInput,

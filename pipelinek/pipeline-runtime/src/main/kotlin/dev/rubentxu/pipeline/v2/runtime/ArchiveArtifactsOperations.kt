@@ -224,6 +224,15 @@ internal class ArchiveResiduePending(val residue: List<Path>) : Exception(
 internal data class BoundedCopy(val size: Long, val sha256: String)
 
 /**
+ * The budget one verified capture may retain while it copies.
+ *
+ * The three ceilings travel together because the copy charges them together, chunk by
+ * chunk: [fileCap] caps this file, [totalMax] names the ceiling the message reports and
+ * [totalRemaining] caps what this file may still spend of it.
+ */
+private data class CaptureBudget(val fileCap: Long, val totalMax: Long, val totalRemaining: Long)
+
+/**
  * Names what a failed capture left behind, after the cause that stopped it.
  *
  * The primary message stays first and untouched: a cleanup that failed never replaces
@@ -627,9 +636,11 @@ open class ArchiveArtifactsOperationsAdapter(
                 // this file, the remaining total caps the whole capture. Enforcement happens
                 // inside the copy, so a source that grows past the ceiling mid-read is refused
                 // at the crossing byte instead of after the store already holds it.
-                val fileCap = limits?.maxFileBytes ?: Long.MAX_VALUE
-                val totalMax = limits?.maxTotalBytes ?: Long.MAX_VALUE
-                val totalRemaining = if (limits == null) Long.MAX_VALUE else limits.maxTotalBytes - retainedBytes
+                val budget = CaptureBudget(
+                    fileCap = limits?.maxFileBytes ?: Long.MAX_VALUE,
+                    totalMax = limits?.maxTotalBytes ?: Long.MAX_VALUE,
+                    totalRemaining = if (limits == null) Long.MAX_VALUE else limits.maxTotalBytes - retainedBytes,
+                )
                 val receipt = captureVerified(
                     file,
                     target,
@@ -637,9 +648,7 @@ open class ArchiveArtifactsOperationsAdapter(
                     relativePath.toString(),
                     retentionRoot,
                     retained,
-                    fileCap,
-                    totalMax,
-                    totalRemaining,
+                    budget,
                 )
                 // What the budget is charged with are the bytes the store holds, read back
                 // from the digest address the receipt names.
@@ -757,8 +766,9 @@ open class ArchiveArtifactsOperationsAdapter(
      * Captures one file and returns the receipt of what the store holds afterwards.
      *
      * The source is read ONCE, into a staging copy inside the digest zone: that copy
-     * consumes the publication's budget ([fileCap] per file, [totalRemaining] for the
-     * whole capture) as it lands and digests the exact bytes it retains, so a source
+     * consumes the publication's budget ([CaptureBudget.fileCap] per file,
+     * [CaptureBudget.totalRemaining] for the whole capture) as it lands and digests
+     * the exact bytes it retains, so a source
      * that grows between the selection and the read is charged for the retained bytes
      * and refused at the crossing byte — before out-of-budget bytes are retained
      * anywhere. The visible name keeps the legacy semantics — the latest capture's
@@ -776,9 +786,7 @@ open class ArchiveArtifactsOperationsAdapter(
         relativePath: String,
         retentionRoot: Path,
         retained: RetainedArtefacts,
-        fileCap: Long,
-        totalMax: Long,
-        totalRemaining: Long,
+        budget: CaptureBudget,
     ): CaptureReceipt {
         Files.createDirectories(blobDir)
         // The zone the digests name must itself live inside the retention tree: a link
@@ -789,7 +797,14 @@ open class ArchiveArtifactsOperationsAdapter(
         val staging = Files.createTempFile(blobDir, ".capture-", ".tmp")
         val staged: BoundedCopy
         try {
-            staged = copyBounded(source, staging, fileCap, totalMax, totalRemaining, relativePath)
+            staged = copyBounded(
+                source,
+                staging,
+                budget.fileCap,
+                budget.totalMax,
+                budget.totalRemaining,
+                relativePath,
+            )
         } catch (failure: Exception) {
             takeBack(staging, failure)
             throw failure

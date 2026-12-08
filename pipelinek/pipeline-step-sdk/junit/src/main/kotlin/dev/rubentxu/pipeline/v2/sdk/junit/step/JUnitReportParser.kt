@@ -411,13 +411,15 @@ private class OutcomeRegion(val lower: LongArray, val upper: LongArray) {
     )
 
     fun constrain(declared: Declared, total: Int): OutcomeRegion {
-        val fixed = arrayOf(null, declared.failures, declared.errors, declared.skipped)
+        // -1 marks an axis the report leaves free: readCount refuses negative
+        // counts, so the sentinel cannot collide with a declared claim.
+        val fixed = longArrayOf(-1L, declared.failures?.toLong() ?: -1L, declared.errors?.toLong() ?: -1L, declared.skipped?.toLong() ?: -1L)
         val lo = LongArray(16)
         val hi = LongArray(16)
         for (mask in 0 until 16) for (axis in 0 until 4) {
             if (mask and (1 shl axis) != 0) {
-                lo[mask] += fixed[axis]?.toLong() ?: 0L
-                hi[mask] += fixed[axis]?.toLong() ?: total.toLong()
+                lo[mask] += if (fixed[axis] < 0) 0L else fixed[axis]
+                hi[mask] += if (fixed[axis] < 0) total.toLong() else fixed[axis]
             }
         }
         for (mask in 0 until 16) {

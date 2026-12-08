@@ -523,6 +523,10 @@ object CorePublishJUnitReportsStep {
         // Everything the publication declares below is read from THE CAPTURE, never
         // from the workspace files again, so a report rewritten after this point
         // cannot change what the publication says about it.
+        //
+        // The publication's budget travels with the request: the copy is its owner, so
+        // the ceilings above are consumed by the operation that selects and copies —
+        // over the bytes it really retains, not over what this selection measured.
         val ops: ArchiveArtifactsOperations =
             ctx.capabilities.get(ARTIFACT_ARCHIVE_OPERATIONS_CAPABILITY, ArchiveArtifactsOperations::class)
         return when (val result = ops.archive(
@@ -533,6 +537,11 @@ object CorePublishJUnitReportsStep {
                 fingerprint = false,
                 name = input.archiveName,
                 publicationClassification = "junit",
+                captureLimits = ArchiveCaptureLimits(
+                    maxFiles = maxPublishedReports,
+                    maxTotalBytes = maxTotalPublishedBytes,
+                    maxFileBytes = input.maxReportBytes,
+                ),
             ),
         )) {
             is ArchiveArtifactsFailed -> PublishJUnitReportsFailureOutput(

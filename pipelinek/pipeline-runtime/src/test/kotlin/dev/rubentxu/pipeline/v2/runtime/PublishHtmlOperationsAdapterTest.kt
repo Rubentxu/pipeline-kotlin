@@ -584,24 +584,40 @@ class PublishHtmlOperationsAdapterTest {
     }
 
     @Test
-    fun `a tree that holds a link which cannot be captured is refused with its cause and allowMissing does not skip it`() {
+    fun `a tree that holds a link which cannot be captured is refused with its cause`() {
         Files.createDirectories(workspace.resolve("report"))
         Files.createSymbolicLink(workspace.resolve("report/broken.html"), Path.of("missing-target.html"))
         val sink = RecordingSink()
 
-        val refused = publisher(sink).publish(input(allowMissing = false))
-        val allowed = publisher(sink).publish(input(allowMissing = true))
+        val result = publisher(sink).publish(input(allowMissing = false))
 
-        for (result in listOf(refused, allowed)) {
-            val failure = assertInstanceOf(PublishHtmlFailed::class.java, result)
-            assertEquals(FailureKind.SCRIPT, failure.failureKind)
-            assertTrue(failure.message.contains("symlink"), failure.message)
-            assertTrue(failure.message.contains("broken.html"), failure.message)
-        }
+        val failure = assertInstanceOf(PublishHtmlFailed::class.java, result)
+        assertEquals(FailureKind.SCRIPT, failure.failureKind)
+        assertTrue(failure.message.contains("symlink"), failure.message)
+        assertTrue(failure.message.contains("broken.html"), failure.message)
         assertTrue(
             sink.appended.none { it is HtmlReportPublished || it is dev.rubentxu.pipeline.v2.events.HtmlReportSkipped },
             "a refused publication emits neither a publication nor a skip",
         )
+        assertEquals(emptyList<Path>(), captureRoots())
+    }
+
+    @Test
+    fun `allowMissing does not turn a link the publication cannot capture into a skip`() {
+        Files.createDirectories(workspace.resolve("report"))
+        Files.createSymbolicLink(workspace.resolve("report/broken.html"), Path.of("missing-target.html"))
+        val sink = RecordingSink()
+
+        val result = publisher(sink).publish(input(allowMissing = true))
+
+        val failure = assertInstanceOf(PublishHtmlFailed::class.java, result)
+        assertEquals(FailureKind.SCRIPT, failure.failureKind)
+        assertTrue(failure.message.contains("symlink"), failure.message)
+        assertTrue(
+            sink.appended.none { it is dev.rubentxu.pipeline.v2.events.HtmlReportSkipped },
+            "an entry that cannot be captured is not an absence, so it is not skipped",
+        )
+        assertTrue(sink.appended.none { it is HtmlReportPublished })
         assertEquals(emptyList<Path>(), captureRoots())
     }
 

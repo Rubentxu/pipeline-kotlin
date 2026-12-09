@@ -8,6 +8,9 @@ import dev.rubentxu.pipeline.v2.events.ArtifactArchiveFailed
 import dev.rubentxu.pipeline.v2.events.ArtifactArchived
 import dev.rubentxu.pipeline.v2.events.DomainEvent
 import dev.rubentxu.pipeline.v2.events.EventSink
+import dev.rubentxu.pipeline.v2.runtime.capture.BatchResult
+import dev.rubentxu.pipeline.v2.runtime.capture.PreparedCapture
+import dev.rubentxu.pipeline.v2.runtime.capture.RetainedCaptureStore
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -26,6 +29,7 @@ import java.time.Instant
 import java.util.Collections
 import java.util.Comparator
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -70,6 +74,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   bytes, never the measured ones. Files on the exact ceilings are retained.
  * - A failed capture takes back only what it retained: never content another capture
  *   adopted, and what it could not take back travels after the cause that stopped it.
+ * - The batch commits as one unit: records, visibles and the adoption frontier move
+ *   under one namespace lock, and a batch that fails mid-commit publishes no
+ *   identity, keeps the confirmed captures of others, and restores the previous
+ *   visible byte for byte.
+ * - Concurrent batches never lose a confirmed receipt: every committed identity
+ *   resolves, and an address no readable index proves unowned is conserved and
+ *   named instead of taken back on suspicion.
  */
 class ArchiveArtifactsOperationsAdapterTest {
 
@@ -1121,71 +1132,125 @@ class ArchiveArtifactsOperationsAdapterTest {
     }
 
     @Test
-    fun `discard removes what the attempt wrote and keeps the primary cause untouched`() {
-        prepare()
-        val dir = tempDir.resolve("retained")
-        Files.createDirectories(dir)
-        val visible = dir.resolve("v.txt")
-        Files.writeString(visible, "v-bytes")
-        val blob = dir.resolve("blob-address")
-        Files.writeString(blob, "blob-bytes")
-        val retained = ArchiveArtifactsOperationsAdapter.RetainedArtefacts()
-        retained.visibleWritten(visible, Sha256.ofText("v-bytes"))
-        retained.addressOccupied(blob)
-        val primary = IllegalStateException("the capture failed")
+    fun `a batch that fails mid-commit publishes no identity and keeps the previous visible`() {
+        val sink = prepare()
+        Files.writeString(workspace.resolve("a.txt"), "version-one")
+        val first = assertInstanceOf(
+            ArchiveArtifactsSuccess::class.java,
+            adapter(sink).archive(ArchiveArtifactsInput(artifacts = "a.txt")),
+        ).files.single()
+        Files.writeString(workspace.resolve("a.txt"), "version-two")
+        Files.writeString(workspace.resolve("b.txt"), "b-bytes")
+        val failing = RecordingSink()
+        val probe = object : ArchiveArtifactsOperationsAdapter(
+            runIdString = "run-1",
+            stageIdentity = StageIdentity(name = "stage-a", index = 0),
+            controlDirRoot = controlRoot,
+            eventSink = failing,
+            operationId = "operation-1",
+            executionLocation = ExecutionLocation(
+                workspace = WorkspaceLease.Managed(workspace),
+                cwd = workspace,
+            ),
+        ) {
+            override fun commitBatch(
+                store: RetainedCaptureStore,
+                blobDir: Path,
+                staged: List<PreparedCapture>,
+            ): BatchResult {
+                // The second address vanishes after a preparation no failure could
+                // still stop: the commitment must withdraw instead of publishing
+                // the first entry.
+                require(staged.size == 2)
+                Files.delete(staged[1].occupiedBlob ?: error("the second entry must own its address"))
+                return super.commitBatch(store, blobDir, staged)
+            }
+        }
 
-        val residue = retained.discard(primary)
+        val outcome = probe.archive(ArchiveArtifactsInput(artifacts = "*.txt"))
 
-        assertTrue(residue.isEmpty(), "everything the attempt retained was taken back: $residue")
-        assertFalse(Files.exists(visible))
-        assertFalse(Files.exists(blob))
-        assertTrue(primary.suppressed.isEmpty(), "a clean discard adds nothing to the cause")
+        val failed = assertInstanceOf(ArchiveArtifactsFailed::class.java, outcome)
+        assertEquals(FailureKind.SCRIPT, failed.failureKind, "a vanished address is environmental, not a budget ceiling")
+        assertTrue(failed.message.contains("holds no capture"), failed.message)
+        assertEquals(0, failing.appended.archivedEvents().size, "a withdrawn batch is never announced")
+        assertEquals(1, failing.appended.filterIsInstance<ArtifactArchiveFailed>().size)
+        assertEquals(
+            setOf(first.captureId.value),
+            Files.list(artifactDir.resolve("_blobs/captures")).use { records ->
+                records.map { it.fileName.toString() }.toList().toSet()
+            },
+            "the batch's own record is removed, the confirmed one stays",
+        )
+        assertEquals(
+            "version-one",
+            Files.readString(artifactDir.resolve("a.txt")),
+            "the previous visible is restored byte for byte",
+        )
+        assertFalse(Files.exists(artifactDir.resolve("b.txt")), "the withdrawn visible never becomes readable")
+        val recovered = assertInstanceOf(
+            CapturedBytes::class.java,
+            adapter(RecordingSink()).openCapture(first),
+            "the confirmed capture still answers after the withdrawal",
+        )
+        assertEquals("version-one", String(recovered.bytes, Charsets.UTF_8))
     }
 
     @Test
-    fun `discard reports the residue and preserves the cause when the cleanup fails`() {
+    fun `concurrent batches keep every confirmed receipt`() {
         prepare()
-        val dir = tempDir.resolve("stubborn")
-        Files.createDirectories(dir)
-        // A non-empty directory is not removed by a file delete: the cleanup failure is
-        // deterministic on any file store, with no permissions or races involved.
-        val stuck = dir.resolve("stuck-address")
-        Files.createDirectories(stuck)
-        Files.writeString(stuck.resolve("child"), "x")
-        val retained = ArchiveArtifactsOperationsAdapter.RetainedArtefacts()
-        retained.addressOccupied(stuck)
-        val primary = IllegalStateException("the capture failed")
-
-        val residue = retained.discard(primary)
-
-        assertEquals(listOf(stuck), residue, "the path the store could not take back is reported")
-        assertEquals("the capture failed", primary.message, "the primary cause is never replaced")
-        assertTrue(
-            primary.suppressed.any { it is ArchiveResiduePending && it.residue == listOf(stuck) },
-            "the residue travels with the cause instead of replacing it",
-        )
-        assertTrue(
-            primary.suppressed.any { it !is ArchiveResiduePending },
-            "the cleanup failure itself is attached too, not only its summary",
-        )
-    }
-
-    @Test
-    fun `discard leaves a digest address another capture adopted in place`() {
-        prepare()
-        val dir = tempDir.resolve("shared-blob")
-        Files.createDirectories(dir)
-        val blob = dir.resolve("adopted-address")
-        Files.writeString(blob, "shared-bytes")
-        val retained = ArchiveArtifactsOperationsAdapter.RetainedArtefacts(isAdopted = { it == blob })
-        retained.addressOccupied(blob)
-        val primary = IllegalStateException("the capture failed")
-
-        val residue = retained.discard(primary)
-
-        assertTrue(residue.isEmpty())
-        assertTrue(Files.exists(blob), "adopted bytes stay readable under the receipt that adopted them")
-        assertTrue(primary.suppressed.isEmpty(), "keeping an adopted address is not a cleanup failure")
+        Files.writeString(workspace.resolve("shared.txt"), "shared-bytes")
+        Files.writeString(workspace.resolve("small.txt"), "small-bytes")
+        Files.writeString(workspace.resolve("big.txt"), "b".repeat(100))
+        val events = Collections.synchronizedList(mutableListOf<DomainEvent>())
+        val sink = object : EventSink {
+            override fun append(event: DomainEvent) { events.add(event) }
+            override fun eventsFor(runId: String): Sequence<DomainEvent> = events.toList().asSequence()
+        }
+        val sharedLimits = ArchiveCaptureLimits(maxFiles = 8, maxTotalBytes = 1_000_000L, maxFileBytes = 1_000_000L)
+        val start = CyclicBarrier(4)
+        val executor = java.util.concurrent.Executors.newFixedThreadPool(4)
+        try {
+            val successes = listOf("one", "two", "three").map { tag ->
+                Files.writeString(workspace.resolve("only-$tag.txt"), "only-$tag")
+                executor.submit<ArchiveArtifactsResult> {
+                    start.await(30, TimeUnit.SECONDS)
+                    val probe = adapter(sink)
+                    probe.archive(limitedInput("{shared.txt,only-$tag.txt}", sharedLimits))
+                }
+            }
+            val refusal = executor.submit<ArchiveArtifactsResult> {
+                start.await(30, TimeUnit.SECONDS)
+                val probe = adapter(sink)
+                probe.archive(limitedInput("{small.txt,big.txt}", sharedLimits.copy(maxTotalBytes = 50L)))
+            }
+            val receipts = successes.flatMap {
+                assertInstanceOf(ArchiveArtifactsSuccess::class.java, it.get(30, TimeUnit.SECONDS)).files
+            }
+            val failed = assertInstanceOf(ArchiveArtifactsFailed::class.java, refusal.get(30, TimeUnit.SECONDS))
+            assertEquals(FailureKind.USER, failed.failureKind)
+            assertEquals(3, events.filterIsInstance<ArtifactArchived>().size, "three batches committed")
+            assertEquals(1, events.filterIsInstance<ArtifactArchiveFailed>().size, "one batch withdrew")
+            assertEquals(6, receipts.size, "three batches of two files")
+            assertEquals(
+                6,
+                Files.list(artifactDir.resolve("_blobs/captures")).use { records -> records.count() },
+                "every committed identity is recorded, the withdrawn batch records none",
+            )
+            for (receipt in receipts) {
+                val read = assertInstanceOf(
+                    CapturedBytes::class.java,
+                    adapter(RecordingSink()).openCapture(receipt),
+                    "every confirmed receipt answers after the concurrent withdrawal",
+                )
+                assertEquals(receipt.blobId.value, Sha256.ofBytes(read.bytes))
+            }
+            assertFalse(
+                Files.exists(artifactDir.resolve("small.txt")),
+                "the withdrawn batch takes its own staging back",
+            )
+        } finally {
+            executor.shutdownNow()
+        }
     }
 
     @Test
@@ -1206,5 +1271,17 @@ class ArchiveArtifactsOperationsAdapterTest {
     @Test
     fun `a failure with no cleanup leftovers carries no appendix`() {
         assertEquals("", cleanupAppendix(ArchiveBudgetRefusal("the set does not fit")))
+    }
+
+    @Test
+    fun `the failure reason names conserved addresses after the cause`() {
+        val primary = ArchiveBudgetRefusal("the set does not fit")
+        primary.addSuppressed(ConservedAddresses(listOf(Path.of("an-address"))))
+
+        val reason = "Failed to archive: ${primary.message}${cleanupAppendix(primary)}"
+
+        assertTrue(reason.startsWith("Failed to archive: the set does not fit"), reason)
+        assertTrue(reason.contains("kept 1 digest address(es) of uncertain ownership"), reason)
+        assertTrue(reason.contains("an-address"), reason)
     }
 }

@@ -7,6 +7,7 @@ import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.DirectoryStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -36,7 +37,30 @@ import java.util.UUID
  * and Java 21 standard NIO has no open that checks the kind of a node and does not wait
  * for one.
  */
-class RetainedCaptureStore(private val controlRoot: Path) : CapturedContentReadPort, CapturedContentStreamReadPort {
+/**
+ * How the record index answers the ownership of one digest address.
+ *
+ * The answer decides between tidiness and preservation: an unowned address may go
+ * back with the failed batch that occupied it, an adopted one stays readable under
+ * the receipt that adopted it, and an uncertain one stays — taking back an address
+ * that may belong to a recorded capture destroys bytes a receipt names, while
+ * leaving an unowned address behind is only tidiness, so preservation wins when
+ * the index cannot answer.
+ */
+internal enum class BlobAdoption {
+    ADOPTED,
+    UNOWNED,
+    UNCERTAIN,
+}
+
+/**
+ * The class is open for one reason: the commitment owns a window — between the
+ * authorized record write and the delivery of its batch — that no timing can make
+ * deterministic. A test subclass drives a failing record write, a failing removal
+ * or an unreadable index through these seams, so the withdrawal law is decided by
+ * call order, never by a sleep.
+ */
+open class RetainedCaptureStore(private val controlRoot: Path) : CapturedContentReadPort, CapturedContentStreamReadPort {
 
     override fun openStream(captureId: String): CapturedContentStreamResult {
         fun refused(refusal: CapturedContentRefusal) = CapturedContentStreamResult.Refused(refusal)
@@ -124,12 +148,22 @@ class RetainedCaptureStore(private val controlRoot: Path) : CapturedContentReadP
         require(listOf(runId, stageName, name).none { '\n' in it || '\r' in it }) {
             "a capture record holds one line per field: no field may contain a line separator"
         }
-        val recordDir = Files.createDirectories(blobDir.resolve(RECORD_DIR))
-        val body = listOf(RECORD_HEADER, runId, stageName, name, sha256, size.toString())
-            .joinToString("\n", postfix = "\n")
+        val recordDir = recordDirFor(blobDir)
+        writeRecordFile(recordDir, captureId, recordBody(runId, stageName, name, sha256, size))
+    }
+
+    /**
+     * Writes one record file through a temporary name moved into place, so a reader
+     * sees either the whole record or none.
+     *
+     * The seam exists so a test can fail the commitment at the record write —
+     * the exact point a withdrawn batch must take back — deterministically, with
+     * no file-store fault to arrange.
+     */
+    internal open fun writeRecordFile(recordDir: Path, captureId: String, body: ByteArray) {
         val staged = Files.createTempFile(recordDir, ".staged-", "-${UUID.randomUUID()}")
         try {
-            Files.write(staged, body.toByteArray(StandardCharsets.UTF_8))
+            Files.write(staged, body)
             val target = recordDir.resolve(captureId)
             try {
                 Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE)
@@ -139,6 +173,55 @@ class RetainedCaptureStore(private val controlRoot: Path) : CapturedContentReadP
         } finally {
             Files.deleteIfExists(staged)
         }
+    }
+
+    /**
+     * Removes one path the commitment no longer needs.
+     *
+     * The seam exists so a test can fail the take-back of a chosen path —
+     * residue is a law, and the law needs a failure no permission change can
+     * arrange deterministically.
+     */
+    internal open fun removePath(path: Path) {
+        Files.deleteIfExists(path)
+    }
+
+    /**
+     * The digest zone's record directory, created.
+     *
+     * The commitment writes the batch records here; the layout stays the store's
+     * so a relocated control root keeps resolving.
+     */
+    internal fun recordDirFor(blobDir: Path): Path = Files.createDirectories(blobDir.resolve(RECORD_DIR))
+
+    /**
+     * The record body one entry commits.
+     *
+     * One line per field, header first: a reader that finds another shape refuses
+     * the record instead of guessing.
+     */
+    internal fun recordBody(
+        runId: String,
+        stageName: String,
+        name: String,
+        sha256: String,
+        size: Long,
+    ): ByteArray =
+        listOf(RECORD_HEADER, runId, stageName, name, sha256, size.toString())
+            .joinToString("\n", postfix = "\n")
+            .toByteArray(StandardCharsets.UTF_8)
+
+    /**
+     * The retention root the digest zone lives under.
+     *
+     * The zone must sit inside the control root, physically: a link planted at
+     * the zone's position would otherwise commit bytes outside the store.
+     */
+    internal fun retentionRootFor(blobDir: Path): Path {
+        val controlReal = controlRoot.toRealPath()
+        val blobReal = blobDir.toRealPath()
+        require(blobReal.startsWith(controlReal)) { "the digest zone resolves outside the control root" }
+        return blobReal.parent.parent
     }
 
     /**
@@ -153,11 +236,27 @@ class RetainedCaptureStore(private val controlRoot: Path) : CapturedContentReadP
      * preservation wins when the index cannot answer.
      */
     fun isReferenced(blobDir: Path, sha256: String): Boolean {
-        if (!Sha256.isSha256Hex(sha256)) return false
+        return adoptionOf(blobDir, sha256) != BlobAdoption.UNOWNED
+    }
+
+    /**
+     * How the record index answers the ownership of one digest address.
+     *
+     * The seam exists so a test can drive the unreadable index — the case the
+     * commitment must answer with conservation — without arranging a file-store
+     * fault. The production opener lists the record directory; the test opener
+     * throws.
+     */
+    internal open fun adoptionOf(
+        blobDir: Path,
+        sha256: String,
+        openRecords: (Path) -> DirectoryStream<Path> = { Files.newDirectoryStream(it) },
+    ): BlobAdoption {
+        if (!Sha256.isSha256Hex(sha256)) return BlobAdoption.UNOWNED
         val recordDir = blobDir.resolve(RECORD_DIR)
-        if (!Files.isDirectory(recordDir, LinkOption.NOFOLLOW_LINKS)) return false
+        if (!Files.isDirectory(recordDir, LinkOption.NOFOLLOW_LINKS)) return BlobAdoption.UNOWNED
         try {
-            Files.newDirectoryStream(recordDir).use { records ->
+            openRecords(recordDir).use { records ->
                 for (candidate in records) {
                     if (!Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) continue
                     val record = try {
@@ -165,13 +264,13 @@ class RetainedCaptureStore(private val controlRoot: Path) : CapturedContentReadP
                     } catch (_: IOException) {
                         continue
                     } ?: continue
-                    if (record.sha256 == sha256) return true
+                    if (record.sha256 == sha256) return BlobAdoption.ADOPTED
                 }
             }
         } catch (_: IOException) {
-            return true
+            return BlobAdoption.UNCERTAIN
         }
-        return false
+        return BlobAdoption.UNOWNED
     }
 
     private fun findRecord(captureId: String): LocatedRecord? {

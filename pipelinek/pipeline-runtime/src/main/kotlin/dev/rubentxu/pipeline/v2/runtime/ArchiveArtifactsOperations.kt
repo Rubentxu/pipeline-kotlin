@@ -1,6 +1,11 @@
 package dev.rubentxu.pipeline.v2.runtime
 
+import dev.rubentxu.pipeline.v2.runtime.capture.BatchResult
+import dev.rubentxu.pipeline.v2.runtime.capture.BatchTakeBack
+import dev.rubentxu.pipeline.v2.runtime.capture.PreparedCapture
 import dev.rubentxu.pipeline.v2.runtime.capture.RetainedCaptureStore
+import dev.rubentxu.pipeline.v2.runtime.capture.abandonBatch
+import dev.rubentxu.pipeline.v2.runtime.capture.commitBatch
 import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import dev.rubentxu.pipeline.v2.artefacts.local.AntStyleGlob
 import dev.rubentxu.pipeline.v2.artefacts.local.GlobSelectionLimitExceeded
@@ -216,6 +221,18 @@ internal class ArchiveResiduePending(val residue: List<Path>) : Exception(
 )
 
 /**
+ * Digest addresses a failed capture deliberately kept.
+ *
+ * The addresses are not failures: no readable index proved them unowned, and an
+ * address that may belong to a recorded capture stays readable instead of being
+ * taken back on suspicion. They travel with the failure so the report names what
+ * the store conserved, not only what it removed.
+ */
+internal class ConservedAddresses(val addresses: List<Path>) : Exception(
+    "kept ${addresses.size} digest address(es) of uncertain ownership: ${addresses.joinToString()}",
+)
+
+/**
  * The bytes one bounded copy retained, and their digest.
  *
  * The digest is computed over the exact bytes the copy wrote — never over a second read
@@ -245,9 +262,12 @@ internal fun cleanupAppendix(failure: Throwable): String {
     if (failure.suppressed.isEmpty()) return ""
     val notes = failure.suppressed.map { suppressed ->
         val pending = suppressed as? ArchiveResiduePending
+        val conserved = suppressed as? ConservedAddresses
         if (pending != null) {
             "could not take back ${pending.residue.size} retained path(s): " +
                 pending.residue.joinToString()
+        } else if (conserved != null) {
+            requireNotNull(conserved.message)
         } else {
             "cleanup failed: ${suppressed.message ?: suppressed.javaClass.simpleName}"
         }
@@ -377,10 +397,13 @@ data class ArchiveArtifactsInput(
  * - per-file copy failure → `ArtifactArchiveFailed` + typed failure, no partial success.
  * When the request carries a publication budget, this adapter is its owner: the selection
  * it makes is bounded by the budget, the bytes it retains are charged against it as the
- * store holds them, a set that does not fit is refused as the publication's own ceiling
- * (USER), and a capture that fails takes back the visible copies it wrote and the digest
- * addresses it occupied — so nothing of a refused capture survives as a publication that
- * looks like a success.
+ * store holds them, and a set that does not fit is refused as the publication's own ceiling
+ * (USER). Preparation stages every file outside the commitment — bounded copy, digest,
+ * blob placement, staged visible — and the store commits the batch as one unit: records,
+ * visibles and the adoption frontier under one namespace lock. A batch that fails
+ * withdraws instead of publishing partially: its own records are removed, previous
+ * visibles are restored, and unadopted addresses are taken back — so nothing of a
+ * refused capture survives as a publication that looks like a success.
  * The glob translation delegates to `AntStyleGlob` (the certified Ant engine) and
  * applies `excludes` after the Jenkins
  * 13-entry default excludes. Each matched file is a verified capture: the source is read
@@ -551,24 +574,24 @@ open class ArchiveArtifactsOperationsAdapter(
      * Captures every file of [matched] — files under [workspace] — into the retention tree
      * and returns one verified receipt per file, in order.
      *
-     * Each capture is written to the digest-addressed zone and recorded by identity, so the
-     * receipts are readable through the retained-capture store alone. The visible copy of a
-     * file lands at its path relative to [workspace] under the stage directory of this
-     * adapter's stage identity. Throws [ArchiveCaptureRefusal] (or an I/O failure) on the
-     * first file the store cannot honour.
+     * Each file is staged first and committed as one batch: the receipts are readable
+     * through the retained-capture store alone. The visible copy of a file lands at
+     * its path relative to [workspace] under the stage directory of this adapter's
+     * stage identity, and only the commitment moves it there — a batch that fails
+     * leaves the previous visible exactly where it was. Throws [ArchiveCaptureRefusal]
+     * (or an I/O failure) on the first file the store cannot honour.
      *
      * [limits], when the publication declares a budget, is consumed HERE — over the files
      * this capture selects and over the bytes it really retains. The bytes are charged
      * with what the store holds afterwards, so a source that changes between the selection
      * and the read is charged for what was retained, not for what it looked like before.
      *
-     * A capture that fails takes back what it retained: the visible copies it wrote and
-     * the digest addresses it occupied are removed, and the identity records are written
-     * only once the whole set is retained — so a failed capture leaves no capture behind
-     * that a consumer could read as an archived one. A digest address another capture
-     * adopted in the meantime is not taken back: it answers for bytes a recorded receipt
-     * names. What could not be taken back travels with the failure as its suppressed
-     * entries, after the cause that stopped the capture.
+     * A batch that fails withdraws instead of publishing partially: its own records
+     * are removed, previous visibles are restored, and staged copies are taken back.
+     * A digest address another capture adopted is not taken back: it answers for bytes
+     * a recorded receipt names. What could not be taken back travels with the failure
+     * as its suppressed entries, after the cause that stopped the capture, and an
+     * address no readable index proved unowned is conserved and named alongside.
      */
     internal fun captureAll(
         workspace: Path,
@@ -578,7 +601,6 @@ open class ArchiveArtifactsOperationsAdapter(
     ): List<CaptureReceipt> {
         val artifactDir = resolver.resolveArchiveDir(runIdString, stageIdentity.name)
         val blobDir = artifactDir.resolve(BLOB_ZONE)
-        val entries = mutableListOf<CaptureReceipt>()
         val workspaceReal = workspace.toRealPath()
         // The containment base is the retention root, not the stage directory: a link
         // planted at or above the stage directory makes that directory's own real path
@@ -586,12 +608,8 @@ open class ArchiveArtifactsOperationsAdapter(
         // refuse. `resolveArchiveDir` fixes the lexical shape
         // `<controlDirRoot>/artefacts/<runId>/<stage>`: two levels up is the root.
         val retentionRoot = Files.createDirectories(artifactDir.parent!!.parent).toRealPath()
-        // Only what this attempt created is this attempt's to remove; a digest address
-        // another capture adopted in the meantime stays, even when this attempt occupied
-        // it first — the store's records say who adopted it.
-        val retained = RetainedArtefacts(isAdopted = { blob ->
-            RetainedCaptureStore(controlDirRoot).isReferenced(blobDir, blob.fileName.toString())
-        })
+        val store = RetainedCaptureStore(controlDirRoot)
+        val staged = mutableListOf<PreparedCapture>()
         try {
             var retainedBytes = 0L
             for (file in matched) {
@@ -628,129 +646,163 @@ open class ArchiveArtifactsOperationsAdapter(
                         )
                     }
                 }
-                val targetDir = artifactDir.resolve(relativePath.parent ?: Path.of(""))
-                Files.createDirectories(targetDir)
-                requireStoredInsideRetention(targetDir, retentionRoot)
-                val target = targetDir.resolve(relativePath.fileName)
-                // The copy consumes the budget WHILE it retains: the per-file balance caps
-                // this file, the remaining total caps the whole capture. Enforcement happens
-                // inside the copy, so a source that grows past the ceiling mid-read is refused
-                // at the crossing byte instead of after the store already holds it.
-                val budget = CaptureBudget(
-                    fileCap = limits?.maxFileBytes ?: Long.MAX_VALUE,
-                    totalMax = limits?.maxTotalBytes ?: Long.MAX_VALUE,
-                    totalRemaining = if (limits == null) Long.MAX_VALUE else limits.maxTotalBytes - retainedBytes,
-                )
-                val receipt = captureVerified(
+                val prepared = prepareOne(
                     file,
-                    target,
+                    workspace,
+                    workspaceReal,
+                    artifactDir,
                     blobDir,
-                    relativePath.toString(),
                     retentionRoot,
-                    retained,
-                    budget,
+                    limits,
+                    retainedBytes,
                 )
                 // What the budget is charged with are the bytes the store holds, read back
-                // from the digest address the receipt names.
-                retainedBytes += receipt.size
-                entries.add(receipt)
+                // from the digest address the prepared entry names.
+                retainedBytes += prepared.size
+                staged.add(prepared)
             }
-            // The record is what lets a consumer holding only the control root and the
-            // capture identity read these bytes back; a capture it cannot resolve is
-            // not reported as archived. The records are written once the whole set is
-            // retained, so a capture that fails leaves no identity naming bytes that
-            // are not there.
-            for (entry in entries) {
-                requireStoredInsideRetention(blobDir, retentionRoot)
-                RetainedCaptureStore(controlDirRoot).record(
-                    blobDir = blobDir,
-                    captureId = entry.captureId.value,
-                    runId = entry.runId,
-                    stageName = entry.stageName,
-                    name = entry.name.value,
-                    sha256 = entry.blobId.value,
-                    size = entry.size,
-                )
-            }
-            return entries
         } catch (failure: Exception) {
-            retained.discard(failure)
-            throw failure
+            throw withdrawn(store.abandonBatch(blobDir, staged, failure), failure)
+        }
+        // The commitment is the store's: records, visibles and the adoption frontier
+        // move as one batch, under one namespace lock. The event the caller emits
+        // afterwards only announces what this call already published.
+        return when (val outcome = commitBatch(store, blobDir, staged)) {
+            is BatchResult.Committed -> staged.map { verifiedReceipt(it) }
+            is BatchResult.Withdrawn ->
+                throw withdrawn(BatchTakeBack(outcome.residue, outcome.conserved), outcome.cause)
         }
     }
 
     /**
-     * What one capture attempt put in the retention tree, so a failed capture can take it
-     * back.
+     * The commitment this capture performs through its store.
      *
-     * Only what the attempt CREATED is registered: a visible copy it wrote and a digest
-     * address it occupied. Bytes another capture had already stored stay — they belong to
-     * the receipts that name them, and a failed capture hands no receipt out. A visible
-     * copy another capture has since rewritten is left alone too: it is no longer this
-     * attempt's copy.
+     * The seam exists so a test can drive the commitment into its withdrawal —
+     * after a preparation no file-store fault can still fail — deterministically,
+     * with no timing involved.
      */
-    internal class RetainedArtefacts(private val isAdopted: (Path) -> Boolean = { false }) {
-        private val written = mutableListOf<VisibleCopy>()
-        private val occupied = mutableListOf<Path>()
+    internal open fun commitBatch(
+        store: RetainedCaptureStore,
+        blobDir: Path,
+        staged: List<PreparedCapture>,
+    ): BatchResult = store.commitBatch(blobDir, staged)
 
-        /** The visible copy this attempt wrote at [path], holding the bytes of [sha256]. */
-        fun visibleWritten(path: Path, sha256: String) {
-            written.add(VisibleCopy(path, sha256))
-        }
+    private fun withdrawn(takeBack: BatchTakeBack, cause: Throwable): Throwable {
+        if (takeBack.residue.isNotEmpty()) cause.addSuppressed(ArchiveResiduePending(takeBack.residue))
+        if (takeBack.conserved.isNotEmpty()) cause.addSuppressed(ConservedAddresses(takeBack.conserved))
+        return cause
+    }
 
-        /** The digest address this attempt occupied at [path]. */
-        fun addressOccupied(path: Path) {
-            occupied.add(path)
+    /**
+     * Stages one file outside the commitment: bounded copy, digest of the exact
+     * retained bytes, write-once blob placement, and a verified staged copy
+     * waiting for its visible name.
+     *
+     * No visible copy is touched and no record is written here: a preparation
+     * that fails leaves the previous publication exactly where it was, and only
+     * the commitment moves staged bytes into visible names.
+     */
+    private fun prepareOne(
+        file: Path,
+        workspace: Path,
+        workspaceReal: Path,
+        artifactDir: Path,
+        blobDir: Path,
+        retentionRoot: Path,
+        limits: ArchiveCaptureLimits?,
+        retainedBytes: Long,
+    ): PreparedCapture {
+        val relativePath = workspace.relativize(file)
+        if (relativePath.nameCount == 0 || relativePath.isAbsolute || relativePath.startsWith("..")) {
+            throw ArchiveCaptureRefusal("archived path '$relativePath' escapes the workspace root")
         }
-
-        /**
-         * Removes what this attempt retained and returns the paths it could not take back.
-         *
-         * A cleanup that fails is attached to [cause] instead of replacing it: the failure
-         * that stopped the capture stays the one the caller reads, and the leftovers travel
-         * as its suppressed entries. A visible copy another capture has since rewritten is
-         * left alone — it is no longer this attempt's copy — and a digest address another
-         * capture adopted is left alone too: identical bytes shared by construction stay
-         * readable under the receipt that adopted them.
-         */
-        fun discard(cause: Throwable): List<Path> {
-            val residue = mutableListOf<Path>()
-            for (entry in written) {
-                if (entry.stillHolds() && !delete(entry.path, cause)) {
-                    residue.add(entry.path)
-                }
-            }
-            for (path in occupied) {
-                if (isAdopted(path)) continue
-                if (!delete(path, cause)) {
-                    residue.add(path)
-                }
-            }
-            if (residue.isNotEmpty()) {
-                cause.addSuppressed(ArchiveResiduePending(residue.toList()))
-            }
-            return residue.toList()
+        if (relativePath.getName(0).toString() == BLOB_ZONE) {
+            throw ArchiveCaptureRefusal(
+                "archived path '$relativePath' names the reserved digest-addressed zone '$BLOB_ZONE/'",
+            )
         }
-
-        private fun delete(path: Path, cause: Throwable): Boolean {
-            return try {
-                Files.deleteIfExists(path)
-                true
-            } catch (cleanupFailure: Exception) {
-                cause.addSuppressed(cleanupFailure)
-                false
+        if ('\n' in relativePath.toString() || '\r' in relativePath.toString()) {
+            throw ArchiveCaptureRefusal("archived path '$relativePath' must not contain line separators")
+        }
+        // The walk bounded the NAME to the workspace, but a leaf symlink carries the
+        // BYTES from wherever it points: the resolved source must live inside the
+        // workspace root before any of its bytes are stored.
+        if (!file.toRealPath().startsWith(workspaceReal)) {
+            throw ArchiveCaptureRefusal("archive source '$file' resolves outside the workspace root")
+        }
+        // The budget is charged BEFORE the copy when the source already shows the
+        // size it will retain: a set that cannot fit is refused without retaining
+        // a byte of it.
+        if (limits != null) {
+            val sourceSize = Files.size(file)
+            if (sourceSize > limits.maxFileBytes) {
+                throw ArchiveBudgetRefusal(
+                    "'$relativePath' is $sourceSize bytes, over the ceiling of ${limits.maxFileBytes} " +
+                        "per file; refusing to retain it",
+                )
+            }
+            if (sourceSize > limits.maxTotalBytes - retainedBytes) {
+                throw ArchiveBudgetRefusal(
+                    "retaining '$relativePath' would take the capture over the ceiling of " +
+                        "${limits.maxTotalBytes} bytes; refusing to retain it",
+                )
             }
         }
-
-        /** A visible copy this attempt wrote, and the bytes it wrote there. */
-        private class VisibleCopy(val path: Path, private val sha256: String) {
-            /** Whether the copy still holds the bytes this attempt wrote there. */
-            fun stillHolds(): Boolean = try {
-                Files.isRegularFile(path) && Sha256.ofFile(path) == sha256
-            } catch (_: Exception) {
-                false
-            }
+        // The copy consumes the budget WHILE it retains: the per-file balance caps
+        // this file, the remaining total caps the whole capture. Enforcement happens
+        // inside the copy, so a source that grows past the ceiling mid-read is refused
+        // at the crossing byte instead of after the store already holds it.
+        val budget = CaptureBudget(
+            fileCap = limits?.maxFileBytes ?: Long.MAX_VALUE,
+            totalMax = limits?.maxTotalBytes ?: Long.MAX_VALUE,
+            totalRemaining = if (limits == null) Long.MAX_VALUE else limits.maxTotalBytes - retainedBytes,
+        )
+        // The zone the digests name must itself live inside the retention tree: a link
+        // planted at the zone's position would otherwise stage bytes outside it.
+        Files.createDirectories(blobDir)
+        requireStoredInsideRetention(blobDir, retentionRoot)
+        val staging = Files.createTempFile(blobDir, ".capture-", ".tmp")
+        val staged = try {
+            copyBounded(
+                file,
+                staging,
+                budget.fileCap,
+                budget.totalMax,
+                budget.totalRemaining,
+                relativePath.toString(),
+            )
+        } catch (failure: Exception) {
+            takeBack(staging, failure)
+            throw failure
         }
+        val secured = try {
+            secureStagedBlob(staging, staged, blobDir, relativePath.toString())
+        } catch (failure: Exception) {
+            takeBack(staging, failure)
+            throw failure
+        }
+        // The visible name is staged, not published: the commitment moves this copy
+        // into place, so the previous publication stays readable until the batch
+        // commits. The bytes come from the digest address — the write-once copy the
+        // receipt will name — verified again on the way out.
+        val stagedVisible = Files.createTempFile(artifactDir, ".staged-", ".tmp")
+        try {
+            copyVerified(secured.blob, stagedVisible, staged, relativePath.toString())
+        } catch (failure: Exception) {
+            takeBack(stagedVisible, failure)
+            throw failure
+        }
+        return PreparedCapture(
+            captureId = ArtifactId.mint().value,
+            runId = runIdString,
+            stageName = stageIdentity.name,
+            name = relativePath.toString(),
+            sha256 = staged.sha256,
+            size = staged.size,
+            stagedVisible = stagedVisible,
+            visibleTarget = artifactDir.resolve(relativePath),
+            occupiedBlob = if (secured.occupiedByUs) secured.blob else null,
+        )
     }
 
     private fun archiveFailedEvent(reason: String): dev.rubentxu.pipeline.v2.events.ArtifactArchiveFailed =
@@ -761,66 +813,6 @@ open class ArchiveArtifactsOperationsAdapter(
             occurredAt = java.time.Instant.now(),
             reason = reason,
         )
-
-    /**
-     * Captures one file and returns the receipt of what the store holds afterwards.
-     *
-     * The source is read ONCE, into a staging copy inside the digest zone: that copy
-     * consumes the publication's budget ([CaptureBudget.fileCap] per file,
-     * [CaptureBudget.totalRemaining] for the whole capture) as it lands and digests
-     * the exact bytes it retains, so a source
-     * that grows between the selection and the read is charged for the retained bytes
-     * and refused at the crossing byte — before out-of-budget bytes are retained
-     * anywhere. The visible name keeps the legacy semantics — the latest capture's
-     * bytes, idempotently kept when identical — and the receipt is minted ONLY from
-     * values read back from the digest address: the bytes a receipt names live at a
-     * location no later capture rewrites, so a receipt stays true about retrievable
-     * bytes no matter what the run archives under the same visible name afterwards. A
-     * copy whose bytes never match what the store must hold — staging, visible copy or
-     * digest address — is a refused capture, never a receipt that lies.
-     */
-    private fun captureVerified(
-        source: Path,
-        target: Path,
-        blobDir: Path,
-        relativePath: String,
-        retentionRoot: Path,
-        retained: RetainedArtefacts,
-        budget: CaptureBudget,
-    ): CaptureReceipt {
-        Files.createDirectories(blobDir)
-        // The zone the digests name must itself live inside the retention tree: a link
-        // planted at the zone's position would otherwise stage bytes outside it.
-        requireStoredInsideRetention(blobDir, retentionRoot)
-        // The single read of the source: the staging copy consumes the budget while it
-        // lands and digests the exact bytes it retains.
-        val staging = Files.createTempFile(blobDir, ".capture-", ".tmp")
-        val staged: BoundedCopy
-        try {
-            staged = copyBounded(
-                source,
-                staging,
-                budget.fileCap,
-                budget.totalMax,
-                budget.totalRemaining,
-                relativePath,
-            )
-        } catch (failure: Exception) {
-            takeBack(staging, failure)
-            throw failure
-        }
-        try {
-            captureVisible(staging, staged, target, relativePath, retentionRoot, retained)
-            val blob = secureStagedBlob(staging, staged, blobDir, relativePath, retained)
-            // The temp served its purpose in every path: our move placed the bytes, or
-            // the address already held them. It never becomes the receipt's bytes.
-            Files.deleteIfExists(staging)
-            return mintReceiptFromStore(blob, staged, relativePath)
-        } catch (failure: Exception) {
-            takeBack(staging, failure)
-            throw failure
-        }
-    }
 
     /**
      * Copies [source] to [dest], consuming the publication's budget while it retains.
@@ -904,25 +896,30 @@ open class ArchiveArtifactsOperationsAdapter(
     }
 
     /**
+     * What securing one staged copy in its digest address decided.
+     *
+     * [occupiedByUs] tells the commitment whether the address is this attempt's to
+     * take back: only the attempt whose move placed the bytes owns the address, and
+     * an address another capture held already — or won concurrently — is never this
+     * attempt's to remove.
+     */
+    private data class SecuredBlob(val blob: Path, val occupiedByUs: Boolean)
+
+    /**
      * Copies the staged bytes to their digest address, write-once.
      *
      * The address `<blobDir>/<sha256>` is an identity of content, never a mutable
      * position: a file already holding that address is left untouched (two captures of
      * the same content share one address by construction), and only an address nobody
-     * holds yet is created — by moving the measured staging copy atomically. The move
-     * is what occupies the address: only the attempt whose move placed the bytes
-     * registers them as its own, so a capture that fails later takes back only what it
-     * retained. An address another capture adopted, or won concurrently, is never this
-     * attempt's to remove. A non-regular node planted at the address is refused, not
-     * written through.
+     * holds yet is created — by moving the measured staging copy atomically. A
+     * non-regular node planted at the address is refused, not written through.
      */
     private fun secureStagedBlob(
         staging: Path,
         staged: BoundedCopy,
         blobDir: Path,
         relativePath: String,
-        retained: RetainedArtefacts,
-    ): Path {
+    ): SecuredBlob {
         val blob = blobDir.resolve(staged.sha256)
         if (Files.exists(blob, LinkOption.NOFOLLOW_LINKS)) {
             if (!readAttributesNoFollow(blob).isRegularFile) {
@@ -930,91 +927,25 @@ open class ArchiveArtifactsOperationsAdapter(
                     "digest address for '$relativePath' is not a regular stored file: refusing to write through it",
                 )
             }
-            return blob
+            // The address already held the bytes: the staging copy served its
+            // purpose and never becomes the receipt's bytes.
+            Files.deleteIfExists(staging)
+            return SecuredBlob(blob, occupiedByUs = false)
         }
-        val occupied = try {
+        try {
             Files.move(staging, blob, StandardCopyOption.ATOMIC_MOVE)
-            true
         } catch (_: FileAlreadyExistsException) {
             // A concurrent capture of the same content reached the address first: the
             // digest IS the identity, and every write to an address moves a staging copy
             // measured by the copy above, so the address names the same bytes this
             // capture retained.
             Files.deleteIfExists(staging)
-            false
+            return SecuredBlob(blob, occupiedByUs = false)
         }
         // The address is this attempt's from the moment its own move occupied it: a
         // capture that fails later must not leave bytes behind under a name no receipt
         // holds.
-        if (occupied) {
-            retained.addressOccupied(blob)
-        }
-        return blob
-    }
-
-    /**
-     * Reads the digest address back and mints the receipt from what the store holds.
-     *
-     * The size is read before any content: only an address holding exactly the retained
-     * size is ever hashed, so the confirmation reads at most the bytes the budget
-     * already charged. A receipt never describes bytes other than the ones the retention
-     * tree held at capture time.
-     */
-    private fun mintReceiptFromStore(blob: Path, staged: BoundedCopy, relativePath: String): CaptureReceipt {
-        if (!readAttributesNoFollow(blob).isRegularFile) {
-            throw ArchiveCaptureRefusal(
-                "the digest address of '$relativePath' is not a regular stored file",
-            )
-        }
-        val storedSize = Files.size(blob)
-        val storedSha = if (storedSize == staged.size) Sha256.ofFile(blob) else ""
-        if (storedSize != staged.size || storedSha != staged.sha256) {
-            throw ArchiveCaptureRefusal(
-                "the digest address of '$relativePath' does not hold the bytes its name promises",
-            )
-        }
-        return verifiedReceipt(relativePath, storedSha, storedSize)
-    }
-
-    /**
-     * Copies the staged bytes into the visible name, with the semantics the retention
-     * layout has always offered: identical bytes keep the stored file closed, changed
-     * bytes replace it, and every write is verified against the digest measured while
-     * the staging copy landed.
-     */
-    private fun captureVisible(
-        staging: Path,
-        staged: BoundedCopy,
-        target: Path,
-        relativePath: String,
-        retentionRoot: Path,
-        retained: RetainedArtefacts,
-    ) {
-        if (!copyVerified(staging, target, staged, relativePath)) {
-            // Identical stored bytes are kept closed: the copy this attempt did not
-            // write is not this attempt's to remove.
-            return
-        }
-        // The visible copy is this attempt's from the moment it lands: a copy that fails
-        // its verification is still a copy this attempt must take back.
-        retained.visibleWritten(target, staged.sha256)
-        // Re-read what the visible copy became, and refuse the capture when the store
-        // does not carry what the staging copy retained. The containment walk repeats
-        // too: a link planted between the copy and this read would otherwise leave the
-        // receipt describing bytes that are no longer under the retention root.
-        requireStoredInsideRetention(target.parent, retentionRoot)
-        if (!readAttributesNoFollow(target).isRegularFile) {
-            throw ArchiveCaptureRefusal("stored capture for '$relativePath' is not a regular file")
-        }
-        // The size is read before any content: only a target holding exactly the staged
-        // size is ever hashed.
-        val capturedSize = Files.size(target)
-        val capturedSha = if (capturedSize == staged.size) Sha256.ofFile(target) else ""
-        if (capturedSha != staged.sha256 || capturedSize != staged.size) {
-            throw ArchiveCaptureRefusal(
-                "captured bytes for '$relativePath' do not match the staged copy after the copy",
-            )
-        }
+        return SecuredBlob(blob, occupiedByUs = true)
     }
 
     /**
@@ -1192,14 +1123,22 @@ open class ArchiveArtifactsOperationsAdapter(
         }
     }
 
-    private fun verifiedReceipt(relativePath: String, sha256: String, size: Long): CaptureReceipt =
+    /**
+     * Mints the receipt of a committed entry.
+     *
+     * The identity was minted while staging and travelled with the entry through
+     * the commitment; the bytes it names are the ones the store re-validated
+     * before writing the record, so the receipt states only what the retention
+     * tree holds.
+     */
+    private fun verifiedReceipt(entry: PreparedCapture): CaptureReceipt =
         CaptureReceipt(
-            captureId = ArtifactId.mint(),
-            runId = runIdString,
-            stageName = stageIdentity.name,
-            name = ArtifactName(relativePath),
-            blobId = BlobId(sha256),
-            size = size,
+            captureId = ArtifactId(entry.captureId),
+            runId = entry.runId,
+            stageName = entry.stageName,
+            name = ArtifactName(entry.name),
+            blobId = BlobId(entry.sha256),
+            size = entry.size,
         )
 
     /**

@@ -1,3 +1,45 @@
+public abstract interface class dev/rubentxu/pipeline/v2/runtime/capture/BatchResult {
+}
+
+public final class dev/rubentxu/pipeline/v2/runtime/capture/BatchResult$Committed : dev/rubentxu/pipeline/v2/runtime/capture/BatchResult {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Ldev/rubentxu/pipeline/v2/runtime/capture/BatchResult$Committed;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/runtime/capture/BatchResult$Committed;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/runtime/capture/BatchResult$Committed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCaptureIds ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/runtime/capture/BatchResult$Withdrawn : dev/rubentxu/pipeline/v2/runtime/capture/BatchResult {
+	public fun <init> (Ljava/lang/Throwable;Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Ljava/lang/Throwable;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/Throwable;Ljava/util/List;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/runtime/capture/BatchResult$Withdrawn;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/runtime/capture/BatchResult$Withdrawn;Ljava/lang/Throwable;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/runtime/capture/BatchResult$Withdrawn;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCause ()Ljava/lang/Throwable;
+	public final fun getConserved ()Ljava/util/List;
+	public final fun getResidue ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/runtime/capture/BatchTakeBack {
+	public fun <init> (Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/runtime/capture/BatchTakeBack;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/runtime/capture/BatchTakeBack;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/runtime/capture/BatchTakeBack;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getConserved ()Ljava/util/List;
+	public final fun getResidue ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class dev/rubentxu/pipeline/v2/runtime/capture/CapturedContentReadPort {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/runtime/capture/CapturedContentReadPort$Companion;
 	public static final field MAX_READ_BACK_BYTES J
@@ -74,7 +116,39 @@ public final class dev/rubentxu/pipeline/v2/runtime/capture/CapturedContentStrea
 	public final fun getRefusal ()Ldev/rubentxu/pipeline/v2/runtime/capture/CapturedContentRefusal;
 }
 
-public final class dev/rubentxu/pipeline/v2/runtime/capture/RetainedCaptureStore : dev/rubentxu/pipeline/v2/runtime/capture/CapturedContentReadPort, dev/rubentxu/pipeline/v2/runtime/capture/CapturedContentStreamReadPort {
+public final class dev/rubentxu/pipeline/v2/runtime/capture/PreparedCapture {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/nio/file/Path;Ljava/nio/file/Path;Ljava/nio/file/Path;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()J
+	public final fun component7 ()Ljava/nio/file/Path;
+	public final fun component8 ()Ljava/nio/file/Path;
+	public final fun component9 ()Ljava/nio/file/Path;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/nio/file/Path;Ljava/nio/file/Path;Ljava/nio/file/Path;)Ldev/rubentxu/pipeline/v2/runtime/capture/PreparedCapture;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/runtime/capture/PreparedCapture;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/nio/file/Path;Ljava/nio/file/Path;Ljava/nio/file/Path;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/runtime/capture/PreparedCapture;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCaptureId ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getOccupiedBlob ()Ljava/nio/file/Path;
+	public final fun getRunId ()Ljava/lang/String;
+	public final fun getSha256 ()Ljava/lang/String;
+	public final fun getSize ()J
+	public final fun getStageName ()Ljava/lang/String;
+	public final fun getStagedVisible ()Ljava/nio/file/Path;
+	public final fun getVisibleTarget ()Ljava/nio/file/Path;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/runtime/capture/RetainedBatchCommitKt {
+	public static final fun abandonBatch (Ldev/rubentxu/pipeline/v2/runtime/capture/RetainedCaptureStore;Ljava/nio/file/Path;Ljava/util/List;Ljava/lang/Throwable;)Ldev/rubentxu/pipeline/v2/runtime/capture/BatchTakeBack;
+	public static final fun commitBatch (Ldev/rubentxu/pipeline/v2/runtime/capture/RetainedCaptureStore;Ljava/nio/file/Path;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/runtime/capture/BatchResult;
+}
+
+public class dev/rubentxu/pipeline/v2/runtime/capture/RetainedCaptureStore : dev/rubentxu/pipeline/v2/runtime/capture/CapturedContentReadPort, dev/rubentxu/pipeline/v2/runtime/capture/CapturedContentStreamReadPort {
 	public static final field ARTEFACTS_DIR Ljava/lang/String;
 	public static final field BLOB_ZONE Ljava/lang/String;
 	public static final field MAX_RECORD_BYTES J

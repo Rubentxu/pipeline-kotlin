@@ -12,6 +12,21 @@ public final class dev/rubentxu/pipeline/v2/runtime/capture/BatchResult$Committe
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class dev/rubentxu/pipeline/v2/runtime/capture/BatchResult$CommittedWithPendingCleanup : dev/rubentxu/pipeline/v2/runtime/capture/BatchResult {
+	public fun <init> (Ljava/util/List;Ljava/util/List;Ljava/lang/Throwable;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/lang/Throwable;
+	public final fun copy (Ljava/util/List;Ljava/util/List;Ljava/lang/Throwable;)Ldev/rubentxu/pipeline/v2/runtime/capture/BatchResult$CommittedWithPendingCleanup;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/runtime/capture/BatchResult$CommittedWithPendingCleanup;Ljava/util/List;Ljava/util/List;Ljava/lang/Throwable;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/runtime/capture/BatchResult$CommittedWithPendingCleanup;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCaptureIds ()Ljava/util/List;
+	public final fun getCleanupCause ()Ljava/lang/Throwable;
+	public final fun getResidue ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class dev/rubentxu/pipeline/v2/runtime/capture/BatchResult$Withdrawn : dev/rubentxu/pipeline/v2/runtime/capture/BatchResult {
 	public fun <init> (Ljava/lang/Throwable;Ljava/util/List;Ljava/util/List;)V
 	public final fun component1 ()Ljava/lang/Throwable;
@@ -146,6 +161,7 @@ public final class dev/rubentxu/pipeline/v2/runtime/capture/PreparedCapture {
 public final class dev/rubentxu/pipeline/v2/runtime/capture/RetainedBatchCommitKt {
 	public static final fun abandonBatch (Ldev/rubentxu/pipeline/v2/runtime/capture/RetainedCaptureStore;Ljava/nio/file/Path;Ljava/util/List;Ljava/lang/Throwable;)Ldev/rubentxu/pipeline/v2/runtime/capture/BatchTakeBack;
 	public static final fun commitBatch (Ldev/rubentxu/pipeline/v2/runtime/capture/RetainedCaptureStore;Ljava/nio/file/Path;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/runtime/capture/BatchResult;
+	public static final fun releaseOccupied (Ldev/rubentxu/pipeline/v2/runtime/capture/RetainedCaptureStore;Ljava/nio/file/Path;Ljava/nio/file/Path;Ljava/lang/Throwable;)Ldev/rubentxu/pipeline/v2/runtime/capture/BatchTakeBack;
 }
 
 public class dev/rubentxu/pipeline/v2/runtime/capture/RetainedCaptureStore : dev/rubentxu/pipeline/v2/runtime/capture/CapturedContentReadPort, dev/rubentxu/pipeline/v2/runtime/capture/CapturedContentStreamReadPort {

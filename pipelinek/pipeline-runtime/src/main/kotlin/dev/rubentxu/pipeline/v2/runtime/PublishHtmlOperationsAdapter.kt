@@ -362,7 +362,11 @@ class PublishHtmlOperationsAdapter(
                 allowSecureDirectoryStream = allowSecureDirectoryStream,
                 openSource = openSource,
             )
-            val receipts = captureAdapter.captureAll(snapshot, staged)
+            // The batch committed when this returns: the receipts resolve, and any
+            // backup the commitment could not remove stays on disk as a stashed
+            // dotfile inside the single-use zone — the captures stay valid either
+            // way, and the zone is never reused.
+            val receipts = captureAdapter.captureAll(snapshot, staged).receipts
             var total = 0L
             for (receipt in receipts) {
                 if (receipt.size > limits.maxFileBytes || receipt.size > limits.maxTotalBytes - total) {

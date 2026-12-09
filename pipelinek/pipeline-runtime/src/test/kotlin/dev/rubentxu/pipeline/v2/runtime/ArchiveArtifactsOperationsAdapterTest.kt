@@ -81,6 +81,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - Concurrent batches never lose a confirmed receipt: every committed identity
  *   resolves, and an address no readable index proves unowned is conserved and
  *   named instead of taken back on suspicion.
+ * - A backup the commitment could not remove stays declared as pending: the batch
+ *   is still announced in full, and the leftovers travel on the success result.
+ * - A staging copy that fails after the blob placement releases the occupied
+ *   address: adopted stays, uncertain is conserved, and nothing stays behind
+ *   unowned.
  */
 class ArchiveArtifactsOperationsAdapterTest {
 
@@ -1193,6 +1198,97 @@ class ArchiveArtifactsOperationsAdapterTest {
             "the confirmed capture still answers after the withdrawal",
         )
         assertEquals("version-one", String(recovered.bytes, Charsets.UTF_8))
+    }
+
+    @Test
+    fun `a committed batch with pending cleanup is announced in full and declared`() {
+        val sink = prepare()
+        Files.writeString(workspace.resolve("a.txt"), "committed-bytes")
+        val pending = artifactDir.resolve(".backup-left-behind")
+        val probe = object : ArchiveArtifactsOperationsAdapter(
+            runIdString = "run-1",
+            stageIdentity = StageIdentity(name = "stage-a", index = 0),
+            controlDirRoot = controlRoot,
+            eventSink = sink,
+            operationId = "operation-1",
+            executionLocation = ExecutionLocation(
+                workspace = WorkspaceLease.Managed(workspace),
+                cwd = workspace,
+            ),
+        ) {
+            override fun commitBatch(
+                store: RetainedCaptureStore,
+                blobDir: Path,
+                staged: List<PreparedCapture>,
+            ): BatchResult {
+                val committed =
+                    assertInstanceOf(BatchResult.Committed::class.java, super.commitBatch(store, blobDir, staged))
+                return BatchResult.CommittedWithPendingCleanup(
+                    committed.captureIds,
+                    listOf(pending),
+                    java.io.IOException("the store went away"),
+                )
+            }
+        }
+
+        val outcome = probe.archive(ArchiveArtifactsInput(artifacts = "a.txt"))
+
+        val success = assertInstanceOf(ArchiveArtifactsSuccess::class.java, outcome)
+        assertEquals(listOf(pending), success.pendingCleanup, "the leftovers stay declared as pending")
+        assertEquals(1, sink.appended.archivedEvents().size, "a committed batch is announced")
+        assertEquals(
+            0,
+            sink.appended.filterIsInstance<ArtifactArchiveFailed>().size,
+            "no failure is announced over a published batch",
+        )
+        assertEquals(
+            success.files.map { it.captureId.value },
+            sink.appended.archivedEvents().single().files.map { it.captureId },
+            "the announced set is the committed set",
+        )
+        for (receipt in success.files) {
+            assertInstanceOf(
+                CapturedBytes::class.java,
+                adapter(RecordingSink()).openCapture(receipt),
+                "every announced receipt resolves",
+            )
+        }
+    }
+
+    @Test
+    fun `a staging copy that fails after the blob placement releases the occupied address`() {
+        val sink = prepare()
+        Files.writeString(workspace.resolve("a.txt"), "captured-content")
+        val sha = Sha256.ofText("captured-content")
+        val probe = object : ArchiveArtifactsOperationsAdapter(
+            runIdString = "run-1",
+            stageIdentity = StageIdentity(name = "stage-a", index = 0),
+            controlDirRoot = controlRoot,
+            eventSink = sink,
+            operationId = "operation-1",
+            executionLocation = ExecutionLocation(
+                workspace = WorkspaceLease.Managed(workspace),
+                cwd = workspace,
+            ),
+        ) {
+            override fun copyVerified(
+                source: Path,
+                dest: Path,
+                expected: BoundedCopy,
+                relativePath: String,
+            ): Boolean = throw java.io.IOException("the staging copy failed after the placement")
+        }
+
+        val outcome = probe.archive(ArchiveArtifactsInput(artifacts = "a.txt"))
+
+        val failed = assertInstanceOf(ArchiveArtifactsFailed::class.java, outcome)
+        assertEquals(FailureKind.SCRIPT, failed.failureKind)
+        assertTrue(failed.message.contains("the staging copy failed"), failed.message)
+        assertEquals(0, sink.appended.archivedEvents().size, "a refused capture is never announced")
+        assertTrue(
+            Files.notExists(artifactDir.resolve("_blobs").resolve(sha)),
+            "the occupied address goes back instead of staying behind unowned",
+        )
     }
 
     @Test

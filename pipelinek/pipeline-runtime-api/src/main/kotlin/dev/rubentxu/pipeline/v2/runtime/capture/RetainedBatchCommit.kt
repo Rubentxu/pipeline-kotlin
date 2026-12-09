@@ -67,6 +67,25 @@ sealed interface BatchResult {
         val residue: List<Path>,
         val conserved: List<Path>,
     ) : BatchResult
+
+    /**
+     * Every entry is published, and a later cleanup is still pending.
+     *
+     * The commitment already wrote each record and moved each staged copy into
+     * its visible name: every id in [captureIds] resolves through the store, so
+     * the announced set is the committed set. What failed is strictly after the
+     * commitment — removing the stashed previous visibles — so the verdict stays
+     * a success and the leftovers are declared instead of converting the batch
+     * into a failure: [residue] holds the backup paths still on disk, and
+     * [cleanupCause] — the first removal failure, with the rest suppressed after
+     * it — says why they stayed. Removing them reconciles the store; the captures
+     * stay valid either way.
+     */
+    data class CommittedWithPendingCleanup(
+        val captureIds: List<String>,
+        val residue: List<Path>,
+        val cleanupCause: Throwable,
+    ) : BatchResult
 }
 
 /**
@@ -115,6 +134,14 @@ data class BatchTakeBack(
  * receipts name. The transient occupancy is real and larger — staging, staged
  * visible, visible and blob copies of one file coexist — and it is not what the
  * quota governs.
+ *
+ * The exclusion is one lock per namespace inside this process: two commitments of
+ * one zone never interleave, but the lock is invisible to other processes and to
+ * every reader. A reader resolves records without taking it, so it may observe an
+ * intermediate record of a commitment still in flight; a record only becomes an
+ * announced capture through the publication event the caller emits afterwards.
+ * Committing from two processes over one control root is outside the supported
+ * scope: the control root is a local trusted directory owned by one runner.
  */
 fun RetainedCaptureStore.commitBatch(blobDir: Path, staged: List<PreparedCapture>): BatchResult {
     val guard = batchLockFor(blobDir)
@@ -167,7 +194,12 @@ private fun commitLocked(
         retentionRoot = store.retentionRootFor(blobDir)
         recordDir = store.recordDirFor(blobDir)
     } catch (e: Exception) {
-        return BatchResult.Withdrawn(e, emptyList(), emptyList())
+        // The commitment never started — no record names this batch — so the
+        // staged entries are taken back the same way a failed preparation is:
+        // staging removed, unadopted addresses released, leftovers named after
+        // the cause that stopped the batch.
+        val takeBack = store.abandonBatch(blobDir, staged, e)
+        return BatchResult.Withdrawn(e, takeBack.residue, takeBack.conserved)
     }
     val attempt = CommitAttempt()
     try {
@@ -182,13 +214,12 @@ private fun commitLocked(
         val takeBack = rollbackLocked(store, blobDir, staged, attempt, failure)
         return BatchResult.Withdrawn(failure, takeBack.residue.toList(), takeBack.conserved.toList())
     }
-    try {
-        sweepBackups(store, attempt)
-    } catch (failure: Exception) {
-        throw BatchCommitRefusal(
-            "the batch committed ${attempt.recordsWritten.size} capture(s) " +
-                "(${attempt.recordsWritten.joinToString()}) but backup cleanup failed",
-            failure,
+    val pending = sweepBackupsQuietly(store, attempt)
+    if (pending != null) {
+        return BatchResult.CommittedWithPendingCleanup(
+            captureIds = staged.map { it.captureId },
+            residue = pending.residue,
+            cleanupCause = pending.cause,
         )
     }
     return BatchResult.Committed(staged.map { it.captureId })
@@ -321,11 +352,54 @@ private fun sweepBlobs(
     }
 }
 
-private fun sweepBackups(store: RetainedCaptureStore, attempt: CommitAttempt) {
+/**
+ * Removes the stashed previous visibles after a committed batch, without touching
+ * its verdict.
+ *
+ * Every backup is attempted even when one removal fails: the failures are collected
+ * with the first one first and the rest suppressed after it, and the leftover paths
+ * travel with it. A null answer means nothing stayed behind; anything else is a
+ * commitment that succeeded with cleanup still pending, never a failure.
+ */
+private fun sweepBackupsQuietly(store: RetainedCaptureStore, attempt: CommitAttempt): PendingSweep? {
+    val failures = mutableListOf<Exception>()
+    val pending = mutableListOf<Path>()
     for (mark in attempt.published) {
         val backup = mark.backup ?: continue
-        store.removePath(backup)
+        try {
+            store.removePath(backup)
+        } catch (failure: Exception) {
+            failures.add(failure)
+            pending.add(backup)
+        }
     }
+    if (failures.isEmpty()) return null
+    val cause = failures.first()
+    failures.drop(1).forEach { cause.addSuppressed(it) }
+    return PendingSweep(residue = pending.toList(), cause = cause)
+}
+
+private data class PendingSweep(val residue: List<Path>, val cause: Exception)
+
+/**
+ * Releases one digest address this attempt occupied but never registered, after a
+ * preparation that failed past the blob placement.
+ *
+ * Only the attempt's own address is ever a candidate: an address another capture
+ * held already — or won concurrently — is never this attempt's to remove. The
+ * index decides under the same commitment that takes back: an adopted address
+ * stays readable, an unowned one goes back, and one no readable index proves
+ * unowned is conserved and named, never removed on suspicion. A removal that
+ * fails attaches to [cause] after it instead of replacing it.
+ */
+fun RetainedCaptureStore.releaseOccupied(blobDir: Path, blob: Path, cause: Throwable): BatchTakeBack {
+    val takeBack = TakeBackCollector()
+    when (adoptionOf(blobDir, blob.fileName.toString())) {
+        BlobAdoption.ADOPTED -> Unit
+        BlobAdoption.UNCERTAIN -> takeBack.conserved.add(blob)
+        BlobAdoption.UNOWNED -> storeRemoveQuietly(this, blob, takeBack, cause)
+    }
+    return BatchTakeBack(takeBack.residue.toList(), takeBack.conserved.toList())
 }
 
 private fun storeRemoveQuietly(

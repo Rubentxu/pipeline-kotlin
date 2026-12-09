@@ -129,11 +129,17 @@ open class RetainedCaptureStore(private val controlRoot: Path) : CapturedContent
     /**
      * Records the capture identity next to the digest address the archive step secured.
      *
-     * [blobDir] is the stage's `_blobs` directory, already verified to be inside the
-     * retention root. The record is written to a temporary name and moved into place, so a
-     * reader sees either the whole record or none. Throws [IOException] when the record
+     * [blobDir] is the stage's `_blobs` directory and must sit inside this store's
+     * control root: a zone outside the retention tree is refused instead of recorded.
+     * The record is written to a temporary name and moved into place, so a reader
+     * sees either the whole record or none. Throws [IOException] when the record
      * cannot be stored: a capture nobody can resolve by identity must not be reported as
      * archived.
+     *
+     * This write stands outside any batch: it takes no namespace lock and performs
+     * no adoption check, so the batch commitment stays the only writer of committed
+     * captures. Callers own the validity of the fields — the requires below — and the
+     * ownership of the namespace they record into.
      */
     fun record(
         blobDir: Path,
@@ -148,6 +154,7 @@ open class RetainedCaptureStore(private val controlRoot: Path) : CapturedContent
         require(listOf(runId, stageName, name).none { '\n' in it || '\r' in it }) {
             "a capture record holds one line per field: no field may contain a line separator"
         }
+        retentionRootFor(blobDir)
         val recordDir = recordDirFor(blobDir)
         writeRecordFile(recordDir, captureId, recordBody(runId, stageName, name, sha256, size))
     }
@@ -262,7 +269,10 @@ open class RetainedCaptureStore(private val controlRoot: Path) : CapturedContent
                     val record = try {
                         parseRecord(readSmall(candidate))
                     } catch (_: IOException) {
-                        continue
+                        // One entry the index cannot read may name the address this
+                        // call is asking about: skipping it would take back bytes a
+                        // recorded capture names, so uncertainty conserves.
+                        return BlobAdoption.UNCERTAIN
                     } ?: continue
                     if (record.sha256 == sha256) return BlobAdoption.ADOPTED
                 }

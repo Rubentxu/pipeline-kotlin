@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.nio.file.DirectoryStream
+import java.nio.file.NoSuchFileException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CyclicBarrier
@@ -25,8 +26,16 @@ import java.util.concurrent.TimeUnit
  * - A batch that fails mid-commit withdraws instead of publishing partially: no
  *   new record stays, the previous visible is restored byte for byte, and the
  *   primary cause is never replaced.
+ * - A commitment that never starts still takes back what preparation staged:
+ *   the withdrawal names what it could not remove, never empty residues.
+ * - A batch whose backup cleanup fails stays committed: every identity resolves,
+ *   the leftovers are declared as pending, and no failure is announced.
  * - An adopted address is never taken back, and an address no readable index
- *   proves unowned is conserved and named — never removed on suspicion.
+ *   proves unowned is conserved and named — never removed on suspicion. One
+ *   index entry that cannot be read is uncertainty, not a skipped entry.
+ * - An address an attempt occupied but never registered is released by adoption:
+ *   adopted stays, uncertain is conserved, unowned goes back, and a removal
+ *   that fails travels after the cause.
  * - What the take-back cannot remove travels after the cause that stopped the
  *   batch, and concurrent commitments of one namespace never lose a record.
  */
@@ -93,6 +102,13 @@ class RetainedBatchCommitTest {
     private class StubbornRemovalStore(controlRoot: Path, private val stuck: Path) : RetainedCaptureStore(controlRoot) {
         override fun removePath(path: Path) {
             if (path == stuck) throw IOException("the store went away")
+            super.removePath(path)
+        }
+    }
+
+    private class BackupStuckStore(controlRoot: Path) : RetainedCaptureStore(controlRoot) {
+        override fun removePath(path: Path) {
+            if (path.fileName.toString().startsWith(".backup-")) throw IOException("the store went away")
             super.removePath(path)
         }
     }
@@ -213,6 +229,168 @@ class RetainedBatchCommitTest {
         assertTrue(takeBack.residue.isEmpty())
         assertEquals(listOf(blobDir.resolve(sha)), takeBack.conserved, "the uncertain address is conserved and named")
         assertTrue(Files.exists(blobDir.resolve(sha)), "the uncertain address stays readable")
+    }
+
+    @Test
+    fun `a commitment that never starts takes its staging back`() {
+        val store = store()
+        val entry = stageEntry("a.txt", "a-bytes", occupied = false)
+        val missing = tempDir.resolve("no-such-zone").resolve("_blobs")
+
+        val outcome = assertInstanceOf(
+            BatchResult.Withdrawn::class.java,
+            store.commitBatch(missing, listOf(entry)),
+            "a batch whose zone cannot be prepared commits nothing",
+        )
+
+        assertTrue(outcome.cause is NoSuchFileException, "the missing zone stops the commitment: ${outcome.cause}")
+        assertTrue(outcome.residue.isEmpty(), "nothing resisted the take-back: ${outcome.residue}")
+        assertTrue(outcome.conserved.isEmpty(), "nothing was uncertain: ${outcome.conserved}")
+        assertTrue(Files.notExists(entry.stagedVisible), "staging never survives a withdrawal")
+        assertTrue(recordNames().isEmpty(), "no record names a batch that never started")
+    }
+
+    @Test
+    fun `a commitment that never starts names what its take-back could not remove`() {
+        val entry = stageEntry("a.txt", "a-bytes", occupied = false)
+        val stubborn = StubbornRemovalStore(controlRoot, entry.stagedVisible)
+        val missing = tempDir.resolve("no-such-zone").resolve("_blobs")
+
+        val outcome = assertInstanceOf(
+            BatchResult.Withdrawn::class.java,
+            stubborn.commitBatch(missing, listOf(entry)),
+        )
+
+        assertTrue(outcome.cause is NoSuchFileException, "the missing zone stops the commitment: ${outcome.cause}")
+        assertEquals(listOf(entry.stagedVisible), outcome.residue)
+        assertEquals(1, outcome.cause.suppressed.size, "the cleanup failure attaches after the cause")
+        assertEquals("the store went away", outcome.cause.suppressed.single().message)
+        assertTrue(Files.exists(entry.stagedVisible), "what could not be removed is reported, not hidden")
+    }
+
+    @Test
+    fun `a backup that resists cleanup commits with the leftovers declared`() {
+        val store = store()
+        val oldBytes = "version-one".toByteArray()
+        val oldSha = Sha256.ofBytes(oldBytes)
+        Files.write(blobDir.resolve(oldSha), oldBytes)
+        Files.writeString(artifactDir.resolve("a.txt"), "version-one")
+        store.record(blobDir, "old-capture", "run-1", "stage-a", "a.txt", oldSha, oldBytes.size.toLong())
+        val stuck = BackupStuckStore(controlRoot)
+        val first = stageEntry("a.txt", "version-two", occupied = true)
+        val second = stageEntry("b.txt", "b-bytes", occupied = true)
+
+        val outcome = assertInstanceOf(
+            BatchResult.CommittedWithPendingCleanup::class.java,
+            stuck.commitBatch(blobDir, listOf(first, second)),
+            "the commitment already wrote every record: a later cleanup must not unpublish it",
+        )
+
+        assertEquals(listOf(first.captureId, second.captureId), outcome.captureIds)
+        assertEquals(1, outcome.residue.size, "the one stashed previous visible stayed behind")
+        assertTrue(outcome.residue.single().fileName.toString().startsWith(".backup-"))
+        assertTrue(Files.exists(outcome.residue.single()), "the leftover stays on disk, named")
+        assertEquals("the store went away", outcome.cleanupCause.message)
+        assertEquals(
+            setOf("old-capture", first.captureId, second.captureId),
+            recordNames(),
+            "the batch records stay next to the confirmed one",
+        )
+        assertEquals(
+            "version-two",
+            Files.readString(artifactDir.resolve("a.txt")),
+            "the visible carries the committed bytes",
+        )
+        for (entry in listOf(first, second)) {
+            assertInstanceOf(
+                CapturedContentResult.Content::class.java,
+                store.open(entry.captureId),
+                "every committed identity resolves",
+            )
+        }
+    }
+
+    @Test
+    fun `release takes back only an unowned address`() {
+        val store = store()
+        val own = stageEntry("own.txt", "own-bytes", occupied = true)
+        val cause = IllegalStateException("the preparation failed")
+
+        val takeBack = store.releaseOccupied(blobDir, blobDir.resolve(own.sha256), cause)
+
+        assertTrue(takeBack.residue.isEmpty())
+        assertTrue(takeBack.conserved.isEmpty())
+        assertTrue(cause.suppressed.isEmpty(), "a clean release adds nothing to the cause")
+        assertTrue(Files.notExists(blobDir.resolve(own.sha256)), "the unowned address goes back")
+        assertTrue(Files.exists(own.stagedVisible), "the release covers the address, never the staging")
+    }
+
+    @Test
+    fun `release keeps an adopted address`() {
+        val store = store()
+        val adoptedBytes = "adopted".toByteArray()
+        val adoptedSha = Sha256.ofBytes(adoptedBytes)
+        Files.write(blobDir.resolve(adoptedSha), adoptedBytes)
+        store.record(blobDir, "adopting-capture", "run-1", "stage-a", "shared.txt", adoptedSha, adoptedBytes.size.toLong())
+        val cause = IllegalStateException("the preparation failed")
+
+        val takeBack = store.releaseOccupied(blobDir, blobDir.resolve(adoptedSha), cause)
+
+        assertTrue(takeBack.residue.isEmpty())
+        assertTrue(takeBack.conserved.isEmpty(), "an adopted address is kept quietly, not as uncertain")
+        assertTrue(cause.suppressed.isEmpty())
+        assertTrue(Files.exists(blobDir.resolve(adoptedSha)), "the adopted address stays readable")
+    }
+
+    @Test
+    fun `release conserves an address the index cannot prove unowned`() {
+        val uncertain = UncertainIndexStore(controlRoot)
+        val entry = stageEntry("u.txt", "uncertain", occupied = true)
+        val cause = IllegalStateException("the preparation failed")
+
+        val takeBack = uncertain.releaseOccupied(blobDir, blobDir.resolve(entry.sha256), cause)
+
+        assertTrue(takeBack.residue.isEmpty())
+        assertEquals(listOf(blobDir.resolve(entry.sha256)), takeBack.conserved)
+        assertTrue(Files.exists(blobDir.resolve(entry.sha256)), "the uncertain address stays readable")
+    }
+
+    @Test
+    fun `release reports an address it could not take back`() {
+        val entry = stageEntry("stuck.txt", "stuck-bytes", occupied = true)
+        val stubborn = StubbornRemovalStore(controlRoot, blobDir.resolve(entry.sha256))
+        val cause = IllegalStateException("the preparation failed")
+
+        val takeBack = stubborn.releaseOccupied(blobDir, blobDir.resolve(entry.sha256), cause)
+
+        assertEquals(listOf(blobDir.resolve(entry.sha256)), takeBack.residue)
+        assertEquals(1, cause.suppressed.size, "the cleanup failure attaches after the cause")
+        assertEquals("the store went away", cause.suppressed.single().message)
+        assertTrue(Files.exists(blobDir.resolve(entry.sha256)))
+    }
+
+    @Test
+    fun `an index entry that cannot be read conserves every swept address`() {
+        val store = store()
+        val bytes = "lonely".toByteArray()
+        val sha = Sha256.ofBytes(bytes)
+        Files.createDirectories(blobDir.resolve("captures"))
+        Files.write(blobDir.resolve(sha), bytes)
+        Files.write(blobDir.resolve("captures/unreadable-record"), ByteArray(65_537) { 7 })
+
+        assertEquals(
+            BlobAdoption.UNCERTAIN,
+            store.adoptionOf(blobDir, sha),
+            "one unreadable entry may name the address: skipping it would remove on suspicion",
+        )
+
+        val entry = stageEntry("lonely.txt", "lonely", occupied = true)
+        val cause = IllegalStateException("the preparation failed")
+        val takeBack = store.abandonBatch(blobDir, listOf(entry), cause)
+
+        assertTrue(takeBack.residue.isEmpty())
+        assertEquals(listOf(blobDir.resolve(sha)), takeBack.conserved)
+        assertTrue(Files.exists(blobDir.resolve(sha)), "uncertainty conserves")
     }
 
     @Test

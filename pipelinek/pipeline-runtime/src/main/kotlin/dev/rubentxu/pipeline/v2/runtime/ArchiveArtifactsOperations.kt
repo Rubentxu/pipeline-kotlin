@@ -259,6 +259,20 @@ internal data class BoundedCopy(val size: Long, val sha256: String)
 private data class CaptureBudget(val fileCap: Long, val totalMax: Long, val totalRemaining: Long)
 
 /**
+ * Where one capture stages and verifies. The five directories travel together
+ * because a single entry decision checks the name against all of them: the
+ * workspace it must stay inside, the zone its bytes land in and the root that
+ * bounds both.
+ */
+private data class StagingLayout(
+    val workspace: Path,
+    val workspaceReal: Path,
+    val artifactDir: Path,
+    val blobDir: Path,
+    val retentionRoot: Path,
+)
+
+/**
  * Names what a failed capture left behind, after the cause that stopped it.
  *
  * The primary message stays first and untouched: a cleanup that failed never replaces
@@ -623,6 +637,7 @@ open class ArchiveArtifactsOperationsAdapter(
         val staged = mutableListOf<PreparedCapture>()
         try {
             var retainedBytes = 0L
+            val layout = StagingLayout(workspace, workspaceReal, artifactDir, blobDir, retentionRoot)
             for (file in matched) {
                 // No preflight lives here: the single entry decision is prepareOne,
                 // which checks the name, the resolved source and the budget before a
@@ -631,11 +646,7 @@ open class ArchiveArtifactsOperationsAdapter(
                 val prepared = prepareOne(
                     store,
                     file,
-                    workspace,
-                    workspaceReal,
-                    artifactDir,
-                    blobDir,
-                    retentionRoot,
+                    layout,
                     limits,
                     retainedBytes,
                 )
@@ -713,15 +724,11 @@ open class ArchiveArtifactsOperationsAdapter(
     private fun prepareOne(
         store: RetainedCaptureStore,
         file: Path,
-        workspace: Path,
-        workspaceReal: Path,
-        artifactDir: Path,
-        blobDir: Path,
-        retentionRoot: Path,
+        layout: StagingLayout,
         limits: ArchiveCaptureLimits?,
         retainedBytes: Long,
     ): PreparedCapture {
-        val relativePath = workspace.relativize(file)
+        val relativePath = layout.workspace.relativize(file)
         if (relativePath.nameCount == 0 || relativePath.isAbsolute || relativePath.startsWith("..")) {
             throw ArchiveCaptureRefusal("archived path '$relativePath' escapes the workspace root")
         }
@@ -736,7 +743,7 @@ open class ArchiveArtifactsOperationsAdapter(
         // The walk bounded the NAME to the workspace, but a leaf symlink carries the
         // BYTES from wherever it points: the resolved source must live inside the
         // workspace root before any of its bytes are stored.
-        if (!file.toRealPath().startsWith(workspaceReal)) {
+        if (!file.toRealPath().startsWith(layout.workspaceReal)) {
             throw ArchiveCaptureRefusal("archive source '$file' resolves outside the workspace root")
         }
         // The budget is charged BEFORE the copy when the source already shows the
@@ -768,9 +775,9 @@ open class ArchiveArtifactsOperationsAdapter(
         )
         // The zone the digests name must itself live inside the retention tree: a link
         // planted at the zone's position would otherwise stage bytes outside it.
-        Files.createDirectories(blobDir)
-        requireStoredInsideRetention(blobDir, retentionRoot)
-        val staging = Files.createTempFile(blobDir, ".capture-", ".tmp")
+        Files.createDirectories(layout.blobDir)
+        requireStoredInsideRetention(layout.blobDir, layout.retentionRoot)
+        val staging = Files.createTempFile(layout.blobDir, ".capture-", ".tmp")
         val staged = try {
             copyBounded(
                 file,
@@ -785,7 +792,7 @@ open class ArchiveArtifactsOperationsAdapter(
             throw failure
         }
         val secured = try {
-            secureStagedBlob(staging, staged, blobDir, relativePath.toString())
+            secureStagedBlob(staging, staged, layout.blobDir, relativePath.toString())
         } catch (failure: Exception) {
             takeBack(staging, failure)
             throw failure
@@ -796,7 +803,7 @@ open class ArchiveArtifactsOperationsAdapter(
         // receipt will name — verified again on the way out.
         var stagedVisible: Path? = null
         try {
-            stagedVisible = Files.createTempFile(artifactDir, ".staged-", ".tmp")
+            stagedVisible = Files.createTempFile(layout.artifactDir, ".staged-", ".tmp")
             copyVerified(secured.blob, stagedVisible, staged, relativePath.toString())
         } catch (failure: Exception) {
             stagedVisible?.let { takeBack(it, failure) }
@@ -804,7 +811,7 @@ open class ArchiveArtifactsOperationsAdapter(
                 // The blob placement already happened and no record names it yet:
                 // without this release the address would stay behind unowned.
                 // Adoption decides, under the same rules as the batch take-back.
-                val released = store.releaseOccupied(blobDir, secured.blob, failure)
+                val released = store.releaseOccupied(layout.blobDir, secured.blob, failure)
                 if (released.residue.isNotEmpty()) failure.addSuppressed(ArchiveResiduePending(released.residue))
                 if (released.conserved.isNotEmpty()) failure.addSuppressed(ConservedAddresses(released.conserved))
             }
@@ -818,7 +825,7 @@ open class ArchiveArtifactsOperationsAdapter(
             sha256 = staged.sha256,
             size = staged.size,
             stagedVisible = checkNotNull(stagedVisible) { "staged visible copy missing after successful staging" },
-            visibleTarget = artifactDir.resolve(relativePath),
+            visibleTarget = layout.artifactDir.resolve(relativePath),
             occupiedBlob = if (secured.occupiedByUs) secured.blob else null,
         )
     }

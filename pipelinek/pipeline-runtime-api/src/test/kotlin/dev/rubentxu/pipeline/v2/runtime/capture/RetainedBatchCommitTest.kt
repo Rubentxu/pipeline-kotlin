@@ -217,7 +217,6 @@ class RetainedBatchCommitTest {
 
     @Test
     fun `abandon reports what it could not take back`() {
-        val store = store()
         val entry = stageEntry("stuck.txt", "stuck-bytes", occupied = true)
         val stubborn = StubbornRemovalStore(controlRoot, entry.stagedVisible)
         val cause = IllegalStateException("the preparation failed")

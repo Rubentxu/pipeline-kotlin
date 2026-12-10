@@ -124,10 +124,15 @@ sealed interface CapturedBytesResult
  * set is the committed set. [pendingCleanup] names the stashed previous visibles a
  * committed batch could not remove — removing them reconciles the store, and the
  * captures stay valid either way. An empty list means nothing stayed behind.
+ * [cleanupCause] says why they stayed, with the rest suppressed after it; null when
+ * nothing stayed behind. Both travel in memory to every consumer of this result —
+ * the archive step, the JUnit publication and the HTML publication — so the leftovers
+ * are diagnosed where they are announced, with no other store holding them.
  */
 data class ArchiveArtifactsSuccess(
     val files: List<CaptureReceipt>,
     val pendingCleanup: List<Path> = emptyList(),
+    val cleanupCause: Throwable? = null,
 ) : ArchiveArtifactsResult
 
 /** Typed archive failure carrying the legacy `FailureKind` (SCRIPT) and message. */
@@ -573,7 +578,11 @@ open class ArchiveArtifactsOperationsAdapter(
                     ),
                 ),
             )
-            ArchiveArtifactsSuccess(files = entries.toList(), pendingCleanup = captured.pendingCleanup.toList())
+            ArchiveArtifactsSuccess(
+                files = entries.toList(),
+                pendingCleanup = captured.pendingCleanup.toList(),
+                cleanupCause = captured.cleanupCause,
+            )
         } catch (e: ArchiveBudgetRefusal) {
             // The publication's own ceiling: the set does not fit, so it is not retained
             // and the refusal keeps the reason the copy refused it for. What the failed
@@ -666,8 +675,14 @@ open class ArchiveArtifactsOperationsAdapter(
             is BatchResult.CommittedWithPendingCleanup -> {
                 // The batch committed: every receipt below resolves, so the caller
                 // announces the full set. The backup leftovers stay declared as
-                // pending instead of converting a published batch into a failure.
-                CommittedCapture(staged.map { verifiedReceipt(it) }, outcome.residue)
+                // pending instead of converting a published batch into a failure,
+                // and the cause travels with them: a leftover without its reason
+                // is a fact no consumer can diagnose.
+                CommittedCapture(
+                    staged.map { verifiedReceipt(it) },
+                    outcome.residue,
+                    outcome.cleanupCause,
+                )
             }
             is BatchResult.Withdrawn ->
                 throw withdrawn(BatchTakeBack(outcome.residue, outcome.conserved), outcome.cause)
@@ -685,6 +700,12 @@ open class ArchiveArtifactsOperationsAdapter(
     internal data class CommittedCapture(
         val receipts: List<CaptureReceipt>,
         val pendingCleanup: List<Path> = emptyList(),
+        /**
+         * Why the stashed previous visibles stayed behind, with the rest suppressed
+         * after it. Null when nothing stayed behind: no diagnostic travels without
+         * leftovers to diagnose.
+         */
+        val cleanupCause: Throwable? = null,
     )
 
     /**

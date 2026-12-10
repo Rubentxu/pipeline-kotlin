@@ -7,7 +7,9 @@ import dev.rubentxu.pipeline.v2.events.DomainEvent
 import dev.rubentxu.pipeline.v2.events.EventSink
 import dev.rubentxu.pipeline.v2.events.HtmlReportPublished
 import dev.rubentxu.pipeline.v2.events.NullEventSink
+import dev.rubentxu.pipeline.v2.runtime.capture.BatchResult
 import dev.rubentxu.pipeline.v2.runtime.capture.CapturedContentResult
+import dev.rubentxu.pipeline.v2.runtime.capture.PreparedCapture
 import dev.rubentxu.pipeline.v2.runtime.capture.RetainedCaptureStore
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -157,6 +159,63 @@ class PublishHtmlOperationsAdapterTest {
         assertEquals(published.publicationId, event.publicationId)
         assertEquals("html-bundle/1", event.format)
         assertEquals(published.entries, event.entries)
+    }
+
+    @Test
+    fun `a committed capture with pending cleanup reaches the publication instead of being dropped`() {
+        writeReport("index.html" to indexBytes)
+        val pending = controlRoot.resolve(".backup-left-behind")
+        val ops = object : PublishHtmlOperationsAdapter(
+            runIdString = "run-1",
+            stageIdentity = StageIdentity(name = "stage-a", index = 0),
+            controlDirRoot = controlRoot,
+            eventSink = RecordingSink(),
+            executionLocation = ExecutionLocation(
+                workspace = WorkspaceLease.Managed(workspace),
+                cwd = workspace,
+            ),
+        ) {
+            override fun captureAdapter(zone: String): ArchiveArtifactsOperationsAdapter =
+                object : ArchiveArtifactsOperationsAdapter(
+                    runIdString = "run-1",
+                    stageIdentity = StageIdentity(name = zone, index = 0),
+                    controlDirRoot = controlRoot,
+                    eventSink = NullEventSink,
+                    executionLocation = ExecutionLocation(
+                        workspace = WorkspaceLease.Managed(workspace),
+                        cwd = workspace,
+                    ),
+                ) {
+                    override fun commitBatch(
+                        store: RetainedCaptureStore,
+                        blobDir: Path,
+                        staged: List<PreparedCapture>,
+                    ): BatchResult {
+                        val committed = assertInstanceOf(
+                            BatchResult.Committed::class.java,
+                            super.commitBatch(store, blobDir, staged),
+                        )
+                        return BatchResult.CommittedWithPendingCleanup(
+                            committed.captureIds,
+                            listOf(pending),
+                            java.io.IOException("the store went away"),
+                        )
+                    }
+                }
+        }
+
+        val published = assertInstanceOf(PublishHtmlPublished::class.java, ops.publish(input()))
+
+        assertEquals(
+            listOf(pending.toString()),
+            published.pendingCleanup.map { it.toString() },
+            "the declared residue travels with the publication instead of being dropped",
+        )
+        assertArrayEquals(
+            indexBytes,
+            readBack(published.entries.single().captureId),
+            "the publication stays valid while leftovers are declared",
+        )
     }
 
     @Test

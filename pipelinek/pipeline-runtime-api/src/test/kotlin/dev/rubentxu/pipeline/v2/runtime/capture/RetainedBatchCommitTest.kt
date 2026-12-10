@@ -409,6 +409,61 @@ class RetainedBatchCommitTest {
     }
 
     @Test
+    fun `a release racing a commitment never disagrees about one address`() {
+        // The two operations serialize on the namespace lock, so only two orders exist:
+        // the commitment records first and the release then keeps the adopted address, or
+        // the release takes back the unowned address and the commitment then withdraws
+        // instead of recording bytes that are gone. Either way no record names a missing
+        // blob and no adopted address is taken back — the store never holds the two
+        // incompatible answers at once.
+        val store = store()
+        val rounds = 50
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            repeat(rounds) { round ->
+                val entry = stageEntry("race-$round.txt", "racing-bytes-$round", occupied = true)
+                val blob = blobDir.resolve(entry.sha256)
+                val barrier = CyclicBarrier(2)
+                val committed = executor.submit<BatchResult> {
+                    barrier.await(30, TimeUnit.SECONDS)
+                    store.commitBatch(blobDir, listOf(entry))
+                }
+                val released = executor.submit<BatchTakeBack> {
+                    barrier.await(30, TimeUnit.SECONDS)
+                    store.releaseOccupied(blobDir, blob, IllegalStateException("the preparation failed"))
+                }
+                val outcome = committed.get(30, TimeUnit.SECONDS)
+                val takeBack = released.get(30, TimeUnit.SECONDS)
+                val recorded = entry.captureId in recordNames()
+                if (recorded) {
+                    assertInstanceOf(
+                        BatchResult.Committed::class.java,
+                        outcome,
+                        "a recorded batch committed in round $round",
+                    )
+                    assertTrue(Files.exists(blob), "the adopted address stays readable in round $round")
+                    assertInstanceOf(
+                        CapturedContentResult.Content::class.java,
+                        store.open(entry.captureId),
+                        "the recorded identity resolves in round $round",
+                    )
+                } else {
+                    assertInstanceOf(
+                        BatchResult.Withdrawn::class.java,
+                        outcome,
+                        "an unrecorded batch withdrew in round $round",
+                    )
+                    assertTrue(Files.notExists(blob), "the unowned address went back in round $round")
+                }
+                assertTrue(takeBack.residue.isEmpty(), "nothing resisted the release in round $round")
+                assertTrue(takeBack.conserved.isEmpty(), "no index doubt in round $round")
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun `concurrent commitments of one namespace never lose a record`() {
         val store = store()
         Files.write(blobDir.resolve(Sha256.ofText("shared")), "shared".toByteArray())

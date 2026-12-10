@@ -113,11 +113,15 @@ data class PublishedReport(
  * port and parsed from its own captured bytes. [receipts] carry the identities the
  * CaptureReceipts read back from the store (digest and size, never supplied by the step),
  * and every total was parsed from the bytes those identities name: the output never
- * describes bytes other than the ones the capture secured.
+ * describes bytes other than the ones the capture secured. [pendingCleanup] names the
+ * stashed previous visibles the committed batch could not remove, as the capture port
+ * declared them: the publication is valid either way, and an empty list means nothing
+ * stayed behind. No other store holds them.
  */
 data class PublishedReportsOutput(
     val group: String?,
     val receipts: List<PublishedReport>,
+    val pendingCleanup: List<String> = emptyList(),
 ) : TypedStepOutput {
     override val outcome: StepOutcome get() = StepOutcome.Success
 }
@@ -344,6 +348,11 @@ object CorePublishJUnitReportsStep {
                     append("{\"kind\":\"$OUTPUT_KIND\",\"status\":\"PUBLISHED\"")
                     append(",\"group\":")
                     append(value.group?.let { CorePublishJUnitReportsWireCodec.jsonString(it) } ?: "null")
+                    if (value.pendingCleanup.isNotEmpty()) {
+                        append(",\"pendingCleanup\":[")
+                        append(value.pendingCleanup.joinToString(",") { CorePublishJUnitReportsWireCodec.jsonString(it) })
+                        append("]")
+                    }
                     append(",\"reports\":[")
                     append(
                         value.receipts.joinToString(",") {
@@ -386,6 +395,10 @@ object CorePublishJUnitReportsStep {
             }
             return when (prim("status")) {
                 "PUBLISHED" -> {
+                    // A payload written before the field existed carries no pending leftovers;
+                    // decoding it must not fail, and it must not invent any either.
+                    val pending = (obj["pendingCleanup"] as? kotlinx.serialization.json.JsonArray)
+                        ?.map { (it as kotlinx.serialization.json.JsonPrimitive).content }.orEmpty()
                     val reports = (obj.getValue("reports") as kotlinx.serialization.json.JsonArray).map {
                         it as kotlinx.serialization.json.JsonObject
                         PublishedReport(
@@ -398,7 +411,7 @@ object CorePublishJUnitReportsStep {
                             skipped = requiredText(obj = it, name = "skipped").toInt(),
                         )
                     }
-                    PublishedReportsOutput(group = prim("group"), receipts = reports)
+                    PublishedReportsOutput(group = prim("group"), receipts = reports, pendingCleanup = pending)
                 }
                 "ABSENT" -> AbsentOptionalReportsOutput(
                     artifacts = prim("artifacts").orEmpty(),
@@ -675,7 +688,13 @@ object CorePublishJUnitReportsStep {
                 skipped = summary.skipped,
             )
         }
-        return PublishedReportsOutput(group = input.expectedGroup, receipts = reports)
+        // The declared residue travels with the publication instead of being dropped:
+        // the capture stayed valid, and these are the paths that still need reconciling.
+        return PublishedReportsOutput(
+            group = input.expectedGroup,
+            receipts = reports,
+            pendingCleanup = result.pendingCleanup.map { it.toString() },
+        )
     }
 
     val definition: StepDefinition<PublishJUnitReportsInput, TypedStepOutput> =

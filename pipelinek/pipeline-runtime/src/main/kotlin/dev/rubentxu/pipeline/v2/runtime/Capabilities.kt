@@ -1,6 +1,7 @@
 package dev.rubentxu.pipeline.v2.runtime
 
 import dev.rubentxu.pipeline.v2.domain.step.StepCapability
+import java.nio.file.Path
 
 /**
  * Capability key under which the engine supplies the [dev.rubentxu.pipeline.v2.events.EventSink] to a
@@ -468,12 +469,17 @@ sealed interface PublishHtmlResult
  *   one form of entry point: the `index.html` at the root of the bundle, and only when the
  *   author wrote one. A bundle without it declares no entry point, and the consumer lists
  *   [entries] itself; no page is generated to stand in for it.
+ * @param pendingCleanup The stashed previous visibles the committed batch could not remove:
+ *   the publication is valid either way, and removing them reconciles the store. An empty
+ *   list means nothing stayed behind. This is the archive capture's declared residue
+ *   travelling in memory to the publication — no other store holds it.
  */
 data class PublishHtmlPublished(
     val entries: List<dev.rubentxu.pipeline.v2.events.HtmlReportEntry>,
     val targetPath: String,
     val publicationId: String,
     val entryPoints: List<String>,
+    val pendingCleanup: List<Path> = emptyList(),
 ) : PublishHtmlResult
 
 /**

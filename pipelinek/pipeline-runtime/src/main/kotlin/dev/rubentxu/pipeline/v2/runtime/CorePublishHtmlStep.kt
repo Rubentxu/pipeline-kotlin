@@ -19,6 +19,7 @@ import dev.rubentxu.pipeline.v2.domain.step.StepDefinition
 import dev.rubentxu.pipeline.v2.domain.step.StepHandler
 import dev.rubentxu.pipeline.v2.domain.step.StepRegistryBuilder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -54,11 +55,17 @@ object CorePublishHtmlStep {
 
     val KEY: PluginStepId = PluginStepId("core.publishHTML")
 
-    /** Successful typed output: per-file summaries flow through the HtmlReportPublished event. */
+    /**
+     * Successful typed output: per-file summaries flow through the HtmlReportPublished event.
+     * [pendingCleanup] names the stashed previous visibles the committed batch could not
+     * remove, as the capture declared them: the publication is valid either way, and an
+     * empty list means nothing stayed behind. No other store holds them.
+     */
     data class PublishHtmlOutput(
         val publishedCount: Int,
         val skipped: Boolean,
         val skipReason: PublishHtmlSkipReason?,
+        val pendingCleanup: List<String> = emptyList(),
     ) : TypedStepOutput {
         override val outcome: StepOutcome get() = StepOutcome.Success
     }
@@ -159,6 +166,12 @@ object CorePublishHtmlStep {
                             put("publishedCount", JsonPrimitive(value.publishedCount))
                             put("skipped", JsonPrimitive(value.skipped))
                             value.skipReason?.let { put("skipReason", JsonPrimitive(it.name)) }
+                            if (value.pendingCleanup.isNotEmpty()) {
+                                put(
+                                    "pendingCleanup",
+                                    JsonArray(value.pendingCleanup.map { JsonPrimitive(it) }),
+                                )
+                            }
                         },
                     ),
                 )
@@ -190,12 +203,16 @@ object CorePublishHtmlStep {
                     message = obj.getValue("message").jsonPrimitive.content,
                 )
             }
+            // A payload written before the field existed carries no pending leftovers;
+            // decoding it must not fail, and it must not invent any either.
             return PublishHtmlOutput(
                 publishedCount = obj.getValue("publishedCount").jsonPrimitive.content.toInt(),
                 skipped = obj["skipped"]?.jsonPrimitive?.content?.toBoolean() ?: false,
                 skipReason = obj["skipReason"]?.jsonPrimitive?.content?.let {
                     PublishHtmlSkipReason.valueOf(it)
                 },
+                pendingCleanup = (obj["pendingCleanup"] as? JsonArray)
+                    ?.map { it.jsonPrimitive.content }.orEmpty(),
             )
         }
     }
@@ -222,6 +239,9 @@ object CorePublishHtmlStep {
                     publishedCount = result.entries.size,
                     skipped = false,
                     skipReason = null,
+                    // The declared residue travels with the publication instead of being
+                    // dropped: the bundle is valid, and these paths still need reconciling.
+                    pendingCleanup = result.pendingCleanup.map { it.toString() },
                 )
                 is PublishHtmlSkipped -> PublishHtmlOutput(
                     publishedCount = 0,

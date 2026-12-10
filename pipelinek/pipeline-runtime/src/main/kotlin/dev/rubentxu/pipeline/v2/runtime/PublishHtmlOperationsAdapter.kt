@@ -73,7 +73,7 @@ data class PublishHtmlLimits(
  * portability), no `keepAll` run-overlap (rejected until a retention policy is decided),
  * and no `index.html` written over or beside the original files.
  */
-class PublishHtmlOperationsAdapter(
+open class PublishHtmlOperationsAdapter(
     private val runIdString: String,
     private val stageIdentity: StageIdentity,
     private val controlDirRoot: Path,
@@ -332,6 +332,22 @@ class PublishHtmlOperationsAdapter(
     /** One entry of the tree that the publication cannot capture, and what it is. */
     private data class UnpublishableEntry(val path: Path, val kind: String)
 
+    /**
+     * The archive capture the publication is secured with, in its single-use zone.
+     *
+     * The seam exists so a test can drive the capture into its committed-with-pending
+     * state — after a preparation no file-store fault can still fail — deterministically,
+     * with no timing involved.
+     */
+    internal open fun captureAdapter(zone: String): ArchiveArtifactsOperationsAdapter =
+        ArchiveArtifactsOperationsAdapter(
+            runIdString = runIdString,
+            stageIdentity = StageIdentity(name = zone, index = stageIdentity.index),
+            controlDirRoot = controlDirRoot,
+            eventSink = NullEventSink,
+            workspaceBase = workspaceBase,
+        )
+
     internal fun capture(
         input: PublishHtmlInput,
         reportDir: Path,
@@ -343,13 +359,7 @@ class PublishHtmlOperationsAdapter(
         val publicationId = UUID.randomUUID().toString()
         val zone = "html-" + PublishHtmlSanitiser.sanitize(input.name, input.escapeUnderscores)
             .take(MAX_ZONE_LABEL) + "-" + publicationId
-        val captureAdapter = ArchiveArtifactsOperationsAdapter(
-            runIdString = runIdString,
-            stageIdentity = StageIdentity(name = zone, index = stageIdentity.index),
-            controlDirRoot = controlDirRoot,
-            eventSink = NullEventSink,
-            workspaceBase = workspaceBase,
-        )
+        val captureAdapter = captureAdapter(zone)
         var staging: Path? = null
         val published = try {
             Files.createDirectories(controlDirRoot)
@@ -365,8 +375,12 @@ class PublishHtmlOperationsAdapter(
             // The batch committed when this returns: the receipts resolve, and any
             // backup the commitment could not remove stays on disk as a stashed
             // dotfile inside the single-use zone — the captures stay valid either
-            // way, and the zone is never reused.
-            val receipts = captureAdapter.captureAll(snapshot, staged).receipts
+            // way, and the zone is never reused. The declared residue travels with
+            // the publication instead of being dropped: the caller announces what
+            // stayed behind.
+            val captured = captureAdapter.captureAll(snapshot, staged)
+            val receipts = captured.receipts
+            val pendingCleanup = captured.pendingCleanup.toList()
             var total = 0L
             for (receipt in receipts) {
                 if (receipt.size > limits.maxFileBytes || receipt.size > limits.maxTotalBytes - total) {
@@ -401,6 +415,7 @@ class PublishHtmlOperationsAdapter(
                 targetPath = targetPath,
                 publicationId = publicationId,
                 entryPoints = entryPoints,
+                pendingCleanup = pendingCleanup,
             )
         } catch (e: ArchiveCaptureRefusal) {
             return handleCaptureFailure(input, e, FailureKind.SCRIPT, staging, zone, cleanup)

@@ -1173,6 +1173,30 @@ class CorePublishJUnitReportsStepTest {
     }
 
     @Test
+    fun `the declared residue of a committed batch travels with the publication`() {
+        Files.createDirectories(workspace.resolve("r"))
+        Files.writeString(workspace.resolve("r/ok.xml"), surefireXml)
+        val pending = tempDir.resolve("control").resolve(".backup-left-behind")
+        val ops = FakeArchiveOps(
+            ArchiveArtifactsSuccess(
+                files = listOf(receipt("r/ok.xml")),
+                pendingCleanup = listOf(pending),
+                cleanupCause = java.io.IOException("the store went away"),
+            ),
+            workspace,
+        )
+
+        val output = execute(PublishJUnitReportsInput(artifacts = "r/*.xml"), ops)
+
+        val published = assertInstanceOf(PublishedReportsOutput::class.java, output)
+        assertEquals(
+            listOf(pending.toString()),
+            published.pendingCleanup,
+            "the declared residue travels with the publication instead of being dropped",
+        )
+    }
+
+    @Test
     fun `the output codec carries every publication form through a round-trip`() {
         // The scripted form decodes this codec's text to hand the value back to the script, so
         // every fact of the three forms must survive encode→decode: a renamed output key dies
@@ -1191,8 +1215,19 @@ class CorePublishJUnitReportsStepTest {
                     tests = 0, failures = 0, errors = 0, skipped = 0,
                 ),
             ),
+            pendingCleanup = listOf(".backup-1"),
         )
         assertEquals(published, codec.decode(codec.encode(published)))
+        // A payload written before the field existed declares no leftovers, never invented ones.
+        val legacy = assertInstanceOf(
+            PublishedReportsOutput::class.java,
+            codec.decode(
+                EncodedStepValue(
+                    """{"kind":"junitPublish","status":"PUBLISHED","group":"unit","reports":[]}""",
+                ),
+            ),
+        )
+        assertEquals(emptyList<String>(), legacy.pendingCleanup)
 
         val absent = AbsentOptionalReportsOutput(artifacts = "r/**/*.xml", group = null)
         assertEquals(absent, codec.decode(codec.encode(absent)))

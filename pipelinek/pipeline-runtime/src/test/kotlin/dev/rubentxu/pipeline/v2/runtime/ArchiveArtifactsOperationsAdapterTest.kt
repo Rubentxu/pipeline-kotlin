@@ -1235,6 +1235,11 @@ class ArchiveArtifactsOperationsAdapterTest {
 
         val success = assertInstanceOf(ArchiveArtifactsSuccess::class.java, outcome)
         assertEquals(listOf(pending), success.pendingCleanup, "the leftovers stay declared as pending")
+        assertEquals(
+            "the store went away",
+            success.cleanupCause?.message,
+            "the reason travels with the leftovers: a leftover without its reason cannot be diagnosed",
+        )
         assertEquals(1, sink.appended.archivedEvents().size, "a committed batch is announced")
         assertEquals(
             0,

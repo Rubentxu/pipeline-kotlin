@@ -387,19 +387,28 @@ private data class PendingSweep(val residue: List<Path>, val cause: Exception)
  *
  * Only the attempt's own address is ever a candidate: an address another capture
  * held already — or won concurrently — is never this attempt's to remove. The
- * index decides under the same commitment that takes back: an adopted address
- * stays readable, an unowned one goes back, and one no readable index proves
- * unowned is conserved and named, never removed on suspicion. A removal that
- * fails attaches to [cause] after it instead of replacing it.
+ * index decides under the same namespace exclusion as the commitment that takes
+ * back — [batchLockFor] guards the decision exactly as it guards [commitBatch]
+ * and [abandonBatch] — so a release racing a commitment never disagrees with it
+ * about who owns the address: an adopted address stays readable, an unowned one
+ * goes back, and one no readable index proves unowned is conserved and named,
+ * never removed on suspicion. A removal that fails attaches to [cause] after it
+ * instead of replacing it.
  */
 fun RetainedCaptureStore.releaseOccupied(blobDir: Path, blob: Path, cause: Throwable): BatchTakeBack {
-    val takeBack = TakeBackCollector()
-    when (adoptionOf(blobDir, blob.fileName.toString())) {
-        BlobAdoption.ADOPTED -> Unit
-        BlobAdoption.UNCERTAIN -> takeBack.conserved.add(blob)
-        BlobAdoption.UNOWNED -> storeRemoveQuietly(this, blob, takeBack, cause)
+    val guard = batchLockFor(blobDir)
+    guard.lock()
+    try {
+        val takeBack = TakeBackCollector()
+        when (adoptionOf(blobDir, blob.fileName.toString())) {
+            BlobAdoption.ADOPTED -> Unit
+            BlobAdoption.UNCERTAIN -> takeBack.conserved.add(blob)
+            BlobAdoption.UNOWNED -> storeRemoveQuietly(this, blob, takeBack, cause)
+        }
+        return BatchTakeBack(takeBack.residue.toList(), takeBack.conserved.toList())
+    } finally {
+        guard.unlock()
     }
-    return BatchTakeBack(takeBack.residue.toList(), takeBack.conserved.toList())
 }
 
 private fun storeRemoveQuietly(

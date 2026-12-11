@@ -236,6 +236,7 @@ class StashOperationsAdapter(
         // would silently follow it on copy). Defence-in-depth.
         val stashRootReal: Path = realPathOf(stashRoot)
         var stagedGen: Path? = null
+        var published = false
         return try {
             // Overwrite by name = a new explicit generation, never a delete-in-place:
             // a reader that resolved `CURRENT` earlier keeps reading the complete tree
@@ -289,12 +290,42 @@ class StashOperationsAdapter(
 
             // The capture is complete: the manifest first, then the reference moves to
             // the generation. A reader can only ever resolve a generation whose whole
-            // tree and manifest are already on disk.
+            // tree and manifest are already on disk. Moving the reference is the commit:
+            // from that moment the generation is published and consumable, and nothing
+            // in this adapter may take it back.
             StashManifest(name = input.name, generation = generation, rows = receipts.toList())
                 .writeTo(genDir)
-            StashStoreLayout.publishCurrentPointer(stashRoot, StashStoreLayout.generationDir(generation))
-
             val entries = receipts.map { StashedEntry(relPath = it.name.value, sha256 = it.blobId.value, sizeBytes = it.size) }
+            StashStoreLayout.publishCurrentPointer(stashRoot, StashStoreLayout.generationDir(generation))
+            published = true
+
+            // Announcing is not part of the commitment: the sink only tells the run
+            // what the store already holds. Its failure is declared as its own failure
+            // and leaves the published generation exactly where the commit put it.
+            announceCreated(input.name, generation, entries)?.let { return it }
+            StashSuccess(entries = entries)
+        } catch (e: Exception) {
+            // Only a generation the commit never referenced may be taken back: deleting
+            // it leaves the previous reference (or no reference) exactly as it was. A
+            // published generation is already readable by its consumers and stays.
+            if (!published) {
+                stagedGen?.let { runCatching { deleteTree(it) } }
+            }
+            val reason = "stash '${input.name}' failed: ${e.message}"
+            eventSink.append(stashFailedEvent(input.name, "stash", reason))
+            StashFailed(failureKind = FailureKind.INFRASTRUCTURE, message = reason)
+        }
+    }
+
+    /**
+     * Appends the creation announcement of a generation the commit already published,
+     * or returns the typed failure that declares the announcement apart from the
+     * capture. A refused append never takes the published generation back: the sink
+     * only tells the run what the store already holds, so the failure is declared
+     * best-effort and the generation stays where the commit put it, consumable.
+     */
+    private fun announceCreated(name: String, generation: Int, entries: List<StashedEntry>): StashResult? {
+        try {
             eventSink.append(
                 StashCreated(
                     eventId = UUID.randomUUID().toString(),
@@ -302,20 +333,18 @@ class StashOperationsAdapter(
                     sequence = 0L,
                     occurredAt = Instant.now(),
                     stageName = stageIdentity.name,
-                    name = input.name,
+                    name = name,
                     files = entries,
                     generation = generation,
                 ),
             )
-            StashSuccess(entries = entries)
-        } catch (e: Exception) {
-            // The unfinished generation is unreferenced — delete it so the store keeps
-            // only complete snapshots plus the pointer. The previous reference stays.
-            stagedGen?.let { runCatching { deleteTree(it) } }
-            val reason = "stash '${input.name}' failed: ${e.message}"
-            eventSink.append(stashFailedEvent(input.name, "stash", reason))
-            StashFailed(failureKind = FailureKind.INFRASTRUCTURE, message = reason)
+        } catch (announceFailure: Exception) {
+            val reason = "stash '$name' generation $generation was published and " +
+                "remains consumable, but announcing it failed: ${announceFailure.message}"
+            runCatching { eventSink.append(stashFailedEvent(name, "stash", reason)) }
+            return StashFailed(failureKind = FailureKind.INFRASTRUCTURE, message = reason)
         }
+        return null
     }
 
     override fun unstash(input: UnstashInput): StashResult {

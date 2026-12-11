@@ -229,7 +229,7 @@ internal object ShellProcessTermination {
         if (leaderPid == null) return emptySet()
         return try {
             ProcessHandle.of(leaderPid)
-                .map { handle -> handle.descendants().map { it.pid() }.toSet() }
+                .map { handle -> handle.descendants().toList().map { it.pid() }.toSet() }
                 .orElse(emptySet())
         } catch (_: Exception) {
             emptySet()

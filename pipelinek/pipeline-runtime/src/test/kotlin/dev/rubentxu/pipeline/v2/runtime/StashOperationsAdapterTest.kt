@@ -87,7 +87,7 @@ class StashOperationsAdapterTest {
 
         override fun append(event: DomainEvent) {
             if (refuse(event)) {
-                throw IllegalStateException("sink unavailable for ${event.kind}")
+                error("sink unavailable for ${event.kind}")
             }
             appended.add(event)
         }

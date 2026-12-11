@@ -22,14 +22,18 @@ import java.util.concurrent.atomic.AtomicBoolean
  * not the adapter of `DurableTaskRuntime`.
  *
  * The distinction matters because the child it stops was launched by [ShellProcessLauncher] and is
- * not this class's to run: this one decides WHEN the execution must stop and says so with a
- * signal that reaches the whole session. The deadline of the durable shell is therefore HERE, and
- * the deadline of the generic task route is NOT — that route has its own timeout and its own tree
- * kill, because its child is a direct child of the JVM rather than a session leader.
+ * not this class's to run: this one decides WHEN the execution must stop. How the stopping is
+ * done — which processes are this operation's own and how each is signalled — is the shared
+ * termination authority in [ShellProcessTermination], the same one the launcher's cleanup uses:
+ * a signal addressed to a process group reaches only that group, so neither site signals a group
+ * or a session; each own process is signalled by its own pid while its start time still names
+ * it. The deadline of the durable shell is therefore HERE, and the deadline of the generic task
+ * route is NOT — that route has its own timeout and its own tree kill, because its child is a
+ * direct child of the JVM rather than a session leader.
  *
- * What is therefore THIS class's own: the authority of the expiry (the flag), the escalation to
- * SIGKILL, and the cookie scan that sweeps whoever survived it. What is NOT this class's: the
- * child's launch, the classification of the terminal, and the release of the resources.
+ * What is therefore THIS class's own: the authority of the expiry (the flag) and the escalation
+ * to SIGKILL through that shared authority. What is NOT this class's: the child's launch, the
+ * classification of the terminal, and the release of the resources.
  *
  * ## The two facts, and why they are not one
  *
@@ -78,6 +82,16 @@ internal class ShellWatchdog(
     private var armedAtNanos: Long? = null
 
     /**
+     * The launched child's identity as captured when the watch was armed.
+     *
+     * Anchoring it at arm time, not at fire time, is what separates the leader from a later
+     * process the kernel may have given the same pid: by the time the deadline passes the leader
+     * may be dead and its pid recycled, and only the start time captured while it certainly
+     * lived tells the two apart.
+     */
+    private var leaderCandidate: ShellProcessTermination.Candidate? = null
+
+    /**
      * Arms the watch.
      *
      * An execution without a deadline has no watch: the timer is not created, and every
@@ -90,6 +104,9 @@ internal class ShellWatchdog(
         if (!ShellWatchdog.watchArmed(timeoutMs)) {
             return
         }
+        // The leader's identity is anchored HERE, while the launch is fresh: the pair
+        // (pid, start time) captured now is what later says a recycled pid is not the leader.
+        leaderCandidate = ShellProcessTermination.captureCandidate(process.pid())
         armedAtNanos = System.nanoTime()
         timer = Thread(
             {
@@ -100,7 +117,7 @@ internal class ShellWatchdog(
                     // Jenkins-faithful cookie scan kill
                     // DEVIATION: Jenkins core has no SIGKILL escalation; our FAILED_TIMEOUT
                     // Determinism requires it per spec (process-tree kill, no zombies)
-                    val killResult = killWithCookieScan(opId)
+                    val killResult = killWithCookieScan(opId, process)
                     fired.set(ShellWatchdog.watchCompleted(killResult, completion))
                 } catch (_: InterruptedException) {
                     // Normal interruption - timeout was cancelled
@@ -214,213 +231,41 @@ internal class ShellWatchdog(
     }
 
     /**
-     * Jenkins-faithful cookie-scan kill.
-     * Scans /proc/<pid>/environ for processes matching PIPELINE_OP_COOKIE=<real>
-     * (same UID; excludes the JVM itself), sends SIGTERM to each via ProcessHandle.destroy,
-     * waits up to 5000ms (SoftKillWaitSeconds parity), then escalates to
-     * `kill -9 -<sid>` (sid = session ID, stable).
-     * DEVIATION from Jenkins core: Jenkins has no SIGKILL escalation (no determinism
-     * requirement); our FAILED_TIMEOUT state requires definitive process-tree kill.
+     * Ends this operation's own processes through the shared termination authority.
      *
-     * The child handle is NOT needed: the scan finds the real process tree by the cookie, which
-     * is why the handle was an unused parameter of this operation before the extraction.
+     * Discovery is by the real cookie in the environment, by membership in the launched child's
+     * session and by descent from that child, and each discovered process is signalled by its
+     * own pid — SIGTERM first, then SIGKILL after a bounded grace — only while its start time
+     * still names the enumerated process. No signal here is addressed to a process group: a
+     * negative-pid `kill` reaches the members of ONE group, so a job the shell placed in a group
+     * of its own inside the same session, or a grandchild that called `setsid` and left the
+     * session, would survive a group signal addressed to the leader's group. The session id is
+     * retained as a number and read from `/proc` statistics; it is never a signal target, and
+     * the sweep does not depend on the leader's initial group still existing.
      *
-     * The steps are separate functions because this one is a SEQUENCE and each step has its own
-     * shape. The single function that held all of them was a complexity the moved code cannot
-     * bring with it: the static analysis suppressed it under the OLD file's name, and a
-     * suppression is not a property of the code it names.
+     * The child handle anchors the leader's identity (see [leaderCandidate]) and its descendants
+     * while it lives; the handle itself is otherwise not needed, because the scan finds the real
+     * process tree on its own. When the sweep finds nothing to signal, the answer is false, which
+     * under [DurableShellTimeoutCompletion.KILL_RESULT] is not a timeout.
      *
      * @param opId The operation ID (real cookie value).
-     * @return true if kill was triggered (always returns true if called).
+     * @param leader The launched child the watch was armed with.
+     * @return true when at least one own process was signalled.
      */
-    private fun killWithCookieScan(opId: String): Boolean {
-        val jvmPid = ProcessHandle.current().pid()
-
-        // Step 1: Find all processes with the matching cookie
-        val matchingPids = findCookieProcesses(opId, jvmPid)
-        if (matchingPids.isEmpty()) {
-            return false
-        }
-
-        // Get the SID from any matching process's session
-        // kill -TERM -<sid> sends SIGTERM to all processes in the session
-        val targetSid = sessionIdOf(matchingPids) ?: matchingPids.first()
-
-        // Step 2: SIGTERM to the session (all processes in the session)
-        terminateSession(targetSid)
-
-        // Step 3: The grace the TERM is given, before the escalation replaces it with the KILL.
-        // The window is bounded and named: a wait whose length is a number buried in the middle
-        // of a function is a wait nobody reviewed.
-        if (!allGone(matchingPids)) {
-            Thread.sleep(SOFT_KILL_GRACE_MS)
-        }
-
-        // Step 4: SIGKILL escalation if still alive
-        if (!allGone(matchingPids)) {
-            escalateToKill(matchingPids, targetSid, opId, jvmPid)
-        }
-
-        return true
-    }
-
-    /**
-     * The session id of the first process whose `/proc/<pid>/stat` can be parsed.
-     *
-     * `kill -TERM -<sid>` reaches every process of the session, which is why the session is the
-     * unit of termination and not the pid.
-     */
-    private fun sessionIdOf(pids: List<Long>): Long? {
-        for (pid in pids) {
-            try {
-                val stat = java.io.File("/proc/$pid/stat").readText()
-                val lastParen = stat.lastIndexOf(')')
-                if (lastParen < 0) continue
-                val afterComm = stat.substring(lastParen + 1).trim()
-                val fields = afterComm.split(Regex("\\s+"))
-                if (fields.size < 4) continue
-                val sid = fields[3].toLongOrNull() ?: continue
-                return sid
-            } catch (_: Exception) {
-                continue
-            }
-        }
-        return null
-    }
-
-    /**
-     * SIGTERM to the whole session, with SIGKILL as the fallback when the signal itself cannot
-     * be delivered.
-     */
-    private fun terminateSession(targetSid: Long) {
-        try {
-            ProcessBuilder("kill", "-TERM", "-$targetSid").start().waitFor()
-        } catch (_: Exception) {
-            try {
-                ProcessBuilder("kill", "-KILL", "-$targetSid").start().waitFor()
-            } catch (_: Exception) {}
-        }
-    }
-
-    /** Whether every process of the tree is gone. A process that cannot be read counts as gone. */
-    private fun allGone(pids: List<Long>): Boolean = pids.all { pid ->
-        try {
-            ProcessHandle.of(pid).map { !it.isAlive }.orElse(true)
-        } catch (_: Exception) { true }
-    }
-
-    /**
-     * The escalation: SIGKILL to the session, the per-process fallback when the signal cannot be
-     * delivered, the bounded wait for the tree to die, and the sweep of whoever survived it.
-     */
-    private fun escalateToKill(pids: List<Long>, targetSid: Long, opId: String, jvmPid: Long) {
-        try {
-            ProcessBuilder("kill", "-9", "-$targetSid").start().waitFor()
-        } catch (_: Exception) {
-            for (pid in pids) {
-                try {
-                    ProcessHandle.of(pid).ifPresent { it.destroyForcibly() }
-                } catch (_: Exception) {}
-            }
-        }
-
-        try {
-            val deadline = System.currentTimeMillis() + KILL_WAIT_DEADLINE_MS
-            while (pids.any { pid ->
-                try {
-                    ProcessHandle.of(pid).map { it.isAlive }.orElse(false)
-                } catch (_: Exception) { false }
-            } && System.currentTimeMillis() < deadline) {
-                Thread.sleep(KILL_WAIT_POLL_MS)
-            }
-        } catch (_: Exception) {}
-
-        try {
-            val check = ProcessBuilder("kill", "-0", "-$targetSid").start().waitFor()
-            if (check == 0) {
-                val survivors = findCookieProcesses(opId, jvmPid)
-                for (pid in survivors) {
-                    try {
-                        ProcessHandle.of(pid).ifPresent { it.destroyForcibly() }
-                    } catch (_: Exception) {}
-                }
-            }
-        } catch (_: Exception) {}
-    }
-
-    /**
-     * Finds PIDs of processes whose /proc/<pid>/environ contains PIPELINE_OP_COOKIE=<real>.
-     * @param realCookie The real cookie value (opId) to match.
-     * @param jvmPid The JVM's own PID to exclude from the scan.
-     * @return List of matching PIDs.
-     */
-    private fun findCookieProcesses(realCookie: String, jvmPid: Long): List<Long> {
-        val matching = mutableListOf<Long>()
-        val procDir = java.io.File("/proc")
-
-        try {
-            // Get our own UID from /proc/self/status (format: "Uid:\t<uid>\t<euid>\t<suid>\t<fsuid>")
-            val selfUid = ownUid() ?: return matching
-
-            val entries = procDir.listFiles() ?: return matching
-            for (entry in entries) {
-                if (!entry.isDirectory) continue
-                val pidStr = entry.name
-                val pid = pidStr.toLongOrNull() ?: continue
-
-                // Exclude the JVM itself
-                if (pid == jvmPid) continue
-
-                // Only scan processes of the same UID (from /proc/<pid>/status)
-                val targetUid = uidOf(pidStr) ?: continue
-                if (targetUid != selfUid) continue
-
-                // Read /proc/<pid>/environ and scan for the cookie
-                if (hasCookie(pidStr, realCookie)) {
-                    matching.add(pid)
-                }
-            }
-        } catch (_: Exception) {
-            // Fallback: return empty
-        }
-
-        return matching
-    }
-
-    /** The UID of this process, read from `/proc/self/status`. Null when it cannot be read. */
-    private fun ownUid(): Long? = uidOf("self")
-
-    /** The UID of a process, read from `/proc/<pid>/status`. Null when it cannot be read. */
-    private fun uidOf(pid: String): Long? = try {
-        java.io.File("/proc/$pid/status").readText().lines()
-            .mapNotNull { line -> if (line.startsWith("Uid:")) line.split("\t")[1].toLongOrNull() else null }
-            .firstOrNull()
-    } catch (_: Exception) {
-        null
-    }
-
-    /**
-     * Whether the process's environment carries this operation's cookie.
-     *
-     * `/proc/<pid>/environ` is null-separated and unreadable for another user's process, which is
-     * why the scan is limited to this user's processes in the first place.
-     */
-    private fun hasCookie(pid: String, realCookie: String): Boolean = try {
-        val environFile = java.io.File("/proc/$pid/environ")
-        if (!environFile.exists() || !environFile.canRead()) {
-            false
-        } else {
-            val environBytes = environFile.readBytes()
-            val environContent = String(environBytes, java.nio.charset.StandardCharsets.UTF_8)
-            // /proc/<pid>/environ is null-separated
-            val envPairs = environContent.split('\u0000')
-            envPairs.any { pair ->
-                pair.startsWith("PIPELINE_OP_COOKIE=") &&
-                    pair.substring("PIPELINE_OP_COOKIE=".length) == realCookie
-            }
-        }
-    } catch (_: Exception) {
-        false
+    private fun killWithCookieScan(opId: String, leader: ProcessHandle): Boolean {
+        val anchoredLeader = leaderCandidate
+            ?: ShellProcessTermination.captureCandidate(leader.pid())
+                ?.takeIf { it.sessionId == it.pid }
+        val outcome = ShellProcessTermination.terminateOwnProcesses(
+            cookie = opId,
+            sessionId = anchoredLeader?.sessionId?.takeIf { it == anchoredLeader.pid } ?: leader.pid(),
+            leader = anchoredLeader,
+            leaderPid = leader.pid(),
+            excludedPid = ProcessHandle.current().pid(),
+            termGraceMs = SOFT_KILL_GRACE_MS,
+            killWaitMs = KILL_WAIT_DEADLINE_MS,
+        )
+        return outcome.signaledPids.isNotEmpty()
     }
 
     internal companion object {

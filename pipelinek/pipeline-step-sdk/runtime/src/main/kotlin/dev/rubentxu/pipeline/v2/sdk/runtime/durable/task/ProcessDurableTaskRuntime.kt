@@ -52,10 +52,12 @@ import kotlin.coroutines.cancellation.CancellationException
  *
  * This class kills the tree it can SEE: the child is a direct child of this JVM, so
  * `ProcessHandle.descendants()` is the tree and `destroyForcibly` on each is the kill. The durable
- * shell's child leads a session of its own, so its tree cannot be reached that way; there the unit
- * of termination is the SESSION and the tree is discovered by the operation cookie in the
- * environment. Two mechanisms, because two different process topologies — not two implementations
- * of one.
+ * shell's child leads a session of its own, so its tree cannot be reached that way; there the
+ * unit of termination is each own process, signalled by its own pid while its start time still
+ * names it, discovered by the operation cookie in the environment, by membership in the
+ * launcher-created session and by descent from the leader — a signal to the leader's group
+ * would miss a job that changed group inside the session. Two mechanisms, because two different
+ * process topologies — not two implementations of one.
  *
  * ## Spec invariants implemented here
  * - **ExecTask preserves argv**: `ProcessBuilder(argv)` with no shell in

@@ -206,7 +206,9 @@ public final class dev/rubentxu/pipeline/v2/dsl/PostStepsScope : dev/rubentxu/pi
 
 public final class dev/rubentxu/pipeline/v2/dsl/PublishJUnitReportsKt {
 	public static final fun publishJUnitReports (Ldev/rubentxu/pipeline/v2/dsl/StageScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;J)V
+	public static final fun publishJUnitReports (Ldev/rubentxu/pipeline/v2/dsl/StepBodyScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;J)V
 	public static synthetic fun publishJUnitReports$default (Ldev/rubentxu/pipeline/v2/dsl/StageScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)V
+	public static synthetic fun publishJUnitReports$default (Ldev/rubentxu/pipeline/v2/dsl/StepBodyScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)V
 }
 
 public final class dev/rubentxu/pipeline/v2/dsl/RunInputs {

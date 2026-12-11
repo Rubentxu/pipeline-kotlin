@@ -73,6 +73,7 @@ object PipelineScriptCompilationConfiguration : ScriptCompilationConfiguration({
         "dev.rubentxu.pipeline.v2.dsl.git",
         "dev.rubentxu.pipeline.v2.dsl.scmGit",
         "dev.rubentxu.pipeline.v2.dsl.archiveArtifacts",
+        "dev.rubentxu.pipeline.v2.dsl.publishJUnitReports",
         "dev.rubentxu.pipeline.v2.dsl.input",
         "dev.rubentxu.pipeline.v2.dsl.lock",
         "dev.rubentxu.pipeline.v2.dsl.catchError",

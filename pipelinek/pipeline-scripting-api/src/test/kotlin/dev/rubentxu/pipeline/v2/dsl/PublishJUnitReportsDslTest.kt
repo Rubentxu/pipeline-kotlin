@@ -141,12 +141,67 @@ class PublishJUnitReportsDslTest {
     }
 
     @Test
+    fun `the façade publishes from inside a steps block, where a Jenkins author writes it`() {
+        // The block a Jenkins author writes is the witness: the call is implicit inside
+        // steps { }, so it resolves only if the body contract carries the operation.
+        // A report whose name no convention could guess proves the declaration travels
+        // in the payload, never in the file name.
+        val spec = pipeline {
+            stages {
+                stage("unit") {
+                    steps {
+                        sh("make-report")
+                        publishJUnitReports("reports/junit-result.xml")
+                    }
+                }
+            }
+        }
+
+        val steps = spec.stages.single().steps
+        assertEquals(2, steps.size, "the block declares its steps in order: $steps")
+        val declared = assertInstanceOf(StepSpec.RegistryStepSpec::class.java, steps[1])
+        assertEquals(publicationKey, declared.stepKey)
+        assertTrue(
+            declared.encodedInput.value.contains("\"artifacts\":\"reports/junit-result.xml\"") &&
+                declared.encodedInput.value.contains("\"reportFormat\":\"junit-xml\"") &&
+                declared.encodedInput.value.contains("\"formatVersion\":\"1\"") &&
+                declared.encodedInput.value.contains("\"mediaType\":\"application/xml\""),
+            "the declaration inside steps must carry what the producer stated, got: ${declared.encodedInput.value}",
+        )
+    }
+
+    @Test
+    fun `the façade publishes from inside a dir body`() {
+        val spec = pipeline {
+            stages {
+                stage("unit") {
+                    steps {
+                        dir("reports") {
+                            publishJUnitReports("junit-result.xml", expectedCount = 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        val dir = assertInstanceOf(StepSpec.Dir::class.java, spec.stages.single().steps.single())
+        val declared = assertInstanceOf(StepSpec.RegistryStepSpec::class.java, dir.steps.single())
+        assertEquals(publicationKey, declared.stepKey)
+        assertTrue(
+            declared.encodedInput.value.contains("\"expectedCount\":1"),
+            "the declaration inside dir must carry the expectation, got: ${declared.encodedInput.value}",
+        )
+    }
+
+    @Test
     fun `the façade declares the same payload at stage level and inside a body`() {
         val stage = StageScope("parity")
         val body = stage.blockScope("steps")
 
         stage.publishJUnitReports(artifacts = "r/*.xml", archiveName = "reports")
-        body.publishJUnitReports(artifacts = "r/*.xml", archiveName = "reports")
+        // The concrete body scope is also a stage scope, so the call names the body
+        // contract explicitly: inside steps { } the receiver already is that contract.
+        (body as StepBodyScope).publishJUnitReports(artifacts = "r/*.xml", archiveName = "reports")
 
         assertEquals(stage.steps(), body.steps())
     }

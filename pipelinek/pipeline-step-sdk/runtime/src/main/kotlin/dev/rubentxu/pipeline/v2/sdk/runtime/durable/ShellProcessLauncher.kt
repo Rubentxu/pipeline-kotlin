@@ -470,16 +470,27 @@ internal class ShellProcessLauncher(
      * Ends a child this launch started but will not return, and waits for it, bounded.
      *
      * The child leads its own session, so the session is the unit of termination: a signal
-     * to the session reaches the wrapper and whatever it started. The tree fallback covers
-     * a host where the session signal cannot be delivered. Every wait is bounded, and a
-     * cleanup failure never replaces the launch refusal that caused the cleanup: the
-     * refusal is the verdict, and the child's fate is a fact about the teardown.
+     * to the session reaches the wrapper and whatever it started. The session identity is
+     * the leader's pid, and the group it names exists as long as any process the leader
+     * started is still in it, so the session signal is sent whether or not the leader is
+     * still alive: a wrapper that ended while a background process it launched is still
+     * running is reached through the retained group, and a group with nobody left in it
+     * makes the signal a no-op. The tree fallback covers a host where the session signal
+     * cannot be delivered, and it enumerates through the leader, so it applies only while
+     * the leader is alive: a process a dead leader started has been reparented and is not
+     * in its tree any more. Every wait is bounded, and a cleanup failure never replaces
+     * the launch refusal that caused the cleanup: the refusal is the verdict, and the
+     * child's fate is a fact about the teardown.
      */
     private fun terminateStartedChild(process: Process) {
+        // The group is named by the pid this launch started with, retained before anything
+        // is waited on: asking the dead leader for its pid afterwards would still answer,
+        // but the retention is what makes the ownership independent of the leader's life.
+        val sessionPid = runCatching { process.pid() }.getOrNull()
         try {
-            if (process.isAlive) {
+            if (sessionPid != null) {
                 runCatching {
-                    ProcessBuilder("kill", "-KILL", "-${process.pid()}")
+                    ProcessBuilder("kill", "-KILL", "-$sessionPid")
                         .start()
                         .waitFor(LAUNCH_CLEANUP_WAIT_MILLIS, TimeUnit.MILLISECONDS)
                 }

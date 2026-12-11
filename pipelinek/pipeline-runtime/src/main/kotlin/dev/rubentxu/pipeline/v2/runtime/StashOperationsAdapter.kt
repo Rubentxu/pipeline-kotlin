@@ -302,25 +302,7 @@ class StashOperationsAdapter(
             // Announcing is not part of the commitment: the sink only tells the run
             // what the store already holds. Its failure is declared as its own failure
             // and leaves the published generation exactly where the commit put it.
-            try {
-                eventSink.append(
-                    StashCreated(
-                        eventId = UUID.randomUUID().toString(),
-                        runId = runIdString,
-                        sequence = 0L,
-                        occurredAt = Instant.now(),
-                        stageName = stageIdentity.name,
-                        name = input.name,
-                        files = entries,
-                        generation = generation,
-                    ),
-                )
-            } catch (announceFailure: Exception) {
-                val reason = "stash '${input.name}' generation $generation was published and " +
-                    "remains consumable, but announcing it failed: ${announceFailure.message}"
-                runCatching { eventSink.append(stashFailedEvent(input.name, "stash", reason)) }
-                return StashFailed(failureKind = FailureKind.INFRASTRUCTURE, message = reason)
-            }
+            announceCreated(input.name, generation, entries)?.let { return it }
             StashSuccess(entries = entries)
         } catch (e: Exception) {
             // Only a generation the commit never referenced may be taken back: deleting
@@ -333,6 +315,36 @@ class StashOperationsAdapter(
             eventSink.append(stashFailedEvent(input.name, "stash", reason))
             StashFailed(failureKind = FailureKind.INFRASTRUCTURE, message = reason)
         }
+    }
+
+    /**
+     * Appends the creation announcement of a generation the commit already published,
+     * or returns the typed failure that declares the announcement apart from the
+     * capture. A refused append never takes the published generation back: the sink
+     * only tells the run what the store already holds, so the failure is declared
+     * best-effort and the generation stays where the commit put it, consumable.
+     */
+    private fun announceCreated(name: String, generation: Int, entries: List<StashedEntry>): StashResult? {
+        try {
+            eventSink.append(
+                StashCreated(
+                    eventId = UUID.randomUUID().toString(),
+                    runId = runIdString,
+                    sequence = 0L,
+                    occurredAt = Instant.now(),
+                    stageName = stageIdentity.name,
+                    name = name,
+                    files = entries,
+                    generation = generation,
+                ),
+            )
+        } catch (announceFailure: Exception) {
+            val reason = "stash '$name' generation $generation was published and " +
+                "remains consumable, but announcing it failed: ${announceFailure.message}"
+            runCatching { eventSink.append(stashFailedEvent(name, "stash", reason)) }
+            return StashFailed(failureKind = FailureKind.INFRASTRUCTURE, message = reason)
+        }
+        return null
     }
 
     override fun unstash(input: UnstashInput): StashResult {

@@ -21,6 +21,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
@@ -52,6 +53,25 @@ const val WORKSPACE_FILE_MATERIALIZER_CAPABILITY_ID: String = "workspace.file.ma
  * - the source's POSIX mode intersected with the authorized base (`0755` only when authorized
  *   by both descriptor and policy, `0644` otherwise), so private modes survive the restore
  *   without the grant ever widening beyond that base.
+ *
+ * Authority over a destination is held by directory identity, not by name alone. Every parent
+ * directory and every staging, backup and committed file is pinned to the identity the
+ * filesystem reports for it (`BasicFileAttributes.fileKey()`, which follows the inode across a
+ * rename) at the moment the materializer creates or judges it, and each later move, restore or
+ * delete by name first proves that the pinned parent chain and file are still the ones judged.
+ * Repeating a `Path` judgement is never presented as an atomic guard: a swap that lands inside
+ * the final filesystem operation itself stays a documented residual race, which is why the
+ * precondition below is part of the contract rather than a hope.
+ *
+ * Concurrency precondition: during `materialize` no other writer renames, replaces or links a
+ * workspace ancestor, a destination parent or a destination of the request. Observance of that
+ * precondition is enforced, never assumed silently: when a pinned identity no longer matches,
+ * the operation that needed the name is refused, the batch fails with the typed error of the
+ * refusal (`SymlinkRejected` for a lost parent, `IoFailure` for a changed file), files owned by
+ * another writer are left untouched, and the materializer's own temporary files stay accounted
+ * where they lie instead of being deleted through a name that no longer leads to them. On a
+ * filesystem that reports no file key the pin degrades to the same no-follow directory judgement
+ * used by the preflight, and the precondition carries the rest.
  */
 class LocalWorkspaceFileMaterializer internal constructor(
     private val stagingCopier: StagingCopier,
@@ -221,7 +241,7 @@ class LocalWorkspaceFileMaterializer internal constructor(
         workspaceRoot: Path,
         workspaceRootReal: Path,
     ): MaterializationOutcome {
-        val createdDirs = mutableListOf<Path>()
+        val createdDirs = mutableListOf<PinnedSegment>()
         val staged = mutableListOf<StagedEntry>()
         try {
             for (entry in entries) {
@@ -246,7 +266,7 @@ class LocalWorkspaceFileMaterializer internal constructor(
     private fun stageAndVerifyEntry(
         entry: PlannedMaterializationEntry,
         policy: MaterializationPolicy,
-        createdDirs: MutableList<Path>,
+        createdDirs: MutableList<PinnedSegment>,
         workspaceRoot: Path,
         workspaceRootReal: Path,
     ): StageResult {
@@ -263,12 +283,22 @@ class LocalWorkspaceFileMaterializer internal constructor(
         revalidateDestinationParent(workspaceRoot, workspaceRootReal, dest)?.let { error ->
             return StageResult.Failure(error)
         }
+        // From here the parent chain is pinned by identity: every later read, move or
+        // delete of the staging file proves the chain and the file are still the ones
+        // judged here, so a parent swapped while the copy runs cannot redirect the
+        // verification reads or the cleanup delete to a same-named foreign file.
+        val pinnedParent = captureParent(workspaceRoot, parent ?: workspaceRoot)
         val tempFile = Files.createTempFile(parent, ".pipelinek-stage-", ".tmp")
+        val stagingIdentity = identityOf(tempFile)
         return try {
             stagingCopier.copy(entry.descriptor.sourcePath, tempFile)
+            authorityError(pinnedParent, stagingIdentity, tempFile, parent ?: workspaceRoot, dest)?.let { error ->
+                deleteIfStillOurs(tempFile, stagingIdentity, pinnedParent)
+                return StageResult.Failure(error)
+            }
             val actualSize = Files.size(tempFile)
             if (actualSize != entry.descriptor.expectedSizeBytes) {
-                Files.deleteIfExists(tempFile)
+                deleteIfStillOurs(tempFile, stagingIdentity, pinnedParent)
                 return StageResult.Failure(
                     MaterializationError.SizeMismatch(
                         source = entry.descriptor.sourcePath,
@@ -279,7 +309,7 @@ class LocalWorkspaceFileMaterializer internal constructor(
             }
             val actualSha = Sha256.ofFile(tempFile)
             if (actualSha != entry.descriptor.expectedSha256) {
-                Files.deleteIfExists(tempFile)
+                deleteIfStillOurs(tempFile, stagingIdentity, pinnedParent)
                 return StageResult.Failure(
                     MaterializationError.ChecksumMismatch(
                         source = entry.descriptor.sourcePath,
@@ -296,10 +326,12 @@ class LocalWorkspaceFileMaterializer internal constructor(
                     planned = entry,
                     stagingFile = tempFile,
                     executableApplied = executableApplied,
+                    parent = pinnedParent,
+                    stagingIdentity = stagingIdentity,
                 ),
             )
         } catch (e: IOException) {
-            Files.deleteIfExists(tempFile)
+            deleteIfStillOurs(tempFile, stagingIdentity, pinnedParent)
             StageResult.Failure(
                 MaterializationError.IoFailure(
                     dest,
@@ -311,12 +343,12 @@ class LocalWorkspaceFileMaterializer internal constructor(
 
     private fun commitWithRollback(
         staged: List<StagedEntry>,
-        createdDirs: List<Path>,
+        createdDirs: List<PinnedSegment>,
         workspaceRoot: Path,
         workspaceRootReal: Path,
     ): MaterializationOutcome {
         val backups = mutableListOf<BackupEntry>()
-        val committedNew = mutableListOf<Path>()
+        val committedNew = mutableListOf<CommittedEntry>()
         try {
             for (item in staged) {
                 val dest = item.planned.resolvedDestination
@@ -324,8 +356,17 @@ class LocalWorkspaceFileMaterializer internal constructor(
                 // it. The parent chain is judged again at this moment, so a swap
                 // that landed while staging cannot receive the moved file, and a
                 // link planted at the destination itself is refused rather than
-                // moved aside as a backup.
+                // moved aside as a backup. The pinned identity of the chain and of
+                // the staging file is judged with it: the name must still lead to
+                // the directory and file that staging judged.
                 val revalidationError = revalidateDestinationParent(workspaceRoot, workspaceRootReal, dest)
+                    ?: authorityError(
+                        item.parent,
+                        item.stagingIdentity,
+                        item.stagingFile,
+                        dest.parent ?: workspaceRoot,
+                        dest,
+                    )
                     ?: if (Files.exists(dest, LinkOption.NOFOLLOW_LINKS) && Files.isSymbolicLink(dest)) {
                         MaterializationError.SymlinkRejected(dest, "destination")
                     } else {
@@ -338,17 +379,27 @@ class LocalWorkspaceFileMaterializer internal constructor(
                 }
                 if (Files.exists(dest, LinkOption.NOFOLLOW_LINKS)) {
                     val backup = Files.createTempFile(dest.parent, ".pipelinek-bak-", ".tmp")
+                    val emptyBackupIdentity = identityOf(backup)
                     try {
                         fileMover.move(dest, backup)
                     } catch (e: IOException) {
-                        runCatching { Files.deleteIfExists(backup) }
+                        runCatching { deleteIfStillOurs(backup, emptyBackupIdentity, item.parent) }
                         throw e
                     }
-                    backups.add(BackupEntry(original = dest, backup = backup))
+                    // The move replaced the empty temp name with the destination
+                    // file, so the backup identity is the one the name carries now.
+                    backups.add(
+                        BackupEntry(
+                            original = dest,
+                            backup = backup,
+                            parent = item.parent,
+                            backupIdentity = identityOf(backup),
+                        ),
+                    )
                     fileMover.move(item.stagingFile, dest)
                 } else {
                     fileMover.move(item.stagingFile, dest)
-                    committedNew.add(dest)
+                    committedNew.add(CommittedEntry(path = dest, parent = item.parent, identity = identityOf(dest)))
                 }
             }
         } catch (e: IOException) {
@@ -358,7 +409,7 @@ class LocalWorkspaceFileMaterializer internal constructor(
                 MaterializationError.IoFailure(null, e.message ?: "I/O failure during commit"),
             )
         }
-        backups.forEach { runCatching { Files.deleteIfExists(it.backup) } }
+        backups.forEach { runCatching { deleteIfStillOurs(it.backup, it.backupIdentity, it.parent) } }
         val result = staged.map { item ->
             MaterializedFile(
                 relativeDestination = item.planned.descriptor.relativeDestination,
@@ -371,27 +422,41 @@ class LocalWorkspaceFileMaterializer internal constructor(
         return MaterializationOutcome.Materialized(result)
     }
 
-    private fun rollbackCommit(committedNew: List<Path>, backups: List<BackupEntry>) {
-        committedNew.asReversed().forEach { path ->
-            runCatching { Files.deleteIfExists(path) }
+    /**
+     * Undoes the commit against the pinned identities: a committed file is deleted
+     * and a backup is moved back only while the parent chain and the file are still
+     * the ones the commit judged. A chain that no longer matches refuses the
+     * operation: the foreign file behind the name stays untouched and the file this
+     * materializer placed stays accounted where it lies.
+     */
+    private fun rollbackCommit(committedNew: List<CommittedEntry>, backups: List<BackupEntry>) {
+        committedNew.asReversed().forEach { committed ->
+            runCatching { deleteIfStillOurs(committed.path, committed.identity, committed.parent) }
         }
         backups.asReversed().forEach { entry ->
             runCatching {
-                if (Files.exists(entry.backup, LinkOption.NOFOLLOW_LINKS)) {
+                if (entry.parent.isIntact() &&
+                    matchesIdentity(entry.backup, entry.backupIdentity) &&
+                    Files.exists(entry.backup, LinkOption.NOFOLLOW_LINKS)
+                ) {
                     defaultMoveFile(entry.backup, entry.original)
                 }
             }
         }
     }
 
-    private fun cleanupStagingAndDirs(staged: List<StagedEntry>, createdDirs: List<Path>) {
-        staged.forEach { runCatching { Files.deleteIfExists(it.stagingFile) } }
+    private fun cleanupStagingAndDirs(staged: List<StagedEntry>, createdDirs: List<PinnedSegment>) {
+        staged.forEach { entry ->
+            runCatching { deleteIfStillOurs(entry.stagingFile, entry.stagingIdentity, entry.parent) }
+        }
         createdDirs.asReversed().forEach { dir ->
             runCatching {
-                if (Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
-                    Files.list(dir).use { entries ->
+                if (matchesIdentity(dir.path, dir.identity) &&
+                    Files.isDirectory(dir.path, LinkOption.NOFOLLOW_LINKS)
+                ) {
+                    Files.list(dir.path).use { entries ->
                         if (entries.findFirst().isEmpty) {
-                            Files.deleteIfExists(dir)
+                            Files.deleteIfExists(dir.path)
                         }
                     }
                 }
@@ -399,7 +464,7 @@ class LocalWorkspaceFileMaterializer internal constructor(
         }
     }
 
-    private fun createDirectoriesTrackingNew(dir: Path, createdDirs: MutableList<Path>) {
+    private fun createDirectoriesTrackingNew(dir: Path, createdDirs: MutableList<PinnedSegment>) {
         val toCreate = ArrayDeque<Path>()
         var current: Path? = dir
         while (current != null && !Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
@@ -408,8 +473,81 @@ class LocalWorkspaceFileMaterializer internal constructor(
         }
         for (missing in toCreate) {
             Files.createDirectory(missing)
-            createdDirs.add(missing)
+            createdDirs.add(PinnedSegment(path = missing, identity = identityOf(missing)))
         }
+    }
+
+    /**
+     * The typed refusal for a lost authority: a parent chain that is no longer the
+     * judged chain answers `SymlinkRejected` with role `destination-parent`, and a
+     * staging file that is no longer the staged file answers `IoFailure` against the
+     * destination. `null` keeps the authority the caller judged.
+     */
+    private fun authorityError(
+        parent: PinnedParent,
+        fileIdentity: Any?,
+        file: Path,
+        parentPath: Path,
+        destination: Path,
+    ): MaterializationError? = when {
+        !parent.isIntact() -> MaterializationError.SymlinkRejected(parentPath, "destination-parent")
+        !matchesIdentity(file, fileIdentity) -> MaterializationError.IoFailure(
+            destination,
+            "staged file changed during materialization",
+        )
+        else -> null
+    }
+
+    /**
+     * Deletes [file] by name only while [parent] is still the judged chain and the
+     * file still carries the identity captured when this materializer created it. A
+     * name that now leads elsewhere is left exactly as it is.
+     */
+    private fun deleteIfStillOurs(file: Path, identity: Any?, parent: PinnedParent) {
+        if (parent.isIntact() && matchesIdentity(file, identity)) {
+            Files.deleteIfExists(file)
+        }
+    }
+
+    /**
+     * Pins every existing segment of the chain from [workspaceRoot] down to [parent]
+     * by the identity the filesystem reports for it, so a later swap of any segment
+     * is visible even when the name still resolves.
+     */
+    private fun captureParent(workspaceRoot: Path, parent: Path): PinnedParent {
+        val root = workspaceRoot.normalize()
+        val target = parent.normalize()
+        val segments = mutableListOf(PinnedSegment(root, identityOf(root)))
+        if (target != root && target.startsWith(root)) {
+            var current = root
+            for (segment in root.relativize(target)) {
+                current = current.resolve(segment)
+                segments.add(PinnedSegment(current, identityOf(current)))
+            }
+        }
+        return PinnedParent(segments)
+    }
+
+    /**
+     * Whether [path] still carries [expected]. A filesystem that reports no identity
+     * degrades the check to existence without following links, which still refuses a
+     * swapped link but cannot tell two real directories apart.
+     */
+    private fun matchesIdentity(path: Path, expected: Any?): Boolean {
+        if (expected == null) {
+            return Files.exists(path, LinkOption.NOFOLLOW_LINKS)
+        }
+        return identityOf(path) == expected
+    }
+
+    /**
+     * The filesystem identity of [path] without following links; `null` when the
+     * store reports none or the path cannot be stated.
+     */
+    private fun identityOf(path: Path): Any? = try {
+        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
+    } catch (_: Exception) {
+        null
     }
 
     /**
@@ -417,7 +555,10 @@ class LocalWorkspaceFileMaterializer internal constructor(
      * through: every existing segment of the chain must still be a directory that
      * is not a symbolic link, and the parent's real path must still resolve inside
      * the workspace root. The preflight ran the same checks earlier; a parent
-     * swapped for a link in between is invisible to it and visible here.
+     * swapped for a link in between is invisible to it and visible here. The
+     * judgement speaks for the moment it runs: it does not hold the chain against a
+     * swap that lands during the write itself, so lasting authority during commit,
+     * rollback and cleanup comes from the pinned identities judged alongside it.
      */
     private fun revalidateDestinationParent(
         workspaceRoot: Path,
@@ -519,15 +660,55 @@ class LocalWorkspaceFileMaterializer internal constructor(
         }
     }
 
+    /**
+     * One directory of a destination parent chain with the identity captured when
+     * the chain was judged; a `null` identity means the store reported none.
+     */
+    private data class PinnedSegment(
+        val path: Path,
+        val identity: Any?,
+    )
+
+    /**
+     * The judged destination parent chain, root first. It stays the authority for
+     * every later operation by name only while [isIntact] holds.
+     */
+    private data class PinnedParent(
+        val segments: List<PinnedSegment>,
+    )
+
+    /**
+     * Whether every pinned segment is still the directory that was judged. A
+     * segment without a reported identity degrades to the no-follow directory
+     * judgement, which still refuses a swapped link.
+     */
+    private fun PinnedParent.isIntact(): Boolean = segments.all { segment ->
+        if (segment.identity == null) {
+            Files.isDirectory(segment.path, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(segment.path)
+        } else {
+            identityOf(segment.path) == segment.identity
+        }
+    }
+
     private data class StagedEntry(
         val planned: PlannedMaterializationEntry,
         val stagingFile: Path,
         val executableApplied: Boolean,
+        val parent: PinnedParent,
+        val stagingIdentity: Any?,
     )
 
     private data class BackupEntry(
         val original: Path,
         val backup: Path,
+        val parent: PinnedParent,
+        val backupIdentity: Any?,
+    )
+
+    private data class CommittedEntry(
+        val path: Path,
+        val parent: PinnedParent,
+        val identity: Any?,
     )
 
     private sealed interface StageResult {

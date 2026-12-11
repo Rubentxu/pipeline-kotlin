@@ -21,6 +21,7 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 class LocalWorkspaceFileMaterializerTest {
@@ -642,5 +643,191 @@ class LocalWorkspaceFileMaterializerTest {
             PosixFilePermissions.toString(Files.getPosixFilePermissions(ws.resolve("faithful.sh"))),
             "a 0711 source keeps its own execute pattern",
         )
+    }
+
+    @Test
+    fun `keeps foreign files untouched and its own staging file accounted when the parent is swapped during staging`() {
+        val ws = tempDir.resolve("ws")
+        val outside = tempDir.resolve("outside")
+        Files.createDirectories(outside)
+        val location = newLocation(ws)
+        Files.createDirectories(ws.resolve("sub"))
+        Files.writeString(outside.resolve("file.txt"), "foreign-sentinel")
+        val bytes = "payload-bytes".toByteArray()
+        val src = createSourceFile("file.txt", bytes)
+        val stagingNames = CopyOnWriteArrayList<String>()
+
+        val swappingMaterializer = LocalWorkspaceFileMaterializer(
+            stagingCopier = { source, stagingFile ->
+                Files.write(stagingFile, Files.readAllBytes(source))
+                val stagingName = stagingFile.fileName.toString()
+                stagingNames.add(stagingName)
+                // The parent is moved aside and its name linked outside; a
+                // same-named staging file is planted outside, so a cleanup that
+                // deletes by name would remove the foreign copy and leave the
+                // real staging file behind in the moved directory.
+                Files.move(ws.resolve("sub"), ws.resolve("sub-moved"))
+                Files.createSymbolicLink(ws.resolve("sub"), outside)
+                Files.writeString(outside.resolve(stagingName), "planted-foreign")
+            },
+            fileMover = { s, d -> Files.move(s, d, StandardCopyOption.REPLACE_EXISTING) },
+        )
+
+        val outcome = swappingMaterializer.materialize(
+            MaterializationRequest(location = location, files = listOf(descriptorFor(src, "sub/file.txt", bytes))),
+        )
+
+        assertTrue(outcome is MaterializationOutcome.Failed, "got $outcome")
+        assertTrue(
+            (outcome as MaterializationOutcome.Failed).error is MaterializationError.SymlinkRejected,
+            "got ${outcome.error}",
+        )
+        assertEquals("foreign-sentinel", Files.readString(outside.resolve("file.txt")))
+        val stagingName = stagingNames.single()
+        assertEquals(
+            "planted-foreign",
+            Files.readString(outside.resolve(stagingName)),
+            "cleanup must not delete the foreign staging copy through the swapped parent",
+        )
+        assertEquals(
+            "payload-bytes",
+            Files.readString(ws.resolve("sub-moved").resolve(stagingName)),
+            "the materializer's own staging file stays accounted in the moved directory",
+        )
+    }
+
+    @Test
+    fun `rollback deletes no foreign file when the parent is swapped after the first commit`() {
+        val ws = tempDir.resolve("ws")
+        val outside = tempDir.resolve("outside")
+        Files.createDirectories(outside)
+        val location = newLocation(ws)
+        val bytes1 = "first-new".toByteArray()
+        val bytes2 = "second-new".toByteArray()
+        val src1 = createSourceFile("a.txt", bytes1)
+        val src2 = createSourceFile("b.txt", bytes2)
+        val destA = ws.resolve("sub1/a.txt")
+        val destB = ws.resolve("sub2/b.txt")
+
+        val swappingMaterializer = LocalWorkspaceFileMaterializer(
+            stagingCopier = { s, d -> Files.write(d, Files.readAllBytes(s)) },
+            fileMover = { s, d ->
+                if (d == destB) {
+                    throw IOException("Simulated I/O error on second file commit")
+                }
+                Files.move(s, d, StandardCopyOption.REPLACE_EXISTING)
+                if (d == destA) {
+                    // After the first commit the parent is moved aside and linked
+                    // outside, with a foreign sentinel under the committed name.
+                    // A rollback that deletes by name removes the sentinel.
+                    Files.move(ws.resolve("sub1"), ws.resolve("sub1-moved"))
+                    Files.createSymbolicLink(ws.resolve("sub1"), outside)
+                    Files.writeString(outside.resolve("a.txt"), "foreign-sentinel")
+                }
+            },
+        )
+
+        val outcome = swappingMaterializer.materialize(
+            MaterializationRequest(
+                location = location,
+                files = listOf(
+                    descriptorFor(src1, "sub1/a.txt", bytes1),
+                    descriptorFor(src2, "sub2/b.txt", bytes2),
+                ),
+            ),
+        )
+
+        assertTrue(outcome is MaterializationOutcome.Failed, "got $outcome")
+        assertTrue(
+            (outcome as MaterializationOutcome.Failed).error is MaterializationError.IoFailure,
+            "got ${outcome.error}",
+        )
+        assertEquals(
+            "foreign-sentinel",
+            Files.readString(outside.resolve("a.txt")),
+            "rollback must not delete the foreign file behind the swapped parent",
+        )
+        assertEquals(
+            "first-new",
+            Files.readString(ws.resolve("sub1-moved/a.txt")),
+            "the committed file stays accounted in the moved directory",
+        )
+        assertFalse(Files.exists(destB))
+        assertNoTempArtifacts(ws)
+    }
+
+    @Test
+    fun `rollback restores no foreign file when the parent is swapped after an overwrite commit`() {
+        val ws = tempDir.resolve("ws")
+        val outside = tempDir.resolve("outside")
+        Files.createDirectories(outside)
+        val location = newLocation(ws)
+        Files.createDirectories(ws.resolve("sub1"))
+        Files.writeString(ws.resolve("sub1/a.txt"), "original")
+        val bytes1 = "first-new".toByteArray()
+        val bytes2 = "second-new".toByteArray()
+        val src1 = createSourceFile("a.txt", bytes1)
+        val src2 = createSourceFile("b.txt", bytes2)
+        val destA = ws.resolve("sub1/a.txt")
+        val destB = ws.resolve("sub2/b.txt")
+        val backupNames = CopyOnWriteArrayList<String>()
+
+        val swappingMaterializer = LocalWorkspaceFileMaterializer(
+            stagingCopier = { s, d -> Files.write(d, Files.readAllBytes(s)) },
+            fileMover = { s, d ->
+                if (d.fileName.toString().startsWith(".pipelinek-bak-")) {
+                    backupNames.add(d.fileName.toString())
+                }
+                if (d == destB) {
+                    throw IOException("Simulated I/O error on second file commit")
+                }
+                Files.move(s, d, StandardCopyOption.REPLACE_EXISTING)
+                if (d == destA && s.fileName.toString().startsWith(".pipelinek-stage-")) {
+                    // After the overwrite commit the parent is moved aside and
+                    // linked outside; foreign files are planted under both the
+                    // destination and the captured backup name. A rollback that
+                    // restores by name would move the planted backup over the
+                    // foreign destination.
+                    Files.move(ws.resolve("sub1"), ws.resolve("sub1-moved"))
+                    Files.createSymbolicLink(ws.resolve("sub1"), outside)
+                    Files.writeString(outside.resolve("a.txt"), "foreign-sentinel")
+                    Files.writeString(outside.resolve(backupNames.single()), "foreign-backup")
+                }
+            },
+        )
+
+        val outcome = swappingMaterializer.materialize(
+            MaterializationRequest(
+                location = location,
+                files = listOf(
+                    descriptorFor(src1, "sub1/a.txt", bytes1),
+                    descriptorFor(src2, "sub2/b.txt", bytes2),
+                ),
+                policy = MaterializationPolicy(collisionPolicy = CollisionPolicy.OVERWRITE),
+            ),
+        )
+
+        assertTrue(outcome is MaterializationOutcome.Failed, "got $outcome")
+        assertEquals(
+            "foreign-sentinel",
+            Files.readString(outside.resolve("a.txt")),
+            "rollback must not restore over the foreign file behind the swapped parent",
+        )
+        assertEquals(
+            "foreign-backup",
+            Files.readString(outside.resolve(backupNames.single())),
+            "rollback must not move the foreign backup copy",
+        )
+        assertEquals(
+            "first-new",
+            Files.readString(ws.resolve("sub1-moved/a.txt")),
+            "the committed overwrite stays accounted in the moved directory",
+        )
+        assertEquals(
+            "original",
+            Files.readString(ws.resolve("sub1-moved").resolve(backupNames.single())),
+            "the real backup stays accounted in the moved directory",
+        )
+        assertFalse(Files.exists(destB))
     }
 }

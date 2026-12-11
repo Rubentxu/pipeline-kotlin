@@ -603,4 +603,44 @@ class LocalWorkspaceFileMaterializerTest {
             PosixFilePermissions.toString(Files.getPosixFilePermissions(ws.resolve("plain.txt"))),
         )
     }
+
+    @Test
+    fun `grants the authorized execute bits when the source carried none`() {
+        val ws = tempDir.resolve("ws")
+        val location = newLocation(ws)
+        val toolBytes = "#!/bin/sh\necho ok\n".toByteArray()
+        // A remotely downloaded source arrives 0644: the missing execute bits are
+        // a transport artifact, so the descriptor and the policy are the authority.
+        val transported = createSourceFile("transported.sh", toolBytes).also {
+            Files.setPosixFilePermissions(it, PosixFilePermissions.fromString("rw-r--r--"))
+        }
+        val faithful = createSourceFile("faithful.sh", toolBytes).also {
+            Files.setPosixFilePermissions(it, PosixFilePermissions.fromString("rwx--x--x"))
+        }
+
+        val outcome = materializer.materialize(
+            MaterializationRequest(
+                location = location,
+                files = listOf(
+                    descriptorFor(transported, "transported.sh", toolBytes, executable = true),
+                    descriptorFor(faithful, "faithful.sh", toolBytes, executable = true),
+                ),
+                policy = MaterializationPolicy(executablePolicy = ExecutablePermissionPolicy.ALLOW_AUTHORIZED),
+            ),
+        )
+
+        assertTrue(outcome is MaterializationOutcome.Materialized, "got $outcome")
+        assertEquals(
+            "rwxr-xr-x",
+            PosixFilePermissions.toString(Files.getPosixFilePermissions(ws.resolve("transported.sh"))),
+            "a 0644 source with an authorized execute request restores 0755",
+        )
+        assertTrue(Files.isExecutable(ws.resolve("transported.sh")))
+        assertTrue((outcome as MaterializationOutcome.Materialized).files.first().executable)
+        assertEquals(
+            "rwx--x--x",
+            PosixFilePermissions.toString(Files.getPosixFilePermissions(ws.resolve("faithful.sh"))),
+            "a 0711 source keeps its own execute pattern",
+        )
+    }
 }

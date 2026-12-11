@@ -294,7 +294,7 @@ class ShellLaunchOwnershipTest {
             observePid(newSessionPidFile, "new-session", observed, TimeUnit.SECONDS.toMillis(10))
             observePid(scriptPidFile, "script", observed, TimeUnit.SECONDS.toMillis(10))
             awaitAppears(wrapperPidFile, TimeUnit.SECONDS.toMillis(10))
-            statOf(controlPid)?.let { observed["control"] = it }
+            statOf(controlPid)?.let { controlStat -> observed["control"] = controlStat }
             controlAliveAtFailure.set(isAlive(controlPid))
             wrapperGoneAtFailure.set(awaitProcessGone(wrapperPidFile, TimeUnit.SECONDS.toMillis(10)))
             error("the sink preparation failed")

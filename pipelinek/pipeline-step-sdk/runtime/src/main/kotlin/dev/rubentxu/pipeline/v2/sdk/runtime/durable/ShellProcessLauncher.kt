@@ -5,6 +5,8 @@ import java.io.File
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.util.concurrent.TimeUnit
 
 /**
  * Where one of the child's two output descriptors goes.
@@ -110,6 +112,12 @@ internal class ShellProcessLauncher(
      *   until a reader appears. It returns the descriptors the runtime holds open until the child
      *   has finished.
      * @return The launch.
+     *
+     * A child that has started is owned by this call until the launch is returned: when
+     * preparing the child's byte channels fails after the start, the child is ended and
+     * waited for before the refusal is thrown, so a failed launch never leaves a process
+     * running without an owner. Fallback destinations for channels nobody supplied are
+     * opened before the child starts, so opening one cannot fail after the start.
      */
     fun launch(
         controlDir: Path,
@@ -186,11 +194,36 @@ internal class ShellProcessLauncher(
         // failure: the two are different facts and the caller reads them differently.
         val warmup = if (agentOwns) attachRendezvous(protocol) else emptyList()
 
+        // The fallback destinations are opened BEFORE the child starts. Opening one is file
+        // work that can fail, and it must fail while there is no child yet: a failure here
+        // closes what was opened and the warm-up descriptors, and refuses the launch with
+        // no process to account for. A destination the caller supplied needs no preparation
+        // and is taken as it is.
+        val openedFallbacks = mutableListOf<ProcessOutputSink>()
+        val preparedFallbacks = try {
+            prepareFallbackSinks(
+                captureStdout = request.captureStdout,
+                pumpedThroughJvm = pumpedThroughJvm,
+                pumpedViaAgent = config.pumpedViaAgent,
+                channelSinks = channelSinks,
+                fallbackLogFile = logFile,
+                opened = openedFallbacks,
+            )
+        } catch (e: Exception) {
+            closeLaunchResources(openedFallbacks, warmup)
+            throw IllegalStateException(launchRefusalMessage(opId), e)
+        } catch (t: Throwable) {
+            closeLaunchResources(openedFallbacks, warmup)
+            throw t
+        }
+
+        var process: Process? = null
         return try {
             builder.redirectOutput(redirectFor(plan.stdout))
             builder.redirectError(redirectFor(plan.stderr))
 
-            val process = builder.start()
+            val started = builder.start()
+            process = started
 
             // Drain the redirected streams through the redactor into the composed sinks on daemon
             // pumps. Redaction happens BEFORE persistence: at any instant the durable authority
@@ -204,10 +237,11 @@ internal class ShellProcessLauncher(
                 // threads: the agent JVM owns the FIFO read ends and is the single durable
                 // authority for the transcript.
                 val (startedPumps, startedSinks) = startTranscriptPumps(
-                    process = process,
+                    process = started,
                     captureStdout = request.captureStdout,
                     transcriptRedactor = transcriptRedactor,
                     channelSinks = channelSinks,
+                    preparedFallbacks = preparedFallbacks,
                     fallbackLogFile = logFile,
                 )
                 transcriptPumps = startedPumps
@@ -215,19 +249,28 @@ internal class ShellProcessLauncher(
             }
 
             LaunchedShell(
-                handle = process.toHandle(),
-                exitCode = ShellExitCode { process.exitCodeOrNull() },
+                handle = started.toHandle(),
+                exitCode = ShellExitCode { started.exitCodeOrNull() },
                 transcriptPumps = transcriptPumps,
                 transcriptSinks = transcriptSinks,
                 agentWarmup = warmup,
             )
         } catch (e: Exception) {
+            // Everything that runs after the child starts runs while this call still owns the
+            // child, because the caller receives the handle only inside the returned launch.
+            // A failure in that window ends and waits for the child before the refusal is
+            // thrown: ending it is also what releases the pumps, whose reads end at EOF.
             // The agent's FIFOs were opened BEFORE the child started, and their warm-up descriptors
             // are the only writers on them. If the child never started, nobody else will close
             // them: the caller never receives a launch, so it cannot close them either, and the
             // agent would wait for an EOF that never comes.
-            warmup.forEach { runCatching { it.close() } }
+            process?.let { terminateStartedChild(it) }
+            closeLaunchResources(preparedFallbacks.values, warmup)
             throw IllegalStateException(launchRefusalMessage(opId), e)
+        } catch (t: Throwable) {
+            process?.let { terminateStartedChild(it) }
+            closeLaunchResources(preparedFallbacks.values, warmup)
+            throw t
         }
     }
 
@@ -303,72 +346,191 @@ internal class ShellProcessLauncher(
         captureStdout: Boolean,
         transcriptRedactor: ((InputStream) -> InputStream)?,
         channelSinks: Map<ProcessOutputChannel, ProcessOutputSink>,
+        preparedFallbacks: Map<ProcessOutputChannel, ProcessOutputSink>,
         fallbackLogFile: Path,
     ): Pair<List<TranscriptPumpView>, List<ProcessOutputSink>> {
-        val pumpedChannels: Map<ProcessOutputChannel, InputStream> =
-            if (captureStdout) {
-                mapOf(ProcessOutputChannel.STDERR to process.errorStream)
-            } else {
-                mapOf(
-                    ProcessOutputChannel.STDOUT to process.inputStream,
-                    ProcessOutputChannel.STDERR to process.errorStream,
-                )
+        val streams: Map<ProcessOutputChannel, InputStream> = pumpedChannels(captureStdout)
+            .associateWith { channel ->
+                if (channel == ProcessOutputChannel.STDOUT) process.inputStream else process.errorStream
             }
 
         val pumps = mutableListOf<TranscriptPumpView>()
         val sinks = mutableListOf<ProcessOutputSink>()
 
-        for ((channel, raw) in pumpedChannels) {
-            val redacted = transcriptRedactor?.invoke(raw) ?: raw
-            val target: ProcessOutputSink = channelSinks[channel]
-                ?: StreamProcessOutputSink(
-                    java.io.BufferedOutputStream(
-                        Files.newOutputStream(fallbackLogFile, java.nio.file.StandardOpenOption.APPEND),
-                    ),
-                )
-            val guarded = GuardedProcessOutputSink(target)
-            // The flag is the pump's attention. A pump that is writing to the output plane is
-            // WORKING, even while the write is slow; a pump that is waiting for the child is
-            // waiting for bytes nobody is going to write. That difference is what the drain reads,
-            // and it is the difference between a verdict about the child and a verdict about the
-            // machine.
-            val waitingForInput = java.util.concurrent.atomic.AtomicBoolean(true)
-            val pump = Thread {
-                val window = ByteArray(TRANSCRIPT_LIVE_WINDOW_BYTES)
-                try {
-                    while (true) {
-                        // The pump's read sizing: read directly from the redacting stream with the
-                        // whole window, and let it block until at least one byte is available, then
-                        // return as many as the source can give. The loop only ever consults
-                        // `redacted.read`, which is the canonical "have at least one byte or block"
-                        // primitive the `RedactingInputStream` already implements.
-                        waitingForInput.set(true)
-                        val n = redacted.read(window, 0, window.size)
-                        if (n < 0) break
-                        waitingForInput.set(false)
-                        guarded.write(window, 0, n)
-                    }
-                } catch (t: Throwable) {
-                    guarded.recordPumpFailure("read", t)
-                } finally {
+        try {
+            for ((channel, raw) in streams) {
+                val redacted = transcriptRedactor?.invoke(raw) ?: raw
+                val target: ProcessOutputSink = channelSinks[channel]
+                    ?: preparedFallbacks[channel]
+                    ?: StreamProcessOutputSink(
+                        java.io.BufferedOutputStream(
+                            Files.newOutputStream(
+                                fallbackLogFile,
+                                StandardOpenOption.CREATE,
+                                StandardOpenOption.WRITE,
+                                StandardOpenOption.APPEND,
+                            ),
+                        ),
+                    )
+                val guarded = GuardedProcessOutputSink(target)
+                // The flag is the pump's attention. A pump that is writing to the output plane is
+                // WORKING, even while the write is slow; a pump that is waiting for the child is
+                // waiting for bytes nobody is going to write. That difference is what the drain reads,
+                // and it is the difference between a verdict about the child and a verdict about the
+                // machine.
+                val waitingForInput = java.util.concurrent.atomic.AtomicBoolean(true)
+                val pump = Thread {
+                    val window = ByteArray(TRANSCRIPT_LIVE_WINDOW_BYTES)
                     try {
-                        redacted.close()
+                        while (true) {
+                            // The pump's read sizing: read directly from the redacting stream with the
+                            // whole window, and let it block until at least one byte is available, then
+                            // return as many as the source can give. The loop only ever consults
+                            // `redacted.read`, which is the canonical "have at least one byte or block"
+                            // primitive the `RedactingInputStream` already implements.
+                            waitingForInput.set(true)
+                            val n = redacted.read(window, 0, window.size)
+                            if (n < 0) break
+                            waitingForInput.set(false)
+                            guarded.write(window, 0, n)
+                        }
                     } catch (t: Throwable) {
-                        guarded.recordPumpFailure("redaction-close", t)
+                        guarded.recordPumpFailure("read", t)
+                    } finally {
+                        try {
+                            redacted.close()
+                        } catch (t: Throwable) {
+                            guarded.recordPumpFailure("redaction-close", t)
+                        }
+                        guarded.close()
                     }
-                    guarded.close()
                 }
+                pump.isDaemon = true
+                pump.name = "durable-sh-transcript-pump-$opId-${channel.name.lowercase()}"
+                pump.start()
+                pumps += ThreadTranscriptPump(pump, waitingForInput)
+                sinks += guarded
             }
-            pump.isDaemon = true
-            pump.name = "durable-sh-transcript-pump-$opId-${channel.name.lowercase()}"
-            pump.start()
-            pumps += ThreadTranscriptPump(pump, waitingForInput)
-            sinks += guarded
+        } catch (t: Throwable) {
+            // A channel that fails after an earlier channel's pump started must not leave
+            // that pump writing into a sink nobody retained: the sinks started so far are
+            // closed here, and the caller ends the child, whose EOF ends the pumps.
+            sinks.forEach { sink -> runCatching { sink.close() } }
+            throw t
         }
         return pumps to sinks
     }
 
+    /** The channels a pump is started for: only the piped stderr when stdout is captured. */
+    private fun pumpedChannels(captureStdout: Boolean): List<ProcessOutputChannel> =
+        if (captureStdout) {
+            listOf(ProcessOutputChannel.STDERR)
+        } else {
+            listOf(ProcessOutputChannel.STDOUT, ProcessOutputChannel.STDERR)
+        }
+
+    /**
+     * Opens the fallback destination of every pumped channel that has none, creating the
+     * transcript file it writes to.
+     *
+     * Each opened sink is recorded in [opened] as it is created, so a caller whose
+     * preparation fails part-way closes exactly the destinations this call opened and
+     * nothing it was handed. Destinations the caller supplied are returned untouched: the
+     * caller keeps owning them, on failure as on success.
+     */
+    private fun prepareFallbackSinks(
+        captureStdout: Boolean,
+        pumpedThroughJvm: Boolean,
+        pumpedViaAgent: Boolean,
+        channelSinks: Map<ProcessOutputChannel, ProcessOutputSink>,
+        fallbackLogFile: Path,
+        opened: MutableList<ProcessOutputSink>,
+    ): Map<ProcessOutputChannel, ProcessOutputSink> {
+        if (!pumpedThroughJvm || pumpedViaAgent) return emptyMap()
+        val prepared = mutableMapOf<ProcessOutputChannel, ProcessOutputSink>()
+        for (channel in pumpedChannels(captureStdout)) {
+            if (channelSinks[channel] != null) continue
+            val sink = StreamProcessOutputSink(
+                java.io.BufferedOutputStream(
+                    Files.newOutputStream(
+                        fallbackLogFile,
+                        StandardOpenOption.CREATE,
+                        StandardOpenOption.WRITE,
+                        StandardOpenOption.APPEND,
+                    ),
+                ),
+            )
+            opened += sink
+            prepared[channel] = sink
+        }
+        return prepared
+    }
+
+    /**
+     * Ends a child this launch started but will not return, and waits for it, bounded.
+     *
+     * The child leads its own session, so the session is the unit of termination: a signal
+     * to the session reaches the wrapper and whatever it started. The tree fallback covers
+     * a host where the session signal cannot be delivered. Every wait is bounded, and a
+     * cleanup failure never replaces the launch refusal that caused the cleanup: the
+     * refusal is the verdict, and the child's fate is a fact about the teardown.
+     */
+    private fun terminateStartedChild(process: Process) {
+        try {
+            if (process.isAlive) {
+                runCatching {
+                    ProcessBuilder("kill", "-KILL", "-${process.pid()}")
+                        .start()
+                        .waitFor(LAUNCH_CLEANUP_WAIT_MILLIS, TimeUnit.MILLISECONDS)
+                }
+            }
+            if (process.isAlive) {
+                runCatching {
+                    process.toHandle().descendants().forEach { it.destroyForcibly() }
+                }
+                process.destroyForcibly()
+            }
+            awaitStartedChild(process)
+            if (process.isAlive) {
+                process.destroyForcibly()
+                awaitStartedChild(process)
+            }
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (_: Throwable) {
+            // Deliberate: the failure that caused the teardown is the one that is reported.
+        } finally {
+            runCatching { process.inputStream.close() }
+            runCatching { process.errorStream.close() }
+        }
+    }
+
+    /** Waits, bounded, for a started child that was told to die to be gone. */
+    private fun awaitStartedChild(process: Process) {
+        process.waitFor(LAUNCH_CLEANUP_WAIT_MILLIS, TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * Closes what a failed launch opened, each resource on its own.
+     *
+     * One resource that refuses to close does not keep the others open, and no close
+     * failure replaces the refusal that caused the cleanup.
+     */
+    private fun closeLaunchResources(fallbacks: Collection<ProcessOutputSink>, warmup: List<Closeable>) {
+        fallbacks.forEach { sink -> runCatching { sink.close() } }
+        warmup.forEach { descriptor -> runCatching { descriptor.close() } }
+    }
+
     internal companion object {
+
+        /**
+         * How long a launch that ends its started child waits for that child to be gone.
+         *
+         * The wait is bounded so a child that does not die cannot hold the refusal hostage:
+         * the refusal is thrown when the bound expires, and the child's fate is measured by
+         * whoever observes the teardown, not promised by the wait.
+         */
+        const val LAUNCH_CLEANUP_WAIT_MILLIS: Long = 5_000L
 
         /**
          * The argv of the durable child: [setsid], [bash] and the wrapper's path.

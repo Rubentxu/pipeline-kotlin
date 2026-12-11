@@ -170,6 +170,7 @@ fun StageScope.publishJUnitReports(
  *   form holds: a blank pattern, format, version or media type, a negative [expectedCount],
  *   or a non-positive [maxReportBytes].
  */
+@Suppress("LongParameterList") // The whole parameter list mirrors the stage-level form by design.
 fun StepBodyScope.publishJUnitReports(
     artifacts: String,
     reportFormat: String = JUnitPublicationPayload.JUNIT_XML,
@@ -187,6 +188,7 @@ fun StepBodyScope.publishJUnitReports(
     )
 }
 
+@Suppress("LongParameterList") // Carries exactly the payload authority's parameters, forwarded whole.
 private fun StepEmitter<*>.declareJUnitPublication(
     artifacts: String,
     reportFormat: String,

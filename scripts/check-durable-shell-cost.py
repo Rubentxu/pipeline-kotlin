@@ -111,6 +111,9 @@ CENSUS: dict[tuple[str, str, str], list[tuple[str, str]]] = {
     (f"{SDK}/ShellProcessLauncher.kt", "launch", "create"): [
         (PURPOSE_CHILD, "the execution's own child: the wrapper, and the handle the launch keeps IS the wrapper"),
     ],
+    (f"{SDK}/ShellProcessLauncher.kt", "terminateStartedChild", "create"): [
+        (PURPOSE_SIGNAL, "the KILL to the session of a child a failed launch started and will not return: the launch owns the child until it hands it over, so ending it when the preparation fails after the start is the launch's own teardown, not a probe"),
+    ],
     (f"{SDK}/ProcessRendezvousHost.kt", "materialiseFifos", "create"): [
         (PURPOSE_PROTOCOL, "the protocol's own FIFOs: named files of the durable format"),
     ],

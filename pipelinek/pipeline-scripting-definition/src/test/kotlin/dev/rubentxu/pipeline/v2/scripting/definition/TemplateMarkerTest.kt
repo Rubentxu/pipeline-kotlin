@@ -2,8 +2,11 @@ package dev.rubentxu.pipeline.v2.scripting.definition
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import kotlin.script.experimental.annotations.KotlinScript
+import kotlin.script.experimental.api.ScriptCompilationConfiguration
+import kotlin.script.experimental.api.defaultImports
 
 /**
  * An IDE finds the definition of a `.pipeline.kts` by its template marker, and nothing else.
@@ -31,5 +34,17 @@ class TemplateMarkerTest {
         assertNotNull(annotation, "the class the marker names is not a @KotlinScript definition: ${named.name}")
         assertEquals("pipeline.kts", annotation.fileExtension)
         assertEquals(PipelineScriptCompilationConfiguration::class, annotation.compilationConfiguration)
+    }
+
+    @Test
+    fun `the script sees the declared JUnit publication without importing it by hand`() {
+        // A .pipeline.kts resolves only what the definition imports: an operation the
+        // catalogue offers but this list does not name is an unresolved reference in
+        // every script, however well the step itself is built.
+        val imports = PipelineScriptCompilationConfiguration[ScriptCompilationConfiguration.defaultImports].orEmpty()
+        assertTrue(
+            "dev.rubentxu.pipeline.v2.dsl.publishJUnitReports" in imports,
+            "the definition does not import publishJUnitReports, so no script can call it: $imports",
+        )
     }
 }

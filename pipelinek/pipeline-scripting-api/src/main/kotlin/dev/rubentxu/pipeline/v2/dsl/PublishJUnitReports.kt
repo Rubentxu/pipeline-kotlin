@@ -114,9 +114,10 @@ object JUnitPublicationPayload {
  * The declaration rules are declared-only: [expectedCount] and [expectedGroup] take effect
  * solely when the author states them, and no Jenkins-style build policy is forced.
  *
- * A body scope is a stage scope in this DSL ([StepBodyScope] extends [StageScope]), so this one
- * façade is the same declaration at stage level and inside `steps { }`, `dir { }` or any other
- * body — one payload authority, not two.
+ * The façade is offered at stage level and inside a body ([StepBodyScope] form), and both
+ * forms delegate to the same payload authority in [JUnitPublicationPayload] — one declaration,
+ * not two. The body form exists because a body of steps is written against the body contract,
+ * and an extension on the stage scope alone does not resolve there.
  *
  * @param artifacts the Ant-style pattern declaring which workspace files are the reports.
  * @param reportFormat the format kind the reports claim to carry.
@@ -140,6 +141,62 @@ fun StageScope.publishJUnitReports(
     expectedGroup: String? = null,
     archiveName: String? = null,
     maxReportBytes: Long = JUnitPublicationPayload.DEFAULT_MAX_REPORT_BYTES,
+) {
+    declareJUnitPublication(
+        artifacts, reportFormat, formatVersion, mediaType,
+        required, expectedCount, expectedGroup, archiveName, maxReportBytes,
+    )
+}
+
+/**
+ * Declares the explicit publication of the JUnit reports a pattern selects, inside a body of
+ * steps.
+ *
+ * The same declaration the stage-level form makes, with the same parameters and values by
+ * default: a body is written against [StepBodyScope], so the publication is declared through
+ * this form inside `steps { }`, `dir { }` and any other body. Both forms delegate to the same
+ * payload authority in [JUnitPublicationPayload].
+ *
+ * @param artifacts the Ant-style pattern declaring which workspace files are the reports.
+ * @param reportFormat the format kind the reports claim to carry.
+ * @param formatVersion the version of that format.
+ * @param mediaType the transport media type, apart from the report semantics.
+ * @param required whether a no-match fails the step (default true).
+ * @param expectedCount the number of reports the publication must find, when declared.
+ * @param expectedGroup the report group label, when declared.
+ * @param archiveName the logical name the archive is published with, when declared.
+ * @param maxReportBytes the hard cap on the size of a report the parser will read.
+ * @throws IllegalArgumentException when the declaration breaks the input law the stage-level
+ *   form holds: a blank pattern, format, version or media type, a negative [expectedCount],
+ *   or a non-positive [maxReportBytes].
+ */
+fun StepBodyScope.publishJUnitReports(
+    artifacts: String,
+    reportFormat: String = JUnitPublicationPayload.JUNIT_XML,
+    formatVersion: String = JUnitPublicationPayload.JUNIT_XML_VERSION,
+    mediaType: String = JUnitPublicationPayload.JUNIT_XML_MEDIA_TYPE,
+    required: Boolean = true,
+    expectedCount: Int? = null,
+    expectedGroup: String? = null,
+    archiveName: String? = null,
+    maxReportBytes: Long = JUnitPublicationPayload.DEFAULT_MAX_REPORT_BYTES,
+) {
+    declareJUnitPublication(
+        artifacts, reportFormat, formatVersion, mediaType,
+        required, expectedCount, expectedGroup, archiveName, maxReportBytes,
+    )
+}
+
+private fun StepEmitter<*>.declareJUnitPublication(
+    artifacts: String,
+    reportFormat: String,
+    formatVersion: String,
+    mediaType: String,
+    required: Boolean,
+    expectedCount: Int?,
+    expectedGroup: String?,
+    archiveName: String?,
+    maxReportBytes: Long,
 ) {
     registryStep(
         stepKey = JUnitPublicationPayload.STEP_KEY,

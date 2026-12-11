@@ -379,19 +379,21 @@ class LocalWorkspaceFileMaterializer internal constructor(
                 }
                 if (Files.exists(dest, LinkOption.NOFOLLOW_LINKS)) {
                     val backup = Files.createTempFile(dest.parent, ".pipelinek-bak-", ".tmp")
-                    val backupIdentity = identityOf(backup)
+                    val emptyBackupIdentity = identityOf(backup)
                     try {
                         fileMover.move(dest, backup)
                     } catch (e: IOException) {
-                        runCatching { deleteIfStillOurs(backup, backupIdentity, item.parent) }
+                        runCatching { deleteIfStillOurs(backup, emptyBackupIdentity, item.parent) }
                         throw e
                     }
+                    // The move replaced the empty temp name with the destination
+                    // file, so the backup identity is the one the name carries now.
                     backups.add(
                         BackupEntry(
                             original = dest,
                             backup = backup,
                             parent = item.parent,
-                            backupIdentity = backupIdentity,
+                            backupIdentity = identityOf(backup),
                         ),
                     )
                     fileMover.move(item.stagingFile, dest)

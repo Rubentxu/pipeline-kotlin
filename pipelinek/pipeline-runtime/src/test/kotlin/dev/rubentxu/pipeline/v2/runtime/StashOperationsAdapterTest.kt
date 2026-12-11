@@ -3,7 +3,10 @@ package dev.rubentxu.pipeline.v2.runtime
 import dev.rubentxu.pipeline.v2.domain.FailureKind
 import dev.rubentxu.pipeline.v2.domain.workspace.ExecutionLocation
 import dev.rubentxu.pipeline.v2.domain.workspace.WorkspaceLease
+import dev.rubentxu.pipeline.v2.events.DomainEvent
+import dev.rubentxu.pipeline.v2.events.EventSink
 import dev.rubentxu.pipeline.v2.events.NullEventSink
+import dev.rubentxu.pipeline.v2.events.StashCreated
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -32,6 +35,12 @@ import java.nio.file.Path
  *   runs in one directory — on a volume that folds case, the same identity in
  *   upper case and in lower case
  *   are the same directory.
+ * - A failure to announce a stash whose reference already moved leaves the
+ *   published generation in place and consumable: the announcement only tells
+ *   the run what the store already holds, so its failure is declared without
+ *   taking back what the commit published. A failure before the reference
+ *   moves takes back only the preparation and leaves the last valid stash
+ *   exactly as it was.
  *
  * The fixture reaches the workspace through a symbolic link because that is the
  * shape that separates the two coordinate systems a path can be compared in:
@@ -55,17 +64,45 @@ class StashOperationsAdapterTest {
         return link.resolve("ws") to real.resolve("ws")
     }
 
-    private fun adapter(workspace: Path, controlRoot: Path, runId: String = "run-1") =
+    private fun adapter(
+        workspace: Path,
+        controlRoot: Path,
+        runId: String = "run-1",
+        sink: EventSink = NullEventSink,
+    ) =
         StashOperationsAdapter(
             runIdString = runId,
             stageIdentity = StageIdentity(name = "stage-a", index = 0),
             controlDirRoot = controlRoot,
-            eventSink = NullEventSink,
+            eventSink = sink,
             executionLocation = ExecutionLocation(
                 workspace = WorkspaceLease.Managed(workspace),
                 cwd = workspace,
             ),
         )
+
+    /** A sink that refuses the appends its predicate names and records the rest. */
+    private class FailingSink(private val refuse: (DomainEvent) -> Boolean) : EventSink {
+        val appended = mutableListOf<DomainEvent>()
+
+        override fun append(event: DomainEvent) {
+            if (refuse(event)) {
+                throw IllegalStateException("sink unavailable for ${event.kind}")
+            }
+            appended.add(event)
+        }
+
+        override fun eventsFor(runId: String): Sequence<DomainEvent> = appended.asSequence()
+    }
+
+    private fun stashNameDir(controlRoot: Path): Path =
+        controlRoot.resolve("stashes/run-1/files")
+
+    private fun writeWorkspaceFile(workspace: Path, rel: String, content: String) {
+        val target = workspace.resolve(rel)
+        Files.createDirectories(target.parent)
+        Files.writeString(target, content)
+    }
 
     @Test
     fun `restores a destination that does not exist yet inside a workspace reached through a link`() {
@@ -179,6 +216,147 @@ class StashOperationsAdapterTest {
         assertFalse(
             Files.exists(workspace.resolve("payload.txt")),
             "a refused identity must not restore a byte",
+        )
+    }
+
+    @Test
+    fun `keeps the published generation consumable when announcing it fails`() {
+        val workspace = tempDir.resolve("ws")
+        Files.createDirectories(workspace)
+        val controlRoot = tempDir.resolve("control")
+        Files.createDirectories(controlRoot)
+        writeWorkspaceFile(workspace, "src/payload.txt", "contenido")
+
+        // The sink refuses exactly the announcement append, after the reference
+        // has already moved to the new generation.
+        val sink = FailingSink { event -> event is StashCreated }
+        val result = adapter(workspace, controlRoot, sink = sink)
+            .stash(StashInput(name = "files", includes = "src/**"))
+
+        val failure = assertInstanceOf(StashFailed::class.java, result)
+        assertEquals(FailureKind.INFRASTRUCTURE, failure.failureKind)
+        assertTrue(
+            failure.message.contains("was published and remains consumable, but announcing it failed"),
+            "the refusal must diagnose the announcement apart from the capture, was: ${failure.message}",
+        )
+
+        val nameDir = stashNameDir(controlRoot)
+        assertEquals(
+            "gen-1",
+            Files.readString(nameDir.resolve("CURRENT")).trim(),
+            "the reference must keep naming the published generation",
+        )
+        assertEquals(
+            "contenido",
+            Files.readString(nameDir.resolve("gen-1/snapshot/src/payload.txt")),
+            "the published bytes must survive the failed announcement",
+        )
+        assertTrue(
+            Files.exists(nameDir.resolve("gen-1/MANIFEST.json")),
+            "the published generation must keep its manifest",
+        )
+
+        val announced = sink.appended.filterIsInstance<dev.rubentxu.pipeline.v2.events.StashFailed>()
+        assertEquals(1, announced.size, "the announcement failure must be declared as its own event")
+        assertTrue(
+            announced.single().reason.contains("announcing it failed"),
+            "the declared event must carry the announcement diagnosis, was: ${announced.single().reason}",
+        )
+        assertTrue(
+            sink.appended.none { it is StashCreated },
+            "no creation event may be recorded for the refused announcement",
+        )
+
+        Files.delete(workspace.resolve("src/payload.txt"))
+        val restored = adapter(workspace, controlRoot)
+            .unstash(UnstashInput(name = "files"))
+        assertInstanceOf(StashRestoredResult::class.java, restored)
+        assertEquals(
+            "contenido",
+            Files.readString(workspace.resolve("src/payload.txt")),
+            "the normal reader must still consume the published generation",
+        )
+    }
+
+    @Test
+    fun `declares the announcement failure as a typed result when every append fails`() {
+        val workspace = tempDir.resolve("ws")
+        Files.createDirectories(workspace)
+        val controlRoot = tempDir.resolve("control")
+        Files.createDirectories(controlRoot)
+        writeWorkspaceFile(workspace, "src/payload.txt", "contenido")
+
+        val sink = FailingSink { true }
+        val result = adapter(workspace, controlRoot, sink = sink)
+            .stash(StashInput(name = "files", includes = "src/**"))
+
+        val failure = assertInstanceOf(StashFailed::class.java, result)
+        assertEquals(FailureKind.INFRASTRUCTURE, failure.failureKind)
+        assertTrue(
+            failure.message.contains("was published and remains consumable, but announcing it failed"),
+            "the refusal must diagnose the announcement apart from the capture, was: ${failure.message}",
+        )
+        assertEquals(
+            "gen-1",
+            Files.readString(stashNameDir(controlRoot).resolve("CURRENT")).trim(),
+            "the reference must keep naming the published generation",
+        )
+
+        Files.delete(workspace.resolve("src/payload.txt"))
+        val restored = adapter(workspace, controlRoot)
+            .unstash(UnstashInput(name = "files"))
+        assertInstanceOf(StashRestoredResult::class.java, restored)
+        assertEquals(
+            "contenido",
+            Files.readString(workspace.resolve("src/payload.txt")),
+            "the normal reader must still consume the published generation",
+        )
+    }
+
+    @Test
+    fun `a failure before the commit keeps the last valid stash consumable`() {
+        val workspace = tempDir.resolve("ws")
+        Files.createDirectories(workspace)
+        val controlRoot = tempDir.resolve("control")
+        Files.createDirectories(controlRoot)
+        writeWorkspaceFile(workspace, "src/payload.txt", "contenido")
+
+        val first = adapter(workspace, controlRoot)
+            .stash(StashInput(name = "files", includes = "src/**"))
+        assertInstanceOf(StashSuccess::class.java, first)
+
+        // A capture refused before the reference moves: a matched symlink is a
+        // typed SCRIPT refusal, and no new generation may appear or move CURRENT.
+        writeWorkspaceFile(workspace, "src/real.txt", "real")
+        Files.createSymbolicLink(
+            workspace.resolve("src/link.txt"),
+            workspace.resolve("src/real.txt"),
+        )
+        val second = adapter(workspace, controlRoot)
+            .stash(StashInput(name = "files", includes = "src/**"))
+
+        val failure = assertInstanceOf(StashFailed::class.java, second)
+        assertEquals(FailureKind.SCRIPT, failure.failureKind)
+
+        val nameDir = stashNameDir(controlRoot)
+        assertEquals(
+            "gen-1",
+            Files.readString(nameDir.resolve("CURRENT")).trim(),
+            "the reference must keep naming the last valid generation",
+        )
+        assertFalse(
+            Files.exists(nameDir.resolve("gen-2")),
+            "a capture refused before the commit must leave no new generation behind",
+        )
+
+        Files.delete(workspace.resolve("src/payload.txt"))
+        val restored = adapter(workspace, controlRoot)
+            .unstash(UnstashInput(name = "files"))
+        assertInstanceOf(StashRestoredResult::class.java, restored)
+        assertEquals(
+            "contenido",
+            Files.readString(workspace.resolve("src/payload.txt")),
+            "the last valid stash must stay consumable",
         )
     }
 }

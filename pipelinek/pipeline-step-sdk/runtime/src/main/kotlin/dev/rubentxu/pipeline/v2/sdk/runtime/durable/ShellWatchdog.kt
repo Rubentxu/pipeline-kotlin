@@ -258,7 +258,7 @@ internal class ShellWatchdog(
                 ?.takeIf { it.sessionId == it.pid }
         val outcome = ShellProcessTermination.terminateOwnProcesses(
             cookie = opId,
-            sessionId = anchoredLeader?.sessionId ?: leader.pid(),
+            sessionId = anchoredLeader?.sessionId?.takeIf { it == anchoredLeader.pid } ?: leader.pid(),
             leader = anchoredLeader,
             leaderPid = leader.pid(),
             excludedPid = ProcessHandle.current().pid(),

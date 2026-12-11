@@ -292,7 +292,7 @@ class ShellLaunchOwnershipTest {
             observePid(sameGroupPidFile, "same-group", observed, TimeUnit.SECONDS.toMillis(10))
             observePid(otherGroupPidFile, "other-group", observed, TimeUnit.SECONDS.toMillis(10))
             observePid(newSessionPidFile, "new-session", observed, TimeUnit.SECONDS.toMillis(10))
-            observePid(scriptPidFile, "script", observed, TimeUnit.SECONDS.toMillis(10))
+            awaitAppears(scriptPidFile, TimeUnit.SECONDS.toMillis(10))
             awaitAppears(wrapperPidFile, TimeUnit.SECONDS.toMillis(10))
             statOf(controlPid)?.let { controlStat -> observed["control"] = controlStat }
             controlAliveAtFailure.set(isAlive(controlPid))
@@ -332,7 +332,7 @@ class ShellLaunchOwnershipTest {
             val sameGroupPid = observed.getValue("same-group").pid
             val otherGroupPid = observed.getValue("other-group").pid
             val newSessionPid = observed.getValue("new-session").pid
-            val scriptPid = observed.getValue("script").pid
+            val scriptPid = Files.readString(scriptPidFile).trim().toLong()
             startedPids = listOf(sameGroupPid, otherGroupPid, newSessionPid, scriptPid)
 
             assertTrue(

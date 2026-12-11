@@ -500,14 +500,18 @@ internal class ShellProcessLauncher(
         process: Process,
         leaderCandidate: ShellProcessTermination.Candidate?,
     ): ShellProcessTermination.TerminationOutcome {
-        val sessionPid = leaderCandidate?.sessionId
+        val leaderPid = leaderCandidate?.pid
             ?: runCatching { process.pid() }.getOrNull()
+        // The captured session is trusted only when the leader leads it. A capture taken before
+        // `setsid` ran still reads the JVM's session, and that session is not this launch's:
+        // the launch's session is the leader's pid, which is the fallback either way.
+        val sessionPid = leaderCandidate?.sessionId?.takeIf { it == leaderPid } ?: leaderPid
         val outcome = try {
             ShellProcessTermination.terminateOwnProcesses(
                 cookie = opId,
                 sessionId = sessionPid,
                 leader = leaderCandidate,
-                leaderPid = sessionPid,
+                leaderPid = leaderPid,
                 excludedPid = ProcessHandle.current().pid(),
                 termGraceMs = LAUNCH_CLEANUP_GRACE_MILLIS,
                 killWaitMs = LAUNCH_CLEANUP_WAIT_MILLIS,

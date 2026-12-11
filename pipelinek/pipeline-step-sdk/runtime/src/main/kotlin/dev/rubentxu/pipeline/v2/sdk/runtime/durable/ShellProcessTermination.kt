@@ -305,10 +305,18 @@ internal object ShellProcessTermination {
         killWaitMs: Long,
     ): TerminationOutcome {
         val signaledPids = linkedSetOf<Long>()
-        val discovered = ownProcessCandidates(cookie, sessionId, leaderPid, excludedPid)
+        // This JVM's own session is never a discovery axis: it is not the session the launch
+        // created, and enumerating it would name every process that shares the JVM's session.
+        // A caller that hands it over — a leader identity captured before `setsid` ran, while
+        // the child still sat in the JVM's session — loses the axis, never gains the JVM's
+        // session-mates as candidates.
+        val ownSessionId = procStat(excludedPid)?.sessionId
+        val requestedSessionId = sessionId?.takeIf { it != ownSessionId }
+        val discovered = ownProcessCandidates(cookie, requestedSessionId, leaderPid, excludedPid)
         val withLeader = listOfNotNull(leader) + discovered
-        val effectiveSessionId = sessionId ?: withLeader.firstOrNull()?.sessionId
-        val firstWave = if (effectiveSessionId != null && effectiveSessionId != sessionId) {
+        val effectiveSessionId = requestedSessionId
+            ?: withLeader.firstOrNull()?.sessionId?.takeIf { it != ownSessionId }
+        val firstWave = if (effectiveSessionId != null && effectiveSessionId != requestedSessionId) {
             (withLeader + ownProcessCandidates(cookie, effectiveSessionId, leaderPid, excludedPid))
                 .distinctBy { it.pid }
         } else {

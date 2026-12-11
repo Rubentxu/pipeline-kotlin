@@ -22,6 +22,7 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 
 /**
@@ -48,7 +49,9 @@ const val WORKSPACE_FILE_MATERIALIZER_CAPABILITY_ID: String = "workspace.file.ma
  * - real-path workspace confinement via [WorkspacePathResolver.rejectSymlinkEscape];
  * - atomic staging in temporary files with size and SHA-256 verification before commit;
  * - rollback of all committed/backed-up destinations and cleanup of staging files on failure;
- * - explicit `0755` POSIX permissions only when authorized by both descriptor and policy.
+ * - the source's POSIX mode intersected with the authorized base (`0755` only when authorized
+ *   by both descriptor and policy, `0644` otherwise), so private modes survive the restore
+ *   without the grant ever widening beyond that base.
  */
 class LocalWorkspaceFileMaterializer internal constructor(
     private val stagingCopier: StagingCopier,
@@ -93,7 +96,7 @@ class LocalWorkspaceFileMaterializer internal constructor(
             return MaterializationOutcome.Failed(preflightError)
         }
 
-        return stageVerifyAndCommit(entries, request.policy)
+        return stageVerifyAndCommit(entries, request.policy, workspaceRoot, workspaceRootReal)
     }
 
     private fun resolveWorkspaceRoot(location: ExecutionLocation): Path? {
@@ -215,12 +218,14 @@ class LocalWorkspaceFileMaterializer internal constructor(
     private fun stageVerifyAndCommit(
         entries: List<PlannedMaterializationEntry>,
         policy: MaterializationPolicy,
+        workspaceRoot: Path,
+        workspaceRootReal: Path,
     ): MaterializationOutcome {
         val createdDirs = mutableListOf<Path>()
         val staged = mutableListOf<StagedEntry>()
         try {
             for (entry in entries) {
-                val stagedEntry = stageAndVerifyEntry(entry, policy, createdDirs)
+                val stagedEntry = stageAndVerifyEntry(entry, policy, createdDirs, workspaceRoot, workspaceRootReal)
                 when (stagedEntry) {
                     is StageResult.Failure -> {
                         cleanupStagingAndDirs(staged, createdDirs)
@@ -229,7 +234,7 @@ class LocalWorkspaceFileMaterializer internal constructor(
                     is StageResult.Success -> staged.add(stagedEntry.entry)
                 }
             }
-            return commitWithRollback(staged, createdDirs)
+            return commitWithRollback(staged, createdDirs, workspaceRoot, workspaceRootReal)
         } catch (e: IOException) {
             cleanupStagingAndDirs(staged, createdDirs)
             return MaterializationOutcome.Failed(
@@ -242,10 +247,22 @@ class LocalWorkspaceFileMaterializer internal constructor(
         entry: PlannedMaterializationEntry,
         policy: MaterializationPolicy,
         createdDirs: MutableList<Path>,
+        workspaceRoot: Path,
+        workspaceRootReal: Path,
     ): StageResult {
         val dest = entry.resolvedDestination
         val parent = dest.parent
+        // The preflight judged the parent chain earlier; a directory swapped for a
+        // link since then must be refused HERE, before anything is created through
+        // it. The check repeats after creation too, so a swap that raced the creation
+        // of the directories is still refused before the staging file exists.
+        revalidateDestinationParent(workspaceRoot, workspaceRootReal, dest)?.let { error ->
+            return StageResult.Failure(error)
+        }
         createDirectoriesTrackingNew(parent, createdDirs)
+        revalidateDestinationParent(workspaceRoot, workspaceRootReal, dest)?.let { error ->
+            return StageResult.Failure(error)
+        }
         val tempFile = Files.createTempFile(parent, ".pipelinek-stage-", ".tmp")
         return try {
             stagingCopier.copy(entry.descriptor.sourcePath, tempFile)
@@ -271,14 +288,14 @@ class LocalWorkspaceFileMaterializer internal constructor(
                     ),
                 )
             }
-            val applyExec = entry.descriptor.executable &&
+            val execAuthorized = entry.descriptor.executable &&
                 policy.executablePolicy == ExecutablePermissionPolicy.ALLOW_AUTHORIZED
-            applyPosixPermissions(tempFile, applyExec)
+            val executableApplied = applyPosixPermissions(tempFile, entry.descriptor.sourcePath, execAuthorized)
             StageResult.Success(
                 StagedEntry(
                     planned = entry,
                     stagingFile = tempFile,
-                    executableApplied = applyExec,
+                    executableApplied = executableApplied,
                 ),
             )
         } catch (e: IOException) {
@@ -295,12 +312,30 @@ class LocalWorkspaceFileMaterializer internal constructor(
     private fun commitWithRollback(
         staged: List<StagedEntry>,
         createdDirs: List<Path>,
+        workspaceRoot: Path,
+        workspaceRootReal: Path,
     ): MaterializationOutcome {
         val backups = mutableListOf<BackupEntry>()
         val committedNew = mutableListOf<Path>()
         try {
             for (item in staged) {
                 val dest = item.planned.resolvedDestination
+                // Staging wrote beside the destination; the commit moves bytes to
+                // it. The parent chain is judged again at this moment, so a swap
+                // that landed while staging cannot receive the moved file, and a
+                // link planted at the destination itself is refused rather than
+                // moved aside as a backup.
+                val revalidationError = revalidateDestinationParent(workspaceRoot, workspaceRootReal, dest)
+                    ?: if (Files.exists(dest, LinkOption.NOFOLLOW_LINKS) && Files.isSymbolicLink(dest)) {
+                        MaterializationError.SymlinkRejected(dest, "destination")
+                    } else {
+                        null
+                    }
+                if (revalidationError != null) {
+                    rollbackCommit(committedNew, backups)
+                    cleanupStagingAndDirs(staged, createdDirs)
+                    return MaterializationOutcome.Failed(revalidationError)
+                }
                 if (Files.exists(dest, LinkOption.NOFOLLOW_LINKS)) {
                     val backup = Files.createTempFile(dest.parent, ".pipelinek-bak-", ".tmp")
                     try {
@@ -377,10 +412,55 @@ class LocalWorkspaceFileMaterializer internal constructor(
         }
     }
 
-    private fun applyPosixPermissions(file: Path, executable: Boolean) {
-        val view = Files.getFileAttributeView(file, PosixFileAttributeView::class.java) ?: return
-        val mode = if (executable) "rwxr-xr-x" else "rw-r--r--"
-        view.setPermissions(PosixFilePermissions.fromString(mode))
+    /**
+     * Judges the destination parent again, at the moment it is about to be written
+     * through: every existing segment of the chain must still be a directory that
+     * is not a symbolic link, and the parent's real path must still resolve inside
+     * the workspace root. The preflight ran the same checks earlier; a parent
+     * swapped for a link in between is invisible to it and visible here.
+     */
+    private fun revalidateDestinationParent(
+        workspaceRoot: Path,
+        workspaceRootReal: Path,
+        destination: Path,
+    ): MaterializationError? {
+        val parent = destination.parent ?: workspaceRoot
+        val ancestorError = validateAncestorChain(workspaceRoot, parent)
+        if (ancestorError != null) return ancestorError
+        val parentReal = realPathOf(parent)
+        if (WorkspacePathResolver.rejectSymlinkEscape(parentReal, workspaceRootReal) is PathResolution.Rejected) {
+            return MaterializationError.SymlinkRejected(parent, "destination-escape")
+        }
+        return null
+    }
+
+    /**
+     * Applies the POSIX mode the staged file carries into its destination, and
+     * reports whether any execute bit survived.
+     *
+     * The mode granted is the intersection of the authorized base with the mode
+     * the source file actually carries: `0755` when the descriptor requests the
+     * execute bits and the policy authorizes them, `0644` otherwise. The
+     * intersection preserves a private source mode (`0600`, `0700`) instead of
+     * degrading it to the base, and it never grants a permission the source did
+     * not have or the base did not authorize — an execute bit reaches the
+     * destination only when both the descriptor and the policy authorized it
+     * and the source carried it. A store without POSIX attributes keeps the
+     * base exactly as before.
+     */
+    private fun applyPosixPermissions(file: Path, source: Path, executableAuthorized: Boolean): Boolean {
+        val view = Files.getFileAttributeView(file, PosixFileAttributeView::class.java) ?: return false
+        val base = PosixFilePermissions.fromString(if (executableAuthorized) "rwxr-xr-x" else "rw-r--r--")
+        val sourcePermissions = try {
+            Files.getPosixFilePermissions(source, LinkOption.NOFOLLOW_LINKS)
+        } catch (_: UnsupportedOperationException) {
+            null
+        }
+        val granted = if (sourcePermissions == null) base else base intersect sourcePermissions
+        view.setPermissions(granted)
+        return granted.any { it == PosixFilePermission.OWNER_EXECUTE ||
+            it == PosixFilePermission.GROUP_EXECUTE ||
+            it == PosixFilePermission.OTHERS_EXECUTE }
     }
 
     private fun linkCountOf(path: Path): Int? = try {

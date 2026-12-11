@@ -396,32 +396,48 @@ class StashOperationsAdapter(
             return StashFailed(failureKind = FailureKind.INFRASTRUCTURE, message = reason)
         }
 
-        val restoreRoot = if (input.into.isNullOrBlank()) {
-            workspaceRoot
-        } else {
-            val target = workspaceRoot.resolve(input.into).normalize()
-            // Defense-in-depth: the typed contract already forbids ".." segments and
-            // absolute paths, but `normalize()` does NOT follow symlinks. The real
-            // path detects symlink-based escapes of the workspace. A directory that
-            // does not exist yet is the common case for `into`, not an error: the
-            // deepest existing ancestor is resolved and the missing tail re-attached,
-            // so a new confined directory is created below instead of refused.
-            val targetReal: Path = realPathOf(target)
-            if (!targetReal.startsWith(workspaceRootReal)) {
-                val reason = "unstash '${input.name}' 'into' path '$target' (real '$targetReal') escapes workspace (real '$workspaceRootReal'); refusing to follow symlinks"
-                eventSink.append(stashFailedEvent(input.name, "unstash", reason))
-                return StashFailed(failureKind = FailureKind.SCRIPT, message = reason)
+        // Preparing the destination is part of the operation, so every failure it
+        // can raise is stated as a typed StashFailed here: a regular file standing
+        // where the destination (or a directory above it) must be created is a
+        // refusal of the given `into` path, and any other failure of the
+        // preparation is an infrastructure failure. Neither escapes unstash as a
+        // raw filesystem exception.
+        val restoreRoot = try {
+            if (input.into.isNullOrBlank()) {
+                workspaceRoot
+            } else {
+                val target = workspaceRoot.resolve(input.into).normalize()
+                // Defense-in-depth: the typed contract already forbids ".." segments and
+                // absolute paths, but `normalize()` does NOT follow symlinks. The real
+                // path detects symlink-based escapes of the workspace. A directory that
+                // does not exist yet is the common case for `into`, not an error: the
+                // deepest existing ancestor is resolved and the missing tail re-attached,
+                // so a new confined directory is created below instead of refused.
+                val targetReal: Path = realPathOf(target)
+                if (!targetReal.startsWith(workspaceRootReal)) {
+                    val reason = "unstash '${input.name}' 'into' path '$target' (real '$targetReal') escapes workspace (real '$workspaceRootReal'); refusing to follow symlinks"
+                    eventSink.append(stashFailedEvent(input.name, "unstash", reason))
+                    return StashFailed(failureKind = FailureKind.SCRIPT, message = reason)
+                }
+                // Also reject if `target` is itself a symlink (defence-in-depth: even
+                // when the symlink resolves inside the workspace, an in-workspace
+                // symlink could cause restored files to land in an unintended tree).
+                if (Files.isSymbolicLink(target)) {
+                    val reason = "unstash '${input.name}' 'into' path '$target' is a symlink (resolves to '$targetReal'); refusing to follow symlinks"
+                    eventSink.append(stashFailedEvent(input.name, "unstash", reason))
+                    return StashFailed(failureKind = FailureKind.SCRIPT, message = reason)
+                }
+                Files.createDirectories(target)
+                target
             }
-            // Also reject if `target` is itself a symlink (defence-in-depth: even
-            // when the symlink resolves inside the workspace, an in-workspace
-            // symlink could cause restored files to land in an unintended tree).
-            if (Files.isSymbolicLink(target)) {
-                val reason = "unstash '${input.name}' 'into' path '$target' is a symlink (resolves to '$targetReal'); refusing to follow symlinks"
-                eventSink.append(stashFailedEvent(input.name, "unstash", reason))
-                return StashFailed(failureKind = FailureKind.SCRIPT, message = reason)
-            }
-            Files.createDirectories(target)
-            target
+        } catch (e: FileAlreadyExistsException) {
+            val reason = "unstash '${input.name}' failed: the 'into' destination '${input.into}' already exists and is not a directory: ${e.message}"
+            eventSink.append(stashFailedEvent(input.name, "unstash", reason))
+            return StashFailed(failureKind = FailureKind.SCRIPT, message = reason)
+        } catch (e: Exception) {
+            val reason = "unstash '${input.name}' failed: the 'into' destination could not be prepared: ${e.message}"
+            eventSink.append(stashFailedEvent(input.name, "unstash", reason))
+            return StashFailed(failureKind = FailureKind.INFRASTRUCTURE, message = reason)
         }
         // Resolve restoreRoot's real path for the per-file containment check.
         val restoreRootReal: Path = realPathOf(restoreRoot)
@@ -638,6 +654,7 @@ class StashOperationsAdapter(
         for ((src, rel, dst) in planned) {
             Files.createDirectories(dst.parent ?: restoreRoot)
             Files.copy(src, dst, StandardCopyOption.REPLACE_EXISTING)
+            preservePosixPermissions(src, dst)
             entries.add(
                 RestoredEntry(
                     relPath = rel.toString(),
@@ -705,6 +722,11 @@ class StashOperationsAdapter(
         val expectedSha = Sha256.ofFile(source)
         val expectedSize = Files.size(source)
         Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING)
+        // The stored file carries the source's POSIX mode: whether a plain copy
+        // preserves permissions is a provider choice, so the mode is stated
+        // explicitly. A private mode (0600/0700) must reach the restore intact
+        // instead of depending on the default mode a new file is created with.
+        preservePosixPermissions(source, target)
         // Re-read the facts the receipt will state, and refuse the capture when the store
         // does not carry what the source promised. The containment walk repeats too: a
         // link planted between the copy and this read would otherwise leave the receipt
@@ -805,6 +827,27 @@ class StashOperationsAdapter(
                     StashStoreLayout.isGenerationDir(child.fileName.toString())
             }
         }
+
+    /**
+     * States the source's POSIX mode on a file just copied from it.
+     *
+     * A store whose filesystem carries no POSIX attributes keeps whatever mode
+     * the copy created; no other failure is swallowed, so a mode that cannot be
+     * stated on a POSIX store fails the capture instead of silently degrading
+     * a private file to the default mode.
+     */
+    private fun preservePosixPermissions(source: Path, target: Path) {
+        val permissions = try {
+            Files.getPosixFilePermissions(source, LinkOption.NOFOLLOW_LINKS)
+        } catch (_: UnsupportedOperationException) {
+            return
+        }
+        try {
+            Files.setPosixFilePermissions(target, permissions)
+        } catch (_: UnsupportedOperationException) {
+            // The target store cannot carry the mode; the copied default stands.
+        }
+    }
 
     /** Removes a staged (never published) generation tree, deepest node first. */
     private fun deleteTree(root: Path) {

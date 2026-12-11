@@ -63,11 +63,14 @@ internal data class ChildDescriptorPlan(
  * What is therefore THIS class's own:
  *
  *  - the argv carries the wrapper and nothing else (the rule below);
- *  - the child leads its own session, so the unit of termination is the session;
+ *  - the child leads its own session — pid, group and session start equal — and the unit of
+ *    termination is each own process signalled by its own pid ([ShellProcessTermination]), never
+ *    the group or the session: a negative-pid `kill` reaches only the leader's initial group;
  *  - the routing of the child's two output descriptors is a pure function of the composition.
  *
  * What is NOT this class's, and lives with the mechanism that really implements it: the DEADLINE
- * and the termination are [ShellWatchdog]'s; the verdict on the transcript is [TranscriptDrain]'s;
+ * is [ShellWatchdog]'s; the termination of own processes is [ShellProcessTermination]'s, shared
+ * with the watchdog; the verdict on the transcript is [TranscriptDrain]'s;
  * the names of the protocol are [ShellProtocolLayout]'s.
  *
  * ## The two rules this states
@@ -218,12 +221,17 @@ internal class ShellProcessLauncher(
         }
 
         var process: Process? = null
+        var leaderCandidate: ShellProcessTermination.Candidate? = null
         return try {
             builder.redirectOutput(redirectFor(plan.stdout))
             builder.redirectError(redirectFor(plan.stderr))
 
             val started = builder.start()
             process = started
+            // The leader's identity is anchored at the start, while it certainly lives: the pair
+            // (pid, start time) is later what separates the leader from any process the kernel
+            // recycles its pid to, and what retains the session number after the leader ends.
+            leaderCandidate = ShellProcessTermination.captureCandidate(started.pid())
 
             // Drain the redirected streams through the redactor into the composed sinks on daemon
             // pumps. Redaction happens BEFORE persistence: at any instant the durable authority
@@ -264,11 +272,11 @@ internal class ShellProcessLauncher(
             // are the only writers on them. If the child never started, nobody else will close
             // them: the caller never receives a launch, so it cannot close them either, and the
             // agent would wait for an EOF that never comes.
-            process?.let { terminateStartedChild(it) }
+            process?.let { terminateStartedChild(it, leaderCandidate) }
             closeLaunchResources(preparedFallbacks.values, warmup)
             throw IllegalStateException(launchRefusalMessage(opId), e)
         } catch (t: Throwable) {
-            process?.let { terminateStartedChild(it) }
+            process?.let { terminateStartedChild(it, leaderCandidate) }
             closeLaunchResources(preparedFallbacks.values, warmup)
             throw t
         }
@@ -469,38 +477,49 @@ internal class ShellProcessLauncher(
     /**
      * Ends a child this launch started but will not return, and waits for it, bounded.
      *
-     * The child leads its own session, so the session is the unit of termination: a signal
-     * to the session reaches the wrapper and whatever it started. The session identity is
-     * the leader's pid, and the group it names exists as long as any process the leader
-     * started is still in it, so the session signal is sent whether or not the leader is
-     * still alive: a wrapper that ended while a background process it launched is still
-     * running is reached through the retained group, and a group with nobody left in it
-     * makes the signal a no-op. The tree fallback covers a host where the session signal
-     * cannot be delivered, and it enumerates through the leader, so it applies only while
-     * the leader is alive: a process a dead leader started has been reparented and is not
-     * in its tree any more. Every wait is bounded, and a cleanup failure never replaces
-     * the launch refusal that caused the cleanup: the refusal is the verdict, and the
-     * child's fate is a fact about the teardown.
+     * The ending belongs to [ShellProcessTermination], and it needs no group to exist: the
+     * session is retained as the leader's pid — a number, read while the leader certainly lived —
+     * and own processes are discovered by the operation cookie, by membership in that session and
+     * by descent from the leader, each signalled by its own pid only while its start time still
+     * names the enumerated process. That is what reaches a background process the wrapper
+     * launched, a job the shell moved to a group of its own inside the same session, and a
+     * grandchild that called `setsid` and left the session, whether the leader is still alive or
+     * already gone: none of those is reached by signalling the leader's initial group, which is
+     * all a negative-pid `kill` of the leader's pid would ever reach. The phases are bounded — a
+     * grace after SIGTERM, then bounded waits after SIGKILL sweeps — and the outcome answers
+     * which pids were signalled and which own processes survive. A cleanup failure never
+     * replaces the launch refusal that caused the cleanup: the refusal is the verdict, and the
+     * child's fate is a fact about the teardown, reported here and nowhere else.
+     *
+     * @param process The started child this launch will not return.
+     * @param leaderCandidate The leader's identity captured at its start, or null when the
+     *   capture could not be read; the retained session number then falls back to the pid.
+     * @return The sweep outcome: signalled pids and surviving own-process pids.
      */
-    private fun terminateStartedChild(process: Process) {
-        // The group is named by the pid this launch started with, retained before anything
-        // is waited on: asking the dead leader for its pid afterwards would still answer,
-        // but the retention is what makes the ownership independent of the leader's life.
-        val sessionPid = runCatching { process.pid() }.getOrNull()
+    private fun terminateStartedChild(
+        process: Process,
+        leaderCandidate: ShellProcessTermination.Candidate?,
+    ): ShellProcessTermination.TerminationOutcome {
+        val sessionPid = leaderCandidate?.sessionId
+            ?: runCatching { process.pid() }.getOrNull()
+        val outcome = try {
+            ShellProcessTermination.terminateOwnProcesses(
+                cookie = opId,
+                sessionId = sessionPid,
+                leader = leaderCandidate,
+                leaderPid = sessionPid,
+                excludedPid = ProcessHandle.current().pid(),
+                termGraceMs = LAUNCH_CLEANUP_GRACE_MILLIS,
+                killWaitMs = LAUNCH_CLEANUP_WAIT_MILLIS,
+            )
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            ShellProcessTermination.TerminationOutcome(emptyList(), survivorPidsOf(process))
+        } catch (_: Throwable) {
+            // Deliberate: the failure that caused the teardown is the one that is reported.
+            ShellProcessTermination.TerminationOutcome(emptyList(), survivorPidsOf(process))
+        }
         try {
-            if (sessionPid != null) {
-                runCatching {
-                    ProcessBuilder("kill", "-KILL", "-$sessionPid")
-                        .start()
-                        .waitFor(LAUNCH_CLEANUP_WAIT_MILLIS, TimeUnit.MILLISECONDS)
-                }
-            }
-            if (process.isAlive) {
-                runCatching {
-                    process.toHandle().descendants().forEach { it.destroyForcibly() }
-                }
-                process.destroyForcibly()
-            }
             awaitStartedChild(process)
             if (process.isAlive) {
                 process.destroyForcibly()
@@ -508,13 +527,16 @@ internal class ShellProcessLauncher(
             }
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
-        } catch (_: Throwable) {
-            // Deliberate: the failure that caused the teardown is the one that is reported.
         } finally {
             runCatching { process.inputStream.close() }
             runCatching { process.errorStream.close() }
         }
+        return outcome
     }
+
+    /** The leader's pid as the one known survivor of a sweep that could not run, when it can be read. */
+    private fun survivorPidsOf(process: Process): List<Long> =
+        runCatching { listOf(process.pid()) }.getOrDefault(emptyList())
 
     /** Waits, bounded, for a started child that was told to die to be gone. */
     private fun awaitStartedChild(process: Process) {
@@ -542,6 +564,14 @@ internal class ShellProcessLauncher(
          * whoever observes the teardown, not promised by the wait.
          */
         const val LAUNCH_CLEANUP_WAIT_MILLIS: Long = 5_000L
+
+        /**
+         * How long the SIGTERM phase of a failed launch's cleanup is given before SIGKILL.
+         *
+         * Bounded like the wait that follows it: a child that ignores the TERM is escalated to,
+         * not waited for indefinitely, and the refusal is thrown when the bounds expire.
+         */
+        const val LAUNCH_CLEANUP_GRACE_MILLIS: Long = 500L
 
         /**
          * The argv of the durable child: [setsid], [bash] and the wrapper's path.

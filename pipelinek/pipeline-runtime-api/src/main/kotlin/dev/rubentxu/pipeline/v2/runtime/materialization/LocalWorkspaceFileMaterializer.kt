@@ -436,17 +436,22 @@ class LocalWorkspaceFileMaterializer internal constructor(
 
     /**
      * Applies the POSIX mode the staged file carries into its destination, and
-     * reports whether any execute bit survived.
+     * reports whether any execute bit was granted.
      *
-     * The mode granted is the intersection of the authorized base with the mode
-     * the source file actually carries: `0755` when the descriptor requests the
-     * execute bits and the policy authorizes them, `0644` otherwise. The
+     * Read and write bits are the intersection of the authorized base with the
+     * mode the source file actually carries: `0755` when the descriptor requests
+     * the execute bits and the policy authorizes them, `0644` otherwise. The
      * intersection preserves a private source mode (`0600`, `0700`) instead of
-     * degrading it to the base, and it never grants a permission the source did
-     * not have or the base did not authorize — an execute bit reaches the
-     * destination only when both the descriptor and the policy authorized it
-     * and the source carried it. A store without POSIX attributes keeps the
-     * base exactly as before.
+     * degrading it to the base, and no read or write permission is ever widened
+     * beyond that base.
+     *
+     * Execute bits follow a narrower rule. Without authorization none is
+     * granted. With authorization the source's own execute pattern is kept when
+     * the source carries any execute bit (`0700` stays `0700`, `0711` stays
+     * `0711`); when it carries none, the execute bits of the authorized base are
+     * granted, because a source that arrived without them lost them in
+     * transport and the descriptor recorded at capture is the authority. A
+     * store without POSIX attributes keeps the base exactly as before.
      */
     private fun applyPosixPermissions(file: Path, source: Path, executableAuthorized: Boolean): Boolean {
         val view = Files.getFileAttributeView(file, PosixFileAttributeView::class.java) ?: return false
@@ -456,11 +461,25 @@ class LocalWorkspaceFileMaterializer internal constructor(
         } catch (_: UnsupportedOperationException) {
             null
         }
-        val granted = if (sourcePermissions == null) base else base intersect sourcePermissions
+        val executeBits = setOf(
+            PosixFilePermission.OWNER_EXECUTE,
+            PosixFilePermission.GROUP_EXECUTE,
+            PosixFilePermission.OTHERS_EXECUTE,
+        )
+        val granted = if (sourcePermissions == null) {
+            base
+        } else {
+            val readWriteBits = (base intersect sourcePermissions) - executeBits
+            val grantedExecuteBits = when {
+                !executableAuthorized -> emptySet<PosixFilePermission>()
+                sourcePermissions.any { it in executeBits } ->
+                    (base intersect sourcePermissions) intersect executeBits
+                else -> base intersect executeBits
+            }
+            readWriteBits + grantedExecuteBits
+        }
         view.setPermissions(granted)
-        return granted.any { it == PosixFilePermission.OWNER_EXECUTE ||
-            it == PosixFilePermission.GROUP_EXECUTE ||
-            it == PosixFilePermission.OTHERS_EXECUTE }
+        return granted.any { it in executeBits }
     }
 
     private fun linkCountOf(path: Path): Int? = try {

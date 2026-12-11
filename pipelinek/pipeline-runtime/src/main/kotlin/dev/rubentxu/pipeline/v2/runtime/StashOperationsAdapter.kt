@@ -1,7 +1,21 @@
 package dev.rubentxu.pipeline.v2.runtime
 
 import dev.rubentxu.pipeline.v2.domain.digest.Sha256
+import dev.rubentxu.pipeline.v2.domain.step.artifact.AuthorizedFileDescriptor
+import dev.rubentxu.pipeline.v2.domain.step.artifact.CollisionPolicy
+import dev.rubentxu.pipeline.v2.domain.step.artifact.ExecutablePermissionPolicy
+import dev.rubentxu.pipeline.v2.domain.step.artifact.MaterializationError
+import dev.rubentxu.pipeline.v2.domain.step.artifact.MaterializationOutcome
+import dev.rubentxu.pipeline.v2.domain.step.artifact.MaterializationPolicy
+import dev.rubentxu.pipeline.v2.domain.step.artifact.MaterializationRequest
+import dev.rubentxu.pipeline.v2.domain.workspace.ExecutionLocation
+import dev.rubentxu.pipeline.v2.domain.workspace.WorkspaceLease
+import dev.rubentxu.pipeline.v2.runtime.capture.RetainedStashStore
+import dev.rubentxu.pipeline.v2.runtime.capture.StashGenerationId
+import dev.rubentxu.pipeline.v2.runtime.capture.StashGenerationRefusal
+import dev.rubentxu.pipeline.v2.runtime.capture.StashGenerationStreamResult
 import dev.rubentxu.pipeline.v2.runtime.durable.WorkspaceResolver
+import dev.rubentxu.pipeline.v2.runtime.materialization.LocalWorkspaceFileMaterializer
 import dev.rubentxu.pipeline.v2.artefacts.local.AntStyleGlob
 import dev.rubentxu.pipeline.v2.domain.FailureKind
 import dev.rubentxu.pipeline.v2.events.EventSink
@@ -55,6 +69,7 @@ internal class StashCaptureRefusal(message: String) : IllegalStateException(mess
  * - reads/writes the stash directory on disk,
  * - computes per-file sha256 / size,
  * - writes the generation manifest and moves the `CURRENT` reference,
+ * - contrasts a published generation against its manifest before confirming a restore,
  * - emits `StashCreated` / `StashRestored` / `StashFailed` events.
  *
  * The handler reaches ONLY [StashOperations] via the [STASH_OPERATIONS_CAPABILITY]
@@ -386,15 +401,12 @@ class StashOperationsAdapter(
         } else {
             val target = workspaceRoot.resolve(input.into).normalize()
             // Defense-in-depth: the typed contract already forbids ".." segments and
-            // absolute paths, but `normalize()` does NOT follow symlinks. We resolve
-            // the real path to detect symlink-based escapes of the workspace.
-            val targetReal: Path = try {
-                target.toRealPath()
-            } catch (e: IOException) {
-                val reason = "unstash '${input.name}' 'into' path '$target' cannot be resolved (broken symlink?): ${e.message}"
-                eventSink.append(stashFailedEvent(input.name, "unstash", reason))
-                return StashFailed(failureKind = FailureKind.SCRIPT, message = reason)
-            }
+            // absolute paths, but `normalize()` does NOT follow symlinks. The real
+            // path detects symlink-based escapes of the workspace. A directory that
+            // does not exist yet is the common case for `into`, not an error: the
+            // deepest existing ancestor is resolved and the missing tail re-attached,
+            // so a new confined directory is created below instead of refused.
+            val targetReal: Path = realPathOf(target)
             if (!targetReal.startsWith(workspaceRootReal)) {
                 val reason = "unstash '${input.name}' 'into' path '$target' (real '$targetReal') escapes workspace (real '$workspaceRootReal'); refusing to follow symlinks"
                 eventSink.append(stashFailedEvent(input.name, "unstash", reason))
@@ -425,75 +437,227 @@ class StashOperationsAdapter(
             // generation snapshot; a store without a pointer is the legacy flat layout
             // (a hand-shaped archive), read directly as before — local-first absence of
             // the generation layout never breaks a restore.
-            val contentRoot: Path = when (val resolved = resolveCurrentGeneration(stashRoot, stashRootReal)) {
-                is GenerationResolution.Published -> resolved.dir
+            when (val resolved = resolveCurrentGeneration(stashRoot, stashRootReal)) {
+                is GenerationResolution.Published -> restorePublished(input, resolved, restoreRoot, workspaceRoot)
                 is GenerationResolution.Corrupt -> {
                     val reason = "unstash '${input.name}' failed: ${resolved.reason}"
                     eventSink.append(stashFailedEvent(input.name, "unstash", reason))
-                    return StashFailed(failureKind = FailureKind.SCRIPT, message = reason)
+                    StashFailed(failureKind = FailureKind.SCRIPT, message = reason)
                 }
-                GenerationResolution.Legacy -> stashRoot
+                GenerationResolution.Legacy -> restoreLegacy(input, stashRoot, restoreRoot, restoreRootReal)
             }
-
-            val entries = mutableListOf<RestoredEntry>()
-            // symlink filter on the source. Files.walk with the
-            // JVM default FOLLOW_LINKS=true would expose files from a
-            // symlink-to-file (which `Files.isRegularFile` returns true for
-            // because it follows the link). Refuse any regular file that is
-            // actually a symlink, with a typed SCRIPT-level rejection (not
-            // INFRASTRUCTURE — symlinks in the archive are a script-author
-            // decision, not a runtime crash).
-            //
-            // Materialise the walk first (the walk follows links; filtering
-            // afterwards is safe because each returned Path is the entry as
-            // found, not its target). Then iterate with normal `break` so
-            // we can short-circuit on the first rejection cleanly.
-            val candidates: List<Path> = Files.walk(contentRoot).use { stream ->
-                stream.filter(Files::isRegularFile).toList()
-            }
-            for (src in candidates) {
-                if (Files.isSymbolicLink(src)) {
-                    val reason = "stashRoot contains a symlink at '$src'; refusing to restore"
-                    eventSink.append(stashFailedEvent(input.name, "unstash", reason))
-                    return StashFailed(failureKind = FailureKind.SCRIPT, message = reason)
-                }
-                val rel = contentRoot.relativize(src)
-                val dst = restoreRoot.resolve(rel.toString())
-                // Defence-in-depth: every dst MUST resolve inside restoreRootReal.
-                val dstReal = realPathOf(dst)
-                if (!dstReal.startsWith(restoreRootReal)) {
-                    val reason = "restored path '$dst' (real '$dstReal') escapes restoreRoot (real '$restoreRootReal')"
-                    eventSink.append(stashFailedEvent(input.name, "unstash", reason))
-                    return StashFailed(failureKind = FailureKind.SCRIPT, message = reason)
-                }
-                Files.createDirectories(dst.parent ?: restoreRoot)
-                Files.copy(src, dst, StandardCopyOption.REPLACE_EXISTING)
-                entries.add(
-                    RestoredEntry(
-                        relPath = rel.toString(),
-                        sha256 = sha256Of(dst),
-                        sizeBytes = Files.size(dst),
-                    ),
-                )
-            }
-
-            eventSink.append(
-                StashRestored(
-                    eventId = UUID.randomUUID().toString(),
-                    runId = runIdString,
-                    sequence = 0L,
-                    occurredAt = Instant.now(),
-                    stageName = stageIdentity.name,
-                    name = input.name,
-                    entries = entries.toList(),
-                ),
-            )
-            StashRestoredResult(entries = entries.toList())
         } catch (e: Exception) {
             val reason = "unstash '${input.name}' failed: ${e.message}"
             eventSink.append(stashFailedEvent(input.name, "unstash", reason))
             StashFailed(failureKind = FailureKind.INFRASTRUCTURE, message = reason)
         }
+    }
+
+    /**
+     * Restores one published generation against its manifest.
+     *
+     * The expected rows survive resolution and are contrasted before any byte is
+     * confirmed at the destination: the retained stash store inventories the snapshot
+     * tree against the generation record — exactly the recorded set, regular files
+     * only, no link followed — the inventoried set is then contrasted with the
+     * manifest rows this adapter resolved, and the workspace materializer stages
+     * every recorded file verifying its size and digest against its manifest row
+     * before committing, rolling the prior destinations back on any refusal. An
+     * altered, added or missing file therefore fails closed and leaves the previous
+     * destination untouched; no partial restore is ever confirmed.
+     */
+    private fun restorePublished(
+        input: UnstashInput,
+        resolved: GenerationResolution.Published,
+        restoreRoot: Path,
+        workspaceRoot: Path,
+    ): StashResult {
+        val generationId = StashGenerationId(runIdString, input.name, resolved.generation)
+        val inventoriedFiles =
+            when (val opened = RetainedStashStore(controlDirRoot).openGenerationStream(generationId)) {
+                is StashGenerationStreamResult.Refused -> {
+                    val reason = "unstash '${input.name}' failed: ${describeGenerationRefusal(opened.refusal)}"
+                    eventSink.append(stashFailedEvent(input.name, "unstash", reason))
+                    return StashFailed(failureKind = FailureKind.SCRIPT, message = reason)
+                }
+                is StashGenerationStreamResult.Content -> opened.use { content -> content.files }
+            }
+        val recorded = resolved.manifest.rows.mapTo(mutableSetOf()) { it.name.value }
+        if (inventoriedFiles.mapTo(mutableSetOf()) { it.relPath } != recorded) {
+            val reason = "unstash '${input.name}' failed: the generation tree does not hold exactly the files its manifest records"
+            eventSink.append(stashFailedEvent(input.name, "unstash", reason))
+            return StashFailed(failureKind = FailureKind.SCRIPT, message = reason)
+        }
+        // The execute bit the snapshot carries is the bit the restore states, as the
+        // plain copy this replaces preserved it: the inventory reports it per file.
+        val executableByPath = inventoriedFiles.associate { it.relPath to it.executable }
+        val descriptors = resolved.manifest.rows.map { row ->
+            AuthorizedFileDescriptor(
+                sourcePath = resolved.dir.resolve(row.name.value),
+                relativeDestination = row.name.value,
+                expectedSizeBytes = row.size,
+                expectedSha256 = row.blobId.value,
+                executable = executableByPath.getValue(row.name.value),
+            )
+        }
+        val restoreRootAbsolute = restoreRoot.toAbsolutePath().normalize()
+        val location = executionLocation?.copy(cwd = restoreRootAbsolute)
+            ?: ExecutionLocation(
+                workspace = WorkspaceLease.Managed(workspaceRoot.toAbsolutePath().normalize()),
+                cwd = restoreRootAbsolute,
+            )
+        return when (
+            val outcome = LocalWorkspaceFileMaterializer().materialize(
+                MaterializationRequest(
+                    location = location,
+                    files = descriptors,
+                    policy = MaterializationPolicy(
+                        collisionPolicy = CollisionPolicy.OVERWRITE,
+                        executablePolicy = ExecutablePermissionPolicy.ALLOW_AUTHORIZED,
+                    ),
+                ),
+            )
+        ) {
+            is MaterializationOutcome.Failed -> {
+                val kind = if (outcome.error is MaterializationError.IoFailure) {
+                    FailureKind.INFRASTRUCTURE
+                } else {
+                    FailureKind.SCRIPT
+                }
+                val reason = "unstash '${input.name}' failed: ${describeMaterializationError(outcome.error)}"
+                eventSink.append(stashFailedEvent(input.name, "unstash", reason))
+                StashFailed(failureKind = kind, message = reason)
+            }
+            is MaterializationOutcome.Materialized -> {
+                val entries = outcome.files.map { file ->
+                    RestoredEntry(
+                        relPath = file.relativeDestination,
+                        sha256 = file.sha256,
+                        sizeBytes = file.sizeBytes,
+                    )
+                }
+                eventSink.append(
+                    StashRestored(
+                        eventId = UUID.randomUUID().toString(),
+                        runId = runIdString,
+                        sequence = 0L,
+                        occurredAt = Instant.now(),
+                        stageName = stageIdentity.name,
+                        name = input.name,
+                        entries = entries,
+                    ),
+                )
+                StashRestoredResult(entries = entries)
+            }
+        }
+    }
+
+    private fun describeGenerationRefusal(refusal: StashGenerationRefusal): String = when (refusal) {
+        is StashGenerationRefusal.UnknownGeneration ->
+            "the published generation is not recorded in the store"
+        is StashGenerationRefusal.Unreadable ->
+            "the published generation cannot be served: ${refusal.detail}"
+        is StashGenerationRefusal.Diverged ->
+            "the file '${refusal.relPath}' no longer digests to the digest its manifest records"
+    }
+
+    private fun describeMaterializationError(error: MaterializationError): String = when (error) {
+        is MaterializationError.InvalidDestination ->
+            "the path '${error.destination}' is not a relative path: ${error.reason}"
+        is MaterializationError.PathTraversalRejected ->
+            "the path '${error.destination}' leaves the workspace"
+        is MaterializationError.SymlinkRejected ->
+            "a symbolic link stands in the way (${error.role}: ${error.path.fileName})"
+        is MaterializationError.HardlinkRejected ->
+            "a file with ${error.linkCount} hard links stands in the way (${error.role})"
+        is MaterializationError.InvalidSource ->
+            "the file '${error.source.fileName}' of the stash generation: ${error.reason}"
+        is MaterializationError.SizeMismatch ->
+            "the file '${error.source.fileName}' holds ${error.actualBytes} bytes, its manifest records ${error.expectedBytes}"
+        is MaterializationError.ChecksumMismatch ->
+            "the file '${error.source.fileName}' digests to ${error.actualSha256}, its manifest records ${error.expectedSha256}"
+        is MaterializationError.DestinationCollision ->
+            "two files of the stash land on '${error.destination.fileName}'"
+        is MaterializationError.DestinationIsDirectory ->
+            "a file of the stash lands on the directory '${error.destination.fileName}'"
+        is MaterializationError.DuplicateDestination ->
+            "the path '${error.relativeDestination}' is recorded twice"
+        is MaterializationError.ExecutableNotAuthorized ->
+            "the file '${error.relativeDestination}' may not be executable"
+        is MaterializationError.IoFailure ->
+            "the files could not be restored: ${error.reason}"
+    }
+
+    /**
+     * Restores a legacy flat stash: no pointer, no generation, no manifest.
+     *
+     * The explicit limit of this layout is that there is no record to contrast
+     * against: the inventory is whatever the walk finds, so no integrity against a
+     * published manifest can be promised. What stays guaranteed is the confinement
+     * and link policy — every candidate is validated before the first copy, so a
+     * refusal copies nothing — and the overwrite collision policy the flat restore
+     * always had.
+     */
+    private fun restoreLegacy(
+        input: UnstashInput,
+        stashRoot: Path,
+        restoreRoot: Path,
+        restoreRootReal: Path,
+    ): StashResult {
+        // Symlink filter on the source, as the flat layout always read it:
+        // Files.walk with the JVM default FOLLOW_LINKS=true would expose files
+        // from a symlink-to-file (which Files.isRegularFile returns true for
+        // because it follows the link). Refuse any regular file that is actually
+        // a symlink, with a typed SCRIPT-level rejection (not INFRASTRUCTURE —
+        // symlinks in the archive are a script-author decision, not a runtime
+        // crash). The walk is materialised first (filtering afterwards is safe
+        // because each returned Path is the entry as found, not its target),
+        // and every candidate is validated before any copy starts.
+        val candidates: List<Path> = Files.walk(stashRoot).use { stream ->
+            stream.filter(Files::isRegularFile).toList()
+        }
+        val planned = mutableListOf<Triple<Path, Path, Path>>()
+        for (src in candidates) {
+            if (Files.isSymbolicLink(src)) {
+                val reason = "stashRoot contains a symlink at '$src'; refusing to restore"
+                eventSink.append(stashFailedEvent(input.name, "unstash", reason))
+                return StashFailed(failureKind = FailureKind.SCRIPT, message = reason)
+            }
+            val rel = stashRoot.relativize(src)
+            val dst = restoreRoot.resolve(rel.toString())
+            // Defence-in-depth: every dst MUST resolve inside restoreRootReal.
+            val dstReal = realPathOf(dst)
+            if (!dstReal.startsWith(restoreRootReal)) {
+                val reason = "restored path '$dst' (real '$dstReal') escapes restoreRoot (real '$restoreRootReal')"
+                eventSink.append(stashFailedEvent(input.name, "unstash", reason))
+                return StashFailed(failureKind = FailureKind.SCRIPT, message = reason)
+            }
+            planned.add(Triple(src, rel, dst))
+        }
+        val entries = mutableListOf<RestoredEntry>()
+        for ((src, rel, dst) in planned) {
+            Files.createDirectories(dst.parent ?: restoreRoot)
+            Files.copy(src, dst, StandardCopyOption.REPLACE_EXISTING)
+            entries.add(
+                RestoredEntry(
+                    relPath = rel.toString(),
+                    sha256 = sha256Of(dst),
+                    sizeBytes = Files.size(dst),
+                ),
+            )
+        }
+        eventSink.append(
+            StashRestored(
+                eventId = UUID.randomUUID().toString(),
+                runId = runIdString,
+                sequence = 0L,
+                occurredAt = Instant.now(),
+                stageName = stageIdentity.name,
+                name = input.name,
+                entries = entries.toList(),
+            ),
+        )
+        return StashRestoredResult(entries = entries.toList())
     }
 
     /** Resolves the durable per-run per-name stash root. */
@@ -569,8 +733,8 @@ class StashOperationsAdapter(
 
     /** What resolving a name's reference finds in the store. */
     private sealed interface GenerationResolution {
-        /** A pointer names a complete generation; [dir] is its snapshot tree. */
-        data class Published(val dir: Path) : GenerationResolution
+        /** A pointer names a complete generation; [dir] is its snapshot tree and [manifest] the rows it recorded. */
+        data class Published(val dir: Path, val generation: Int, val manifest: StashManifest) : GenerationResolution
 
         /** The store is corrupt where the reference or the generation it names is concerned. */
         data class Corrupt(val reason: String) : GenerationResolution
@@ -583,8 +747,9 @@ class StashOperationsAdapter(
      * Resolves the tree an unstash must read: the snapshot of the generation the pointer
      * names, the legacy flat directory when no pointer was ever published, or a typed
      * refusal when a published reference does not lead to a complete generation. The
-     * manifest is read as part of resolution — it is the audit record that makes the
-     * generation trustworthy, and an unreadable one means the reference cannot be served.
+     * manifest is read as part of resolution and its rows are carried to the caller —
+     * it is the audit record that makes the generation trustworthy, an unreadable one
+     * means the reference cannot be served, and the restore contrasts against it.
      */
     private fun resolveCurrentGeneration(stashRoot: Path, stashRootReal: Path): GenerationResolution {
         val pointer = stashRoot.resolve(StashStoreLayout.CURRENT_POINTER)
@@ -627,7 +792,9 @@ class StashOperationsAdapter(
         if (!Files.isDirectory(snapshot) || Files.isSymbolicLink(snapshot)) {
             return GenerationResolution.Corrupt("generation '$generationDirName' carries no snapshot tree")
         }
-        return GenerationResolution.Published(snapshot)
+        val generation = StashStoreLayout.pointerGeneration(generationDirName)
+            ?: return GenerationResolution.Corrupt("the stash reference names '$generationDirName', not a generation directory")
+        return GenerationResolution.Published(snapshot, generation, manifest)
     }
 
     /** True when the name directory holds at least one generation-shaped subdirectory. */

@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 
 /**
  * The restore contrast of the stash adapter, exercised through `unstash` itself.
@@ -243,5 +244,56 @@ class StashUnstashVerificationTest {
         )
         assertEquals("legacy-payload", Files.readString(workspace.resolve("legacy-out/payload.txt")))
         assertEquals("legacy-more", Files.readString(workspace.resolve("legacy-out/sub/more.txt")))
+    }
+
+    private fun modeOf(path: Path): String =
+        PosixFilePermissions.toString(Files.getPosixFilePermissions(path))
+
+    @Test
+    fun `a restore keeps the private POSIX modes the stash captured`() {
+        val sink = prepare()
+        val modes = linkedMapOf(
+            "src/private.txt" to "rw-------",
+            "src/tool.sh" to "rwx------",
+            "src/plain.txt" to "rw-r--r--",
+            "src/script.sh" to "rwxr-xr-x",
+        )
+        for ((rel, mode) in modes) {
+            writeWorkspaceFile(rel, "bytes-of-$rel")
+            Files.setPosixFilePermissions(workspace.resolve(rel), PosixFilePermissions.fromString(mode))
+        }
+
+        val stashed = adapter(sink).stash(StashInput(name = "files", includes = "src/**"))
+        assertInstanceOf(StashSuccess::class.java, stashed)
+
+        for (rel in modes.keys) {
+            Files.delete(workspace.resolve(rel))
+        }
+        val restored = adapter(sink).unstash(UnstashInput(name = "files"))
+        assertInstanceOf(StashRestoredResult::class.java, restored)
+
+        for ((rel, mode) in modes) {
+            assertEquals(mode, modeOf(workspace.resolve(rel)), "the restored mode of '$rel'")
+            assertEquals("bytes-of-$rel", Files.readString(workspace.resolve(rel)))
+        }
+    }
+
+    @Test
+    fun `an into destination blocked by a regular file returns StashFailed instead of escaping`() {
+        val sink = prepare()
+        stashTwoFiles(sink)
+        Files.writeString(workspace.resolve("blocker"), "a file, not a directory")
+
+        val blockedItself = adapter(sink).unstash(UnstashInput(name = "files", into = "blocker"))
+        assertScriptRefusal(blockedItself)
+
+        val blockedBelow = adapter(sink).unstash(UnstashInput(name = "files", into = "blocker/sub"))
+        val failure = assertInstanceOf(StashFailed::class.java, blockedBelow)
+        assertEquals(FailureKind.INFRASTRUCTURE, failure.failureKind)
+
+        assertFalse(
+            sink.appended.any { it is StashRestored },
+            "a destination that could not be prepared must not announce a restoration",
+        )
     }
 }

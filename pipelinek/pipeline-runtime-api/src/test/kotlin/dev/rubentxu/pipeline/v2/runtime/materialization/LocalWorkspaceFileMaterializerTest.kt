@@ -18,6 +18,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.atomic.AtomicInteger
@@ -453,5 +454,153 @@ class LocalWorkspaceFileMaterializerTest {
             )
             assertTrue(outcome is MaterializationOutcome.Failed, "expected failure for '$badDest'")
         }
+    }
+
+    @Test
+    fun `refuses a destination parent replaced by a symlink between entries of the same batch`() {
+        val ws = tempDir.resolve("ws")
+        val outside = tempDir.resolve("outside")
+        Files.createDirectories(outside)
+        val location = newLocation(ws)
+        // The second entry's parent is a real empty directory when the preflight
+        // judges it; staging the first entry replaces it with a link out of the
+        // workspace. The refusal must happen before anything is written through
+        // the link, and the already staged first entry must not be committed.
+        Files.createDirectories(ws.resolve("b"))
+        val bytes1 = "first-bytes".toByteArray()
+        val bytes2 = "second-bytes".toByteArray()
+        val src1 = createSourceFile("first.txt", bytes1)
+        val src2 = createSourceFile("second.txt", bytes2)
+
+        val copyCalls = AtomicInteger(0)
+        val swappingMaterializer = LocalWorkspaceFileMaterializer(
+            stagingCopier = { source, stagingFile ->
+                copyCalls.incrementAndGet()
+                Files.write(stagingFile, Files.readAllBytes(source))
+                if (source == src1) {
+                    Files.delete(ws.resolve("b"))
+                    Files.createSymbolicLink(ws.resolve("b"), outside)
+                }
+            },
+            fileMover = { s, d -> Files.move(s, d, StandardCopyOption.REPLACE_EXISTING) },
+        )
+
+        val outcome = swappingMaterializer.materialize(
+            MaterializationRequest(
+                location = location,
+                files = listOf(
+                    descriptorFor(src1, "a/first.txt", bytes1),
+                    descriptorFor(src2, "b/second.txt", bytes2),
+                ),
+            ),
+        )
+
+        assertTrue(outcome is MaterializationOutcome.Failed, "got $outcome")
+        assertTrue(
+            (outcome as MaterializationOutcome.Failed).error is MaterializationError.SymlinkRejected,
+            "got ${outcome.error}",
+        )
+        assertFalse(Files.exists(outside.resolve("second.txt")), "no byte may land outside the workspace")
+        assertFalse(Files.exists(ws.resolve("a/first.txt")), "a refused batch commits nothing")
+        assertEquals(
+            1,
+            copyCalls.get(),
+            "the second entry must be refused before its staging copy is written",
+        )
+        assertNoTempArtifacts(ws)
+    }
+
+    @Test
+    fun `refuses the commit when the destination parent is replaced by a symlink during staging`() {
+        val ws = tempDir.resolve("ws")
+        val outside = tempDir.resolve("outside")
+        Files.createDirectories(outside)
+        val location = newLocation(ws)
+        Files.createDirectories(ws.resolve("sub"))
+        val bytes = "payload-bytes".toByteArray()
+        val src = createSourceFile("file.txt", bytes)
+
+        val swappingMaterializer = LocalWorkspaceFileMaterializer(
+            stagingCopier = { source, stagingFile ->
+                Files.write(stagingFile, Files.readAllBytes(source))
+                // The staging file already sits inside sub/; moving sub/ aside and
+                // linking its name outside leaves the staged path pointing through
+                // the link. The same-named file is also planted outside, so the
+                // staging verification that reads through the link still passes:
+                // only a fresh judgement at commit time can refuse this swap.
+                val stagingName = stagingFile.fileName.toString()
+                Files.move(ws.resolve("sub"), ws.resolve("sub-moved"))
+                Files.createSymbolicLink(ws.resolve("sub"), outside)
+                Files.write(
+                    outside.resolve(stagingName),
+                    Files.readAllBytes(ws.resolve("sub-moved").resolve(stagingName)),
+                )
+            },
+            fileMover = { s, d -> Files.move(s, d, StandardCopyOption.REPLACE_EXISTING) },
+        )
+
+        val outcome = swappingMaterializer.materialize(
+            MaterializationRequest(location = location, files = listOf(descriptorFor(src, "sub/file.txt", bytes))),
+        )
+
+        assertTrue(outcome is MaterializationOutcome.Failed, "got $outcome")
+        assertTrue(
+            (outcome as MaterializationOutcome.Failed).error is MaterializationError.SymlinkRejected,
+            "got ${outcome.error}",
+        )
+        assertFalse(Files.exists(outside.resolve("file.txt")), "no byte may land outside the workspace")
+    }
+
+    @Test
+    fun `preserves the private POSIX modes of the source instead of degrading them to the base`() {
+        val ws = tempDir.resolve("ws")
+        val location = newLocation(ws)
+        val secretBytes = "secret".toByteArray()
+        val toolBytes = "#!/bin/sh\necho ok\n".toByteArray()
+        val plainBytes = "plain".toByteArray()
+        val secret = createSourceFile("secret.txt", secretBytes).also {
+            Files.setPosixFilePermissions(it, PosixFilePermissions.fromString("rw-------"))
+        }
+        val tool = createSourceFile("tool.sh", toolBytes).also {
+            Files.setPosixFilePermissions(it, PosixFilePermissions.fromString("rwx------"))
+        }
+        val plain = createSourceFile("plain.txt", plainBytes).also {
+            Files.setPosixFilePermissions(it, PosixFilePermissions.fromString("rw-r--r--"))
+        }
+
+        val outcome = materializer.materialize(
+            MaterializationRequest(
+                location = location,
+                files = listOf(
+                    descriptorFor(secret, "secret.txt", secretBytes),
+                    descriptorFor(tool, "tool.sh", toolBytes, executable = true),
+                    descriptorFor(tool, "tool-noexec.sh", toolBytes, executable = false),
+                    descriptorFor(plain, "plain.txt", plainBytes),
+                ),
+                policy = MaterializationPolicy(executablePolicy = ExecutablePermissionPolicy.ALLOW_AUTHORIZED),
+            ),
+        )
+
+        assertTrue(outcome is MaterializationOutcome.Materialized, "got $outcome")
+        assertEquals(
+            "rw-------",
+            PosixFilePermissions.toString(Files.getPosixFilePermissions(ws.resolve("secret.txt"))),
+            "a 0600 source restores 0600, not the 0644 base",
+        )
+        assertEquals(
+            "rwx------",
+            PosixFilePermissions.toString(Files.getPosixFilePermissions(ws.resolve("tool.sh"))),
+            "a 0700 source restores 0700, not the 0755 base",
+        )
+        assertEquals(
+            "rw-------",
+            PosixFilePermissions.toString(Files.getPosixFilePermissions(ws.resolve("tool-noexec.sh"))),
+            "without the authorized execute request the execute bits are stripped and the mode stays private",
+        )
+        assertFalse(Files.isExecutable(ws.resolve("tool-noexec.sh")))
+        assertEquals(
+            "rw-r--r--",
+            PosixFilePermissions.toString(Files.getPosixFilePermissions(ws.resolve("plain.txt"))),
+        )
     }
 }

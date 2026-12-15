@@ -655,12 +655,12 @@ subprojects {
 //   - pipeline-domain: 248 top-level types (Step contract, ReplayPolicy, durable).
 //   - pipeline-events: 96 types (event algebra, sink interfaces).
 //   - pipeline-credentials-api: credentials SDK (SecretPatternRegistry, etc.).
-// BCV guards MORE modules than are published, and the two questions are different. `bcvModules`
-// answers "which internal ABI do I want to see reviewed when it changes"; `publishedContractModules`
-// below answers "which artifact can an external consumer resolve". `pipeline-step-sdk:api` and
-// `pipeline-credentials-api` are in the first list and not the second, and that is measured, not
-// assumed: neither applies `maven-publish`, so neither resolves as a Maven coordinate, and
-// `examples/` imports nothing from `dev.rubentxu.pipeline.v2.sdk`.
+// BCV and publication are two lists that answer two questions. `bcvModules`
+// answers "which ABI do I want to see reviewed when it changes"; `publishedContractModules`
+// below answers "which artifact can an external consumer resolve". A module
+// joins the second list by applying `maven-publish` with an `sdk` publication
+// and being named there; the step and credentials contracts are on both lists
+// because an author outside this repository compiles against them.
 // This comment used to read "pipeline-step-sdk:api: SDK contract for external plugin authors". That
 // was false, and it was the same defect this session already paid for once in the KSP: a written
 // claim that no evidence backs, pointing a future reader at a consumer program that does not exist.
@@ -856,7 +856,7 @@ val publishedContractModules = listOf(
     // matching `api(...)` constraint (see pipelinek/pipeline-sdk-bom/build.gradle.kts).
     // The list above has NO automated guard on its membership: `apiCheck` proves the published
     // surface is internally consistent; it does not prove the list is the right list. Anyone
-    // adding a sixth published contract must decide here, in review, whether it earns
+    // adding another published contract must decide here, in review, whether it earns
     // publication.
     "pipeline-runtime-api",
     // The client of the local service: the wire vocabulary and the typed client. It is
@@ -867,6 +867,21 @@ val publishedContractModules = listOf(
     // repository resolves it to compile a script with the same imports and the same refused
     // diagnostics the runner applies.
     "pipeline-scripting-definition",
+    // The contract a step author compiles against: the carrier a Step receives, the
+    // JSON accessors its codecs read with and the workspace anchors it resolves
+    // paths through. It was guarded by `apiCheck` and shipped inside the
+    // distribution without a Maven coordinate, so an external author had the
+    // shapes in a JAR that travelled with the product and no coordinate to
+    // resolve them by. Publishing it here makes the coordinate and the shipped
+    // bytes the same fact.
+    "pipeline-step-sdk:api",
+    // The credentials contract a provider compiles against: the scope a run
+    // binds, the store a secret is read through and the redaction a transcript
+    // is passed through. Like the step contract it was guarded and shipped
+    // without a coordinate; its public surface names only contracts that are
+    // already published, so it joins by the same path and with no new
+    // transitive coordinate of its own.
+    "pipeline-credentials-api",
 )
 
 // ── the second ABI reading: the candidate against the PREVIOUSLY PUBLISHED artifact ──
@@ -924,7 +939,14 @@ val publishedContractModules = listOf(
 val sdkBundleGroup = "dev.rubentxu.pipelinek"
 
 /**
- * The published name of every published module, by its Gradle project name.
+ * The published name of every published module, by its entry in
+ * [publishedContractModules] or [sdkBomModules]: the project path without the
+ * leading colon. For a top-level project the path and the project name are the
+ * same string, but a nested project is not its name: `:pipeline-step-sdk:api`
+ * answers to the name `api`, which names no contract, so the key is the path
+ * the lists already spell. The consumers that read this map — the manifest
+ * the release writes and the coordinates `sdk-info` answers with — look it up
+ * by the same entry, so one spelling serves both sides.
  */
 val sdkBundleArtifactNames: Map<String, String> = mapOf(
     "pipeline-domain" to "pipelinek-domain",
@@ -934,6 +956,8 @@ val sdkBundleArtifactNames: Map<String, String> = mapOf(
     "pipeline-runtime-api" to "pipelinek-runtime-api",
     "pipeline-service-client" to "pipelinek-service-client",
     "pipeline-scripting-definition" to "pipelinek-scripting-definition",
+    "pipeline-step-sdk:api" to "pipelinek-step-sdk-api",
+    "pipeline-credentials-api" to "pipelinek-credentials-api",
     "pipeline-sdk-bom" to "pipelinek-sdk-bom",
 )
 
@@ -1093,8 +1117,14 @@ val publishedApiDumpDirs: Map<String, String> = publishedApiCoordinates.mapValue
  * A module that nothing ships is NOT here: with no published bytes to compare
  * against, the second reading would have nothing to say, and the guard it does
  * have is the review of the committed baseline.
+ *
+ * The list is empty: the two modules it carried are published contracts now,
+ * so their previous artifact is read from a Maven repository like every other
+ * published module. The mechanism stays because a future guarded module whose
+ * JAR travels in the distribution without a coordinate would need exactly
+ * this reading, and the comparison would otherwise have nowhere to put it.
  */
-val guardedUnpublishedModules = listOf("pipeline-credentials-api", "pipeline-step-sdk:api")
+val guardedUnpublishedModules = emptyList<String>()
 
 // The geometry of the comparison, handed to `:pipeline-release` — the module
 // that decides — so that the build script and the decision agree on which
@@ -1341,7 +1371,7 @@ val publishSdkForExternalPlugin by tasks.registering {
 
 // ── the SDK bundle for a REMOTE Maven repository ─────────────────────────────────
 //
-// Six coordinates, ONE version, and the shape a Maven repository on the other side of the
+// Every published coordinate, ONE version, and the shape a Maven repository on the other side of the
 // network expects: a POM, the JAR, the sources, the javadoc, a detached signature and a
 // checksum per file.
 //
@@ -1355,7 +1385,7 @@ val publishSdkForExternalPlugin by tasks.registering {
 // somewhere else: `sdk-repo-staging`, a repository with the SAME shape as a remote one
 // (`group/artifact/version/`), published by a SECOND publication built from the SAME component.
 //
-// One component, two publications, one set of coordinates: the six are DERIVED from the two
+// One component, two publications, one set of coordinates: the set is DERIVED from the two
 // lists that already exist, so the bundle cannot publish a module the RC does not publish, and
 // cannot omit one it does.
 //
@@ -1409,6 +1439,14 @@ val sdkPomMetadata = mapOf(
         "PipelineK Scripting Definition" to
             "The definition of a PipelineK .pipeline.kts: the @KotlinScript class, its compilation configuration and the template marker an IDE discovers it by."
         ),
+    "pipeline-step-sdk:api" to (
+        "PipelineK Step SDK API" to
+            "The contract a PipelineK step author compiles against: the step carrier, the JSON accessors and the workspace path anchors."
+        ),
+    "pipeline-credentials-api" to (
+        "PipelineK Credentials API" to
+            "The credentials contract of PipelineK: the scope, the secret store and the redaction a provider compiles against."
+        ),
     "pipeline-sdk-bom" to (
         "PipelineK SDK BOM" to
             "The resolution document that pins every published PipelineK SDK contract to one version."
@@ -1431,7 +1469,7 @@ val sdkBundleRepositoryDir = layout.buildDirectory.dir("sdk-repo-staging")
 //
 // The coordinates do NOT change here. The Maven registry of GitHub Packages accepts
 // any groupId — measured in its own documentation, which uses `com.example` as its
-// example — so the six coordinates keep the group this build declares
+// example — so the published coordinates keep the group this build declares
 // (`dev.rubentxu.pipelinek`) and a consumer's build does not change between the
 // two channels. The only thing that changes is WHERE the bytes are served from.
 //
@@ -1444,8 +1482,13 @@ val sdkGithubPackagesUrl = providers.gradleProperty("sdkGithubPackagesUrl")
 
 subprojects {
     val moduleProject = this
-    val isBundleModule = sdkBundleModules.contains(moduleProject.name)
-    val isBomModule = moduleProject.name == "pipeline-sdk-bom"
+    // Membership is tested by project path, not by project name: a nested
+    // project answers to its leaf name (`api`), which names no entry in
+    // `sdkBundleModules`, while its path without the leading colon is the
+    // entry itself. For a top-level project the two spellings coincide.
+    val modulePath = moduleProject.path.removePrefix(":")
+    val isBundleModule = sdkBundleModules.contains(modulePath)
+    val isBomModule = modulePath == "pipeline-sdk-bom"
 
     if (isBundleModule) {
         // The POM metadata is applied to EVERY Maven publication of the module, which today is
@@ -1463,9 +1506,9 @@ subprojects {
                     // name would publish `:pipeline-domain` as `pipeline-domain`, and the
                     // name a consumer resolves is the product's name.
                     group = sdkBundleGroup
-                    artifactId = sdkBundleArtifactNames.getValue(moduleProject.name)
+                    artifactId = sdkBundleArtifactNames.getValue(modulePath)
 
-                    val metadata = sdkPomMetadata[moduleProject.name] ?: return@configureEach
+                    val metadata = sdkPomMetadata[modulePath] ?: return@configureEach
                     pom {
                         name.set(metadata.first)
                         description.set(metadata.second)
@@ -1562,17 +1605,17 @@ subprojects {
     }
 }
 
-// The one task that stages the bundle: it publishes the six coordinates into the staging
+// The one task that stages the bundle: it publishes every coordinate into the staging
 // repository. It does NOT sign, and it does NOT verify: the signature is the act of the
 // publisher's key (a script that knows the trust set), and the verification is an instrument
 // that can fail. `scripts/release/stage-sdk-bundle.sh` runs the three in that order.
 tasks.register("sdkBundle") {
     group = "build"
-    description = "Publishes the six SDK coordinates into the staging Maven repository, with the shape a remote repository expects."
+    description = "Publishes every SDK coordinate into the staging Maven repository, with the shape a remote repository expects."
     dependsOn(sdkBundleModules.map { ":$it:publishSdkBundlePublicationToStagingRepository" })
 }
 
-// ── the remote destination of the six coordinates ────────────────────────────────
+// ── the remote destination of the published coordinates ────────────────────────
 //
 // Central Portal is NOT a Maven-layout HTTP repository: the service that accepted a push
 // per file is retired, and what the portal accepts is a BUNDLE — a ZIP with the layout of
@@ -1593,7 +1636,7 @@ val sdkRemoteUploadUrl = providers.gradleProperty("sdkRemoteUploadUrl")
 
 // The name the destination shows for the deployment. It names the PUBLICATION and not the
 // artifact: the destination groups the files it receives into one deployment, and a name
-// that said "six coordinates" would say nothing.
+// that said "every coordinate" would say nothing.
 val sdkRemoteDeploymentName = providers.gradleProperty("sdkRemoteDeploymentName")
     .orElse("pipelinek-${project.version}")
     .get()
@@ -1820,14 +1863,14 @@ val sdkStagedBytesCheck = tasks.register("sdkStagedBytesCheck") {
     }
 }
 
-// The publication in the mirror. It is six publications, one per coordinate, and
+// The publication in the mirror. It is one publication per coordinate, and
 // the aggregator exists so that the operator runs ONE command and the graph
-// shows what it does. Each of the six tasks carries the same dependencies (they
+// shows what it does. Each of those tasks carries the same dependencies (they
 // are configured where the publication is created, because the plugin creates
 // them there).
 tasks.register("sdkPublishToGithubPackages") {
     group = "distribution"
-    description = "Publishes the six SDK coordinates to the mirror in GitHub Packages. It cannot run until the trust guard and the admission decision have passed."
+    description = "Publishes every SDK coordinate to the mirror in GitHub Packages. It cannot run until the trust guard and the admission decision have passed."
     dependsOn(
         sdkGithubPackagesPreconditions,
         sdkSigningTrustCheck,

@@ -373,6 +373,12 @@ object DslCompiledPipelineCompiler {
                 occurrence = occurrence,
                 scope = scope,
             )
+            is StepSpec.WithTools -> blockStepNode(
+                step = step,
+                parentToken = parentToken,
+                occurrence = occurrence,
+                scope = scope,
+            )
             // WaitUntil projects to canonical BlockStepNode (body-owning).
             // The else -> OpaqueStepNode catch-all MUST NOT fire for this key.
             is StepSpec.WaitUntilBlock -> blockStepNode(
@@ -501,6 +507,7 @@ object DslCompiledPipelineCompiler {
             is StepSpec.Dir -> step.steps
             is StepSpec.WithCredentialsBlock -> step.steps
             is StepSpec.WithEnv -> step.steps
+            is StepSpec.WithTools -> step.steps
             is StepSpec.Timestamps -> step.steps
             is StepSpec.WaitUntilBlock -> step.body
             // The lock body children compile like every other block
@@ -549,6 +556,24 @@ object DslCompiledPipelineCompiler {
         is StepSpec.WithEnv -> Json.encodeToString(JsonObject.serializer(), buildJsonObject {
             put("kind", "withEnv")
             put("overrides", JsonArray(step.overrides.map { JsonPrimitive(it) }))
+        })
+        // The payload carries the requirements and nothing else: no location
+        // is fabricated while compiling, because which release is installed,
+        // and where, is answered by the machine that runs the body.
+        is StepSpec.WithTools -> Json.encodeToString(JsonObject.serializer(), buildJsonObject {
+            put("kind", "withTools")
+            put(
+                "tools",
+                JsonArray(
+                    step.requirements.map { requirement ->
+                        buildJsonObject {
+                            put("name", requirement.name)
+                            put("version", requirement.version)
+                            requirement.digest?.let { put("digest", it.value) }
+                        }
+                    },
+                ),
+            )
         })
         is StepSpec.WithCredentialsBlock -> CredentialBindingsPayload.encode(
             step.bindings.map { it.toSpec() },

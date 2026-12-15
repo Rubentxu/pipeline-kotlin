@@ -347,6 +347,7 @@ object StepCatalogue {
         ContextKind.CREDENTIALS -> "CREDENTIALS"
         ContextKind.OUTPUT_DECORATOR -> "OUTPUT_DECORATOR"
         ContextKind.CANCELLATION -> "CANCELLATION"
+        ContextKind.TOOLS -> "TOOLS"
     }
 
     /** The name of the shape a body executes in. */

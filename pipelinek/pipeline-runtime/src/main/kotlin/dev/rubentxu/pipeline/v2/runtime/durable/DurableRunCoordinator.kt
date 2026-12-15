@@ -114,6 +114,8 @@ import dev.rubentxu.pipeline.v2.credentials.executor.BasicCredentialsCapabilityC
  * stage that quietly did nothing. There is no fourth kind of null here: every other fact has
  * exactly one answer, and this class computes it.
  */
+@Suppress("LongParameterList") // Every argument is named and read once; the alternative
+// would be a holder that exists only to satisfy a counting rule.
 class DurableRunCoordinator(
     state: RunState,
     policy: RunPolicy,
@@ -125,6 +127,8 @@ class DurableRunCoordinator(
     waitUntilControlJournal: WaitUntilControlJournal?,
     private val scriptedStageExecution: ScriptedStageExecution?,
     private val telemetry: PipelineTelemetry,
+    toolProvider: dev.rubentxu.pipeline.v2.domain.tool.ToolProvider =
+        LocalToolProvider.fromEnvironment(),
 ) {
     // The run's durable spine, the ports it was given and the values derived from them.
     private val journal = state.journal
@@ -354,6 +358,7 @@ class DurableRunCoordinator(
         eventSink = eventSink,
         clock = clock,
         idGenerator = idGenerator,
+        toolProvider = toolProvider,
     )
     // The step-execution spine. A body child walks it again through the engine's own
     // `BodyChildDispatcher` seam — handed to `bodyDispatch` as the single re-entry reference —

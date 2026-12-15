@@ -7,6 +7,7 @@ import dev.rubentxu.pipeline.v2.domain.step.ExecutionContextPatch
 import dev.rubentxu.pipeline.v2.sdk.runtime.durable.ShOptions
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertInstanceOf
 import org.junit.jupiter.api.io.TempDir
@@ -105,6 +106,43 @@ class InvocationPatchProjectionTest {
         // picks — `/ws/base-evil` begins with `/ws/base` as a string.
         val refused = assertInstanceOf<InvocationPatchProjection.Refused>(projected)
         assertEquals(true, refused.reason.contains("escapes the workspace"))
+    }
+
+    @Test
+    fun `a tools patch composes PATH and exports onto the options and releases onto the context`() {
+        val materialization = dev.rubentxu.pipeline.v2.domain.tool.ToolMaterialization(
+            release = dev.rubentxu.pipeline.v2.domain.tool.ToolRelease(
+                "probe",
+                "1",
+                dev.rubentxu.pipeline.v2.domain.Digest("sha256:probe-1"),
+            ),
+            root = "/opt/tools/probe/1",
+            binDirectories = listOf("/opt/tools/probe/1/bin"),
+            exports = mapOf("PROBE_HOME" to "/opt/tools/probe/1"),
+        )
+        val projected = projectInvocationPatch(
+            ExecutionContext.EMPTY,
+            options(mapOf("PATH" to SecretHandle.plain("/usr/bin"))),
+            ExecutionContextPatch.Tools(listOf(materialization)),
+        )
+
+        val applied = assertInstanceOf<InvocationPatchProjection.Applied>(projected)
+        assertEquals(
+            "/opt/tools/probe/1/bin:/usr/bin",
+            applied.shOptions.env["PATH"]?.materialize(),
+            "the tool directory leads the composed PATH",
+        )
+        assertEquals("/opt/tools/probe/1", applied.shOptions.env["PROBE_HOME"]?.materialize())
+        val overlay = assertInstanceOf<ContextOverlay.Tools>(applied.context.overlays.single())
+        assertEquals(
+            listOf(materialization.release),
+            overlay.releases,
+            "the context records the release identity and no path",
+        )
+        assertTrue(
+            "/opt/tools/probe/1" in applied.shOptions.sandbox.pathKeep,
+            "the activated directory survives the launcher path normalisation",
+        )
     }
 
     @Test

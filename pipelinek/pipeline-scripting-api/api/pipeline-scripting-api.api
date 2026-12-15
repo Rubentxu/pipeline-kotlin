@@ -12,6 +12,8 @@ public final class dev/rubentxu/pipeline/v2/dsl/BranchScope : dev/rubentxu/pipel
 	public fun registryStep-l-U9F2w (Ljava/lang/String;Ljava/lang/String;)V
 	public final fun sh (Ljava/lang/String;)V
 	public final fun sleep (J)V
+	public final fun withTools (Ljava/util/List;Lkotlin/jvm/functions/Function1;)V
+	public final fun withTools ([Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Lkotlin/jvm/functions/Function1;)V
 }
 
 public final class dev/rubentxu/pipeline/v2/dsl/DirectivesScope {
@@ -467,6 +469,8 @@ public class dev/rubentxu/pipeline/v2/dsl/StageScopeTopSteps : dev/rubentxu/pipe
 	public final fun withEnv (Ljava/util/List;Lkotlin/jvm/functions/Function1;)V
 	public final fun withEnv (Ljava/util/Map;Lkotlin/jvm/functions/Function1;)V
 	public final fun withEnv ([Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
+	public final fun withTools (Ljava/util/List;Lkotlin/jvm/functions/Function1;)V
+	public final fun withTools ([Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Lkotlin/jvm/functions/Function1;)V
 	public final fun writeFile (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
 	public static synthetic fun writeFile$default (Ldev/rubentxu/pipeline/v2/dsl/StageScopeTopSteps;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)V
 }
@@ -600,6 +604,8 @@ public abstract interface class dev/rubentxu/pipeline/v2/dsl/StepBodyScopeWrappe
 	public abstract fun withEnv (Ljava/util/List;Lkotlin/jvm/functions/Function1;)V
 	public abstract fun withEnv (Ljava/util/Map;Lkotlin/jvm/functions/Function1;)V
 	public abstract fun withEnv ([Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
+	public abstract fun withTools (Ljava/util/List;Lkotlin/jvm/functions/Function1;)V
+	public abstract fun withTools ([Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Lkotlin/jvm/functions/Function1;)V
 }
 
 public abstract interface annotation class dev/rubentxu/pipeline/v2/dsl/StepDslMarker : java/lang/annotation/Annotation {
@@ -1210,6 +1216,21 @@ public final class dev/rubentxu/pipeline/v2/dsl/StepSpec$WithEnv : dev/rubentxu/
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getName ()Ljava/lang/String;
 	public final fun getOverrides ()Ljava/util/List;
+	public final fun getSteps ()Ljava/util/List;
+	public fun getType ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/dsl/StepSpec$WithTools : dev/rubentxu/pipeline/v2/dsl/StepSpec {
+	public fun <init> (Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/dsl/StepSpec$WithTools;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/dsl/StepSpec$WithTools;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/dsl/StepSpec$WithTools;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getName ()Ljava/lang/String;
+	public final fun getRequirements ()Ljava/util/List;
 	public final fun getSteps ()Ljava/util/List;
 	public fun getType ()Ljava/lang/String;
 	public fun hashCode ()I

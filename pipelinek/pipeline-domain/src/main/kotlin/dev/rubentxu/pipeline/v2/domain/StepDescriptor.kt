@@ -159,4 +159,14 @@ sealed interface ContextKind {
      * scope here.
      */
     data object CANCELLATION : ContextKind
+
+    /**
+     * The body runs with tools activated around it.
+     *
+     * The activation is acquired when the body starts and released when it
+     * ends; this kind names the dimension the scope owns and nothing about
+     * where the tools are installed. The frame the scope pushes records the
+     * identities of the releases it activated, never their paths.
+     */
+    data object TOOLS : ContextKind
 }

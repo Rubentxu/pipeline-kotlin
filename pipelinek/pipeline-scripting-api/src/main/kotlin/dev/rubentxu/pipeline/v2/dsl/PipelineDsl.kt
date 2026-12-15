@@ -1017,6 +1017,31 @@ class BranchScope : StepEmitter<BranchScope> {
             body = inner.capture(),
         )
     }
+
+    /**
+     * `withTools` inside a parallel branch: the steps of the branch run with
+     * the tools it declares activated, and no other branch observes them.
+     *
+     * @param requirements the tools the branch declares, by name and version.
+     * @param block the steps that run with them activated.
+     */
+    fun withTools(
+        requirements: List<dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement>,
+        block: BranchScope.() -> Unit,
+    ) {
+        val inner = BranchScope()
+        inner.block()
+        sequence.declare(
+            StepSpec.WithTools(requirements = requirements, steps = inner.capture()),
+        )
+    }
+
+    fun withTools(
+        vararg requirements: dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement,
+        block: BranchScope.() -> Unit,
+    ) {
+        withTools(requirements.toList(), block)
+    }
 }
 
 /**

@@ -100,6 +100,28 @@ interface StepBodyScopeWrappers {
     fun withEnv(overrides: Map<String, String>, block: StepBodyScope.() -> Unit)
 
     /**
+     * DECLARES the wrapper that runs the body with tools activated.
+     *
+     * @param requirements the tools the body needs, by name and version
+     * @param block the steps that run with the tools activated
+     */
+    fun withTools(
+        requirements: List<dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement>,
+        block: StepBodyScope.() -> Unit,
+    )
+
+    /**
+     * DECLARES the wrapper that runs the body with tools activated.
+     *
+     * @param requirements the tools the body needs, by name and version
+     * @param block the steps that run with the tools activated
+     */
+    fun withTools(
+        vararg requirements: dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement,
+        block: StepBodyScope.() -> Unit,
+    )
+
+    /**
      * DECLARES the wrapper that runs the body in a directory.
      *
      * @param path the workspace-relative directory

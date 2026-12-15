@@ -106,6 +106,28 @@ internal fun projectInvocationPatch(
     // The credential lease is projected by the lease preamble, which owns the acquisition and
     // the release. The seam is honest about what it does not do, and says so.
     is ExecutionContextPatch.CredentialLease -> InvocationPatchProjection.Applied(parent, options)
+
+    is ExecutionContextPatch.Tools -> {
+        val parentPath = options.env["PATH"]?.materialize() ?: System.getenv("PATH")
+        when (
+            val composed = dev.rubentxu.pipeline.v2.domain.tool.composeToolEnvironment(
+                parentPath,
+                patch.materializations,
+            )
+        ) {
+            is dev.rubentxu.pipeline.v2.domain.tool.ToolComposition.Refused ->
+                InvocationPatchProjection.Refused(composed.reason.message)
+            is dev.rubentxu.pipeline.v2.domain.tool.ToolComposition.Composed -> InvocationPatchProjection.Applied(
+                context = contextWith(parent, patch),
+                shOptions = options.copy(
+                    env = options.env + composed.environment.mapValues { SecretHandle.plain(it.value) },
+                    sandbox = options.sandbox.copy(
+                        pathKeep = options.sandbox.pathKeep + toolPathKeep(patch.materializations),
+                    ),
+                ),
+            )
+        }
+    }
 }
 
 /**
@@ -140,8 +162,33 @@ private fun contextWith(
         is BodyContextDerivation.Rejected -> parent
     }
 
+    is ExecutionContextPatch.Tools -> when (
+        val derived = deriveChildExecutionContext(
+            parent = parent,
+            projection = BodyContextProjection.ToolActivation,
+            runtime = BodyRuntimeValue.ToolValue(patch.materializations),
+        )
+    ) {
+        is BodyContextDerivation.Derived -> derived.context
+        is BodyContextDerivation.Rejected -> parent
+    }
+
     else -> parent
 }
+
+/**
+ * The `PATH` keep entries a tool activation needs under the local profile.
+ *
+ * The launcher's path normalisation keeps an entry when its parent directory
+ * is in the keep set, so each activated directory contributes its parent.
+ * Without this the directories a scope activated would be filtered back out
+ * at launch, and the activation would silently not happen.
+ */
+internal fun toolPathKeep(
+    materializations: List<dev.rubentxu.pipeline.v2.domain.tool.ToolMaterialization>,
+): Set<String> = materializations.flatMap { materialization ->
+    materialization.binDirectories.mapNotNull { directory -> Path.of(directory).parent?.toString() }
+}.toSet()
 
 /**
  * The directory a `dir` scope — or a directory patch — resolves to, or `null` when it escapes

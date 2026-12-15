@@ -48,6 +48,8 @@ internal class BodyDispatch(
     private val eventSink: EventSink,
     private val clock: Clock,
     private val idGenerator: IdGenerator,
+    private val toolProvider: dev.rubentxu.pipeline.v2.domain.tool.ToolProvider =
+        LocalToolProvider.fromEnvironment(),
 ) {
 
     @Suppress("LongParameterList") // Every argument is named and read once; the alternative
@@ -97,6 +99,18 @@ internal class BodyDispatch(
             // body then re-enters the engine through the same child loop every other block
             // Step uses. Routed BY POLICY, never by Step name, and never dispatched as an
             // empty shell.
+            is BodyExecutionProjection.ToolActivation -> return executeToolActivatedBody(
+                requirements = projection.requirements,
+                block = block,
+                runId = runId,
+                stageName = stageName,
+                stageIndex = stageIndex,
+                stepIndex = stepIndex,
+                stageShOptions = stageShOptions,
+                parentBodyPath = parentBodyPath,
+                spanScope = scopeInBody,
+                reentry = reentry,
+            )
             is BodyExecutionProjection.CredentialLease -> return executeCredentialLeasedBody(
                 bindings = projection.bindings,
                 block = block,
@@ -358,6 +372,137 @@ internal class BodyDispatch(
             cleanup = leased.close()
         }
         return mergeBodyAndCleanup(bodyOutcome, cleanup)
+    }
+
+    /**
+     * A tool activation as a body PREAMBLE, the same shape as a credential lease.
+     *
+     * Each requirement is acquired from the local provider before any child
+     * runs; a refusal returns before dispatch with the reason named, and a
+     * composition that cannot be decided does the same. On success the
+     * children run under options derived from the stage's own — the parent
+     * value is copied, never mutated, so siblings and the caller keep the
+     * environment they had — and the context they receive records only the
+     * releases, never the paths. Every acquired handle is closed when the
+     * scope ends, on success, on failure and on cancellation alike: the
+     * close is the `finally` of the same attempt that ran the body.
+     */
+    @Suppress("LongParameterList") // Every argument is named and read once; the alternative
+    // would be a holder that exists only to satisfy a counting rule.
+    private suspend fun executeToolActivatedBody(
+        requirements: List<dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement>,
+        block: BlockStepNode,
+        runId: RunId,
+        stageName: String,
+        stageIndex: Int,
+        stepIndex: Int,
+        stageShOptions: ShOptions,
+        parentBodyPath: List<BlockSegment>,
+        spanScope: SpanScope,
+        reentry: BodyChildDispatcher,
+    ): StepOutcome {
+        val handles = mutableListOf<dev.rubentxu.pipeline.v2.domain.tool.ToolHandle>()
+        try {
+            for (requirement in requirements) {
+                when (val acquisition = toolProvider.acquire(requirement)) {
+                    is dev.rubentxu.pipeline.v2.domain.tool.ToolAcquisition.Acquired ->
+                        handles.add(acquisition.handle)
+                    is dev.rubentxu.pipeline.v2.domain.tool.ToolAcquisition.Refused ->
+                        return refuseToolActivation(
+                            block, runId, stageIndex, stepIndex, acquisition.reason,
+                        )
+                }
+            }
+            val materializations = handles.map { it.materialization }
+            val parentPath = stageShOptions.env["PATH"]?.materialize() ?: System.getenv("PATH")
+            val composed = when (
+                val composition = dev.rubentxu.pipeline.v2.domain.tool.composeToolEnvironment(
+                    parentPath,
+                    materializations,
+                )
+            ) {
+                is dev.rubentxu.pipeline.v2.domain.tool.ToolComposition.Composed -> composition
+                is dev.rubentxu.pipeline.v2.domain.tool.ToolComposition.Refused ->
+                    return refuseToolActivation(block, runId, stageIndex, stepIndex, composition.reason)
+            }
+            val childContext = when (
+                val derived = dev.rubentxu.pipeline.v2.domain.step.deriveChildExecutionContext(
+                    parent = spanScope.ambient,
+                    projection = dev.rubentxu.pipeline.v2.domain.step.BodyContextProjection.ToolActivation,
+                    runtime = dev.rubentxu.pipeline.v2.domain.step.BodyRuntimeValue.ToolValue(
+                        materializations,
+                    ),
+                )
+            ) {
+                is dev.rubentxu.pipeline.v2.domain.step.BodyContextDerivation.Derived -> derived.context
+                is dev.rubentxu.pipeline.v2.domain.step.BodyContextDerivation.Rejected ->
+                    return refuseToolActivation(
+                        block,
+                        runId,
+                        stageIndex,
+                        stepIndex,
+                        dev.rubentxu.pipeline.v2.domain.tool.ToolRefusal.InvalidDescriptor(
+                            requirements.first(),
+                            "the activation could not be projected: ${derived.reason}",
+                        ),
+                    )
+            }
+            val childShOptions = stageShOptions.copy(
+                env = stageShOptions.env + composed.environment.mapValues {
+                    dev.rubentxu.pipeline.v2.domain.SecretHandle.plain(it.value)
+                },
+                sandbox = stageShOptions.sandbox.copy(
+                    pathKeep = stageShOptions.sandbox.pathKeep + toolPathKeep(materializations),
+                ),
+            )
+            return invokeBodyChildren(
+                block = block,
+                runId = runId,
+                stageName = stageName,
+                stageIndex = stageIndex,
+                stepIndex = stepIndex,
+                childShOptions = childShOptions,
+                parentBodyPath = parentBodyPath,
+                spanScope = spanScope.withAmbient(childContext),
+                reentry = reentry,
+            )
+        } finally {
+            handles.forEach { it.close() }
+        }
+    }
+
+    /**
+     * Refuses a tool activation before any child runs, and publishes the refusal.
+     *
+     * The event is the observable record: the rejection happens before any
+     * child step starts, so without it an observer would see a stage fail
+     * with no step naming why. The returned outcome carries the same named
+     * reason and its classified failure kind.
+     */
+    private fun refuseToolActivation(
+        block: BlockStepNode,
+        runId: RunId,
+        stageIndex: Int,
+        stepIndex: Int,
+        reason: dev.rubentxu.pipeline.v2.domain.tool.ToolRefusal,
+    ): StepOutcome {
+        eventSink.append(
+            dev.rubentxu.pipeline.v2.events.StepFailed(
+                eventId = idGenerator.next(),
+                runId = runId.value,
+                sequence = 0L,
+                occurredAt = clock.now(),
+                stageIndex = stageIndex,
+                stepIndex = stepIndex,
+                stepName = block.pluginStepId.value,
+                stepType = "withTools",
+                failureKind = reason.failureKind,
+                message = reason.message,
+            ),
+        )
+        return StepOutcome.Failure(
+            PipelineFailure(reason.failureKind, "withTools: ${reason.message}"),
+        )
     }
 
     /**

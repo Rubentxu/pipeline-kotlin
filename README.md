@@ -412,7 +412,9 @@ The last row is the honest one: the capabilities `runtime.inspect.v1`, `runtime.
 
 `pipelinek steps` prints the index of what this build supports: every step and every directive of the composition it would run —the core, the plugins of the installation, and the ones you name with `--plugin-jar`. The index is read from the same registry a run is composed from, so it cannot name a step nobody registered, and it cannot omit one everybody can use.
 
-It also carries the scopes the DSL writes —`retry`, `timeout`, `catchError`, `dir`, `withEnv`, `withCredentials`, `timestamps` and `warnError`—, which the engine executes from their declaration instead of from a registered handler.
+It also carries the scopes the DSL writes —`retry`, `timeout`, `catchError`, `dir`, `withEnv`, `withCredentials`, `withTools`, `timestamps` and `warnError`—, which the engine executes from their declaration instead of from a registered handler.
+
+`withTools` declares tools by name and version —`withTools(ToolRequirement("jdk", "21")) { … }`— and activates the release already installed on the machine: no path travels in the plan, and a tool that is not installed (or installed at another version or digest) refuses the scope by name before its body runs. Installations live under one root, named by the `pipelinek.tools.root` system property or `PIPELINEK_TOOLS_ROOT`: `<root>/<name>/<version>/` holds a `tool.json` descriptor (`name`, `version`, `digest`, and optionally `binDirs` and `exports`) beside the tool's own directories. Inside the scope the tool's directories lead `PATH` and its exports are set; outside, neither is. Nothing is downloaded and nothing is installed by the product.
 
 Five entries publish a Jenkins equivalent that behaves differently here, and the card of each one says so: `timestamps` announces its scope with the `TimestampsEntered` and `TimestampsExited` events and decorates nothing; `milestone` observes the ordinal within the run and coordinates no builds; `publishHTML` writes the archive of reports per run and refuses `keepAll = true`; `input` treats the `submitter` as an attribution and not as an authorization; and `waitUntil` uses as its predicate the outcome of the steps its body declares.
 
@@ -463,7 +465,7 @@ core.sh
   deprecation   (none)
 ```
 
-The payload schema is the one the step's codec declares: 32 of the 34 core steps declare an input schema —only `core.agent` and `core.when` declare none— and nine entries declare a schema of the output, the eight of `core-utils` and `http.request`. A step that declares no schema publishes none, and its card says `(none)`.
+The payload schema is the one the step's codec declares: 33 of the 35 core steps declare an input schema —only `core.agent` and `core.when` declare none— and nine entries declare a schema of the output, the eight of `core-utils` and `http.request`. A step that declares no schema publishes none, and its card says `(none)`.
 
 The table of equivalences with Jenkins is NOT written here, and that is the point: it lives in the catalogue, which is built from the code —every step declares its equivalent and its divergence in the descriptor that describes it, and the catalogue reads them. A table written in a document is a second authority for a fact the code already owns, and it drifts the first time a step is added. This README names the verbs that read it (`pipelinek steps` for the index, `pipelinek describe` for the card of one entry, `pipelinek migrate` for what it offers for a step of Jenkins) and the document that carries it; the readable table is generated from that same code for the web.
 

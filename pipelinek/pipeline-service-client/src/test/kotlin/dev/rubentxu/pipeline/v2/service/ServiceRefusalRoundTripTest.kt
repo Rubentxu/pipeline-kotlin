@@ -83,6 +83,7 @@ class ServiceRefusalRoundTripTest {
             ServiceRefusal.DescribeParametersRefused("not-compiled", "the script does not compile"),
             ServiceRefusal.ConfigurationProviderRefused("session-closed", "the session is gone"),
             ServiceRefusal.CredentialProviderRefused("session-closed", "the session is gone"),
+            ServiceRefusal.ToolProviderRefused("session-closed", "the session is gone"),
             ServiceRefusal.CancelNotAuthorized,
             ServiceRefusal.RunCancelRefused("already-terminal", "the run ended"),
             ServiceRefusal.AnswerNotAuthorized,

@@ -43,33 +43,50 @@ import java.util.concurrent.atomic.AtomicBoolean
  * back; a provider the lease does not own is the service's, shared by every broker, and the
  * lease never closes it.
  *
+ * A lease may also serve the tool broker of the run, on its own socket with its own token, when
+ * the run was started naming a tool provider. The two brokers are independent: a lease that
+ * serves tools serves credentials only when [servesCredentials] says so, and a run given tools
+ * from a controller and no credential broker keeps opening the local store for its credentials
+ * exactly as a run without a broker does.
+ *
  * @property directory where the run finds the socket and the token.
+ * @property servesCredentials whether this lease opened the credential broker of the run.
+ * @property servesTools whether this lease opened the tool broker of the run.
  */
 internal class RunBrokerLease private constructor(
     val directory: Path,
-    private val broker: RunCredentialBroker,
+    private val broker: RunCredentialBroker?,
+    private val toolBroker: RunToolBroker?,
     private val owned: CredentialProvider?,
+    private val ownedToolPort: ToolBrokerPort?,
+    val servesCredentials: Boolean,
+    val servesTools: Boolean,
 ) : AutoCloseable {
 
     private val closed = AtomicBoolean(false)
 
     /**
-     * Stops the broker, removes everything the lease created and closes the provider the lease
-     * owns, if it owns one. Idempotent.
+     * Stops the brokers, removes everything the lease created and closes what the lease owns.
+     * Idempotent.
      *
-     * The broker goes first: stopping it interrupts a request that is waiting for a connected
-     * controller, and only then is the provider closed, so that whatever the provider still
-     * holds for the run is released after nothing can ask for more.
+     * The brokers go first: stopping them interrupts a request that is waiting for a connected
+     * controller, and only then is a provider closed, so that whatever it still holds for the
+     * run is released after nothing can ask for more.
      */
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         try {
-            broker.close()
+            broker?.close()
         } finally {
             try {
-                deleteTree(directory)
+                toolBroker?.close()
             } finally {
-                closeQuietly(owned)
+                try {
+                    deleteTree(directory)
+                } finally {
+                    closeQuietly(owned)
+                    closeToolPort(ownedToolPort)
+                }
             }
         }
     }
@@ -81,6 +98,12 @@ internal class RunBrokerLease private constructor(
 
         /** The name of the file with the token of the session. */
         const val TOKEN_FILE_NAME: String = "session"
+
+        /** The name of the tool socket inside the directory of a lease. */
+        const val TOOL_SOCKET_FILE_NAME: String = "tool.sock"
+
+        /** The name of the file with the token of the tool session. */
+        const val TOOL_TOKEN_FILE_NAME: String = "tool-session"
 
         /**
          * The longest socket path the runtime binds, in UTF-8 bytes.
@@ -121,6 +144,13 @@ internal class RunBrokerLease private constructor(
          *   no store behind the service.
          * @param ownsProvider whether the lease owns [provider]: it closes it with the lease,
          *   and closes it too when the lease cannot be opened.
+         * @param toolPort where the tool releases of the run come from, or null when this lease
+         *   serves no tool broker.
+         * @param serveCredentials whether this lease opens the credential broker. False is a
+         *   lease for tools alone: the run is given no credential broker and keeps the
+         *   credential seam it would have had without one.
+         * @param ownsToolPort whether the lease owns [toolPort], closed with the lease and also
+         *   when the lease cannot be opened.
          * @throws RunBrokerLeaseException when the lease could not be opened.
          */
         fun open(
@@ -128,12 +158,17 @@ internal class RunBrokerLease private constructor(
             grants: Set<CredentialGrant>,
             provider: CredentialProvider?,
             ownsProvider: Boolean = false,
+            toolPort: ToolBrokerPort? = null,
+            serveCredentials: Boolean = true,
+            ownsToolPort: Boolean = false,
         ): RunBrokerLease {
             val owned = provider.takeIf { ownsProvider }
+            val ownedToolPort = toolPort.takeIf { ownsToolPort }
             try {
-                return bind(root, grants, provider, owned)
+                return bind(root, grants, provider, owned, toolPort, ownedToolPort, serveCredentials)
             } catch (failure: RunBrokerLeaseException) {
                 closeQuietly(owned)
+                closeToolPort(ownedToolPort)
                 throw failure
             }
         }
@@ -143,6 +178,9 @@ internal class RunBrokerLease private constructor(
             grants: Set<CredentialGrant>,
             provider: CredentialProvider?,
             owned: CredentialProvider?,
+            toolPort: ToolBrokerPort?,
+            ownedToolPort: ToolBrokerPort?,
+            serveCredentials: Boolean,
         ): RunBrokerLease {
             val absoluteRoot = root.toAbsolutePath()
             val name = UUID.randomUUID().toString().replace("-", "").take(DIRECTORY_NAME_CHARS)
@@ -156,16 +194,44 @@ internal class RunBrokerLease private constructor(
             } catch (_: IOException) {
                 throw RunBrokerLeaseException("the directory of a run broker could not be created")
             }
-            val token = CredentialBrokerWire.newSessionToken()
-            var transport: UnixSocketTransport? = null
+            val transports = mutableListOf<UnixSocketTransport>()
             try {
-                writeToken(directory.resolve(TOKEN_FILE_NAME), token)
-                transport = UnixSocketTransport.bind(directory.resolve(SOCKET_FILE_NAME))
-                val broker = RunCredentialBroker(transport, token, grants, provider).start()
-                return RunBrokerLease(directory, broker, owned)
+                val broker = if (serveCredentials) {
+                    val token = CredentialBrokerWire.newSessionToken()
+                    writeToken(directory.resolve(TOKEN_FILE_NAME), token)
+                    val transport = UnixSocketTransport.bind(directory.resolve(SOCKET_FILE_NAME))
+                    transports.add(transport)
+                    RunCredentialBroker(transport, token, grants, provider).start()
+                } else {
+                    null
+                }
+                val toolBroker = if (toolPort != null) {
+                    val toolToken = CredentialBrokerWire.newSessionToken()
+                    writeToken(directory.resolve(TOOL_TOKEN_FILE_NAME), toolToken)
+                    val toolTransport = UnixSocketTransport.bind(directory.resolve(TOOL_SOCKET_FILE_NAME))
+                    transports.add(toolTransport)
+                    RunToolBroker(toolTransport, toolToken, toolPort).start()
+                } else {
+                    null
+                }
+                return RunBrokerLease(
+                    directory = directory,
+                    broker = broker,
+                    toolBroker = toolBroker,
+                    owned = owned,
+                    ownedToolPort = ownedToolPort,
+                    servesCredentials = serveCredentials,
+                    servesTools = toolPort != null,
+                )
             } catch (_: Exception) {
                 try {
-                    transport?.close()
+                    transports.forEach { transport ->
+                        try {
+                            transport.close()
+                        } catch (_: Exception) {
+                            // Every transport is closed on the way out; one that resists does not stop the rest.
+                        }
+                    }
                 } finally {
                     deleteTree(directory)
                 }
@@ -196,6 +262,15 @@ internal class RunBrokerLease private constructor(
         private fun closeQuietly(provider: CredentialProvider?) {
             try {
                 provider?.close()
+            } catch (_: Exception) {
+                // The lease is going away; there is nobody to tell and nothing left to protect.
+            }
+        }
+
+        /** Closes [port] if there is one; a failure to give it back must not hide how the lease ended. */
+        private fun closeToolPort(port: ToolBrokerPort?) {
+            try {
+                port?.close()
             } catch (_: Exception) {
                 // The lease is going away; there is nobody to tell and nothing left to protect.
             }
@@ -265,9 +340,15 @@ internal class RunBrokerFactory(
     private val grantsOf: (String?) -> Set<CredentialGrant>,
 ) {
 
+    /** The grants of the client whose token has [clientDigest]. */
+    fun grantsFor(clientDigest: String?): Set<CredentialGrant> = grantsOf(clientDigest)
+
+    /** The service's own credential provider, shared by every broker it opens. */
+    fun localProvider(): CredentialProvider? = provider
+
     /** The broker of one run started by the client whose token has [clientDigest]. */
     fun open(clientDigest: String?): RunBrokerLease =
-        RunBrokerLease.open(root, grantsOf(clientDigest), provider)
+        openForRun(clientDigest, provider, ownsCredential = false, toolPort = null, serveCredentials = true)
 
     /**
      * The broker of one run whose credentials are held by a connected controller.
@@ -289,6 +370,32 @@ internal class RunBrokerFactory(
         val grants = grantsOf(clientDigest)
         return RunBrokerLease.open(root, grants, buildConnected(grants), ownsProvider = true)
     }
+
+    /**
+     * The broker of one run, with the credential provider and the tool port the run was given.
+     *
+     * The grants are the ones of the client that started the run, looked up once here. A
+     * [toolPort] belongs to the run: the lease closes it when the run is over, and also when
+     * the lease cannot be opened. With [serveCredentials] false the lease opens no credential
+     * broker at all, and the run keeps the credential seam it would have had without a lease:
+     * tools from a controller and credentials from the local store are not mixed by accident.
+     */
+    fun openForRun(
+        clientDigest: String?,
+        credentialProvider: CredentialProvider?,
+        ownsCredential: Boolean,
+        toolPort: ToolBrokerPort?,
+        serveCredentials: Boolean,
+    ): RunBrokerLease =
+        RunBrokerLease.open(
+            root = root,
+            grants = grantsOf(clientDigest),
+            provider = credentialProvider,
+            ownsProvider = ownsCredential,
+            toolPort = toolPort,
+            serveCredentials = serveCredentials,
+            ownsToolPort = toolPort != null,
+        )
 
     /** Removes the leftovers of earlier processes of the service. */
     fun sweep() = RunBrokerLease.sweep(root)

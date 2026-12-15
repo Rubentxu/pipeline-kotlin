@@ -165,9 +165,7 @@ private fun runDurablePipelineOwned(
     // `pipeline.workspace.root` any more (the historical writers were
     // F5.1 SCM/Git and F5.2 JUnit; F5.2 JUnit migrated to the typed
     // capability here; F5.1 SCM/Git migration is a sibling follow-up.
-    val ownership = acquireDurableOwnership(
-        scope = scope,
-        config = config,
+    val ownership = acquireDurableOwnership(scope = scope, config = config,
         controlDirRoot = controlDirRoot,
         eventStore = eventStore,
         definitionId = definition.definitionId,
@@ -316,6 +314,7 @@ private fun runDurablePipelineOwned(
                                 // or that breaks a rule, refuses the run before it
                                 // starts.
                                 configuration = configuration,
+                                toolProvider = config.toolBrokerDir()?.let { SocketToolProvider.inDirectory(it) },
                             ),
                             // S6/G: the frozen composition, not a step registry plus a classloader.
                             composition = composition,

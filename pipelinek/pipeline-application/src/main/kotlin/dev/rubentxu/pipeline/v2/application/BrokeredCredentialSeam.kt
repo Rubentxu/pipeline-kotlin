@@ -19,6 +19,13 @@ import java.nio.file.Path
 internal fun CliFlags.brokerDir(): Path? = credentialBrokerPath?.let(Path::of)
 
 /**
+ * The directory of the tool broker this run was given, or null when it was given none.
+ *
+ * The flag travels as text because that is what an argv holds; the run reads it as a path in ONE place.
+ */
+internal fun CliFlags.toolBrokerDir(): Path? = toolBrokerPath?.let(Path::of)
+
+/**
  * The credential seam of a run whose credentials come from a broker.
  *
  * ## What changes against the local store

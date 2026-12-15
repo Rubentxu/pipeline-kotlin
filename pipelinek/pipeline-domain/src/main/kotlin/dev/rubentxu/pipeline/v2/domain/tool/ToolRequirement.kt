@@ -156,6 +156,23 @@ sealed interface ToolRefusal {
         override val failureKind: FailureKind = FailureKind.INFRASTRUCTURE
     }
 
+    /**
+     * The provider that owns the requirement could not be asked, or did not answer.
+     *
+     * [reason] is the fixed word of the failure —the session is gone, the answer
+     * never arrived, the broker of the run could not be reached— and nothing
+     * else: a reason built from what the provider read could carry detail of
+     * the backend that answered, which is not the run's to publish.
+     */
+    data class Unavailable(val reason: String) : ToolRefusal {
+        init {
+            require(reason.isNotBlank()) { "ToolRefusal.Unavailable.reason must not be blank" }
+        }
+
+        override val message: String = "the tool provider did not answer: $reason"
+        override val failureKind: FailureKind = FailureKind.INFRASTRUCTURE
+    }
+
     /** One scope asked for two different releases of the same tool. */
     data class DuplicateTool(val name: String) : ToolRefusal {
         override val message: String =

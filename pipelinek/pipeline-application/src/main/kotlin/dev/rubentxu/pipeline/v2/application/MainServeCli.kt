@@ -25,7 +25,7 @@ internal const val SERVE_USAGE: String =
         "[--trust-profile <trusted-local|private-auth>] [--authorization-file <path>] " +
         "[--scripts <dir>] [--workspaces <dir>] " +
         "[--run-deadline-ms <n>] [--start-deadline-ms <n>] " +
-        "[--run-allow-network] [--max-supervised-runs <n>] [--credential-sessions]"
+        "[--run-allow-network] [--max-supervised-runs <n>] [--credential-sessions] [--tool-sessions]"
 
 /**
  * The requests `serve` accepts.
@@ -70,6 +70,13 @@ internal const val SERVE_USAGE: String =
  * refusal and refuses any start that names a credential provider: a
  * capability nobody asked for is not opened by accident.
  *
+ * `--tool-sessions` is the opt-in of the TOOL sessions, and it is the only
+ * mode in which a run may ask a connected controller for a tool release.
+ * Without it the service answers `tool.provider.*` with a refusal that names
+ * the missing capability and refuses any start that names a tool provider:
+ * a capability nobody asked for is not opened by accident, and a client can
+ * tell a service without it from one that merely refused its session.
+ *
  * ## Why the opt-in CLOSES the local store
  *
  * Because the two sources of credentials are mutually exclusive by
@@ -97,6 +104,7 @@ internal val SERVE_REQUEST: CliRequest = CliRequest(
         CliOption("--run-allow-network", takesValue = false),
         CliOption("--max-supervised-runs", takesValue = true),
         CliOption("--credential-sessions", takesValue = false),
+        CliOption("--tool-sessions", takesValue = false),
     ),
 )
 
@@ -232,19 +240,20 @@ internal fun runServeVerb(args: Array<String>, out: PrintStream, err: PrintStrea
     // composition is told what the service may do, and the verb is the one
     // that reads what the operator asked for.
     val credentialSessions = accepted.flags.contains("--credential-sessions")
+    val toolSessions = accepted.flags.contains("--tool-sessions")
     val composed = composeServiceToServe(
         substrate,
         policy,
         authorizations,
         SystemClock(),
         err,
-        openings = ServeOpenings(credentialSessions = credentialSessions),
+        openings = ServeOpenings(credentialSessions = credentialSessions, toolSessions = toolSessions),
     )
     val service = when (composed) {
         is ServeComposition.Composed -> composed
         is ServeComposition.Refused -> return composed.exit
     }
-    return serveUntilStopped(service, substrate, profile, authorizationPath, policy, out, credentialSessions)
+    return serveUntilStopped(service, substrate, profile, authorizationPath, policy, out, credentialSessions, toolSessions)
 }
 
 /**
@@ -334,12 +343,14 @@ internal sealed interface ServeComposition {
  * @property telemetryOpening how the telemetry is opened.
  * @property credentialSessions whether the service serves the sessions of the credential
  *   providers, and therefore whether it opens the local store at all.
+ * @property toolSessions whether the service serves the sessions of the tool providers.
  */
 internal data class ServeOpenings(
     val environment: Map<String, String> = System.getenv(),
     val brokerOpening: (Map<String, String>) -> ServiceCredentialAccess = ::openServiceCredentialProvider,
     val telemetryOpening: (Map<String, String>) -> PipelineTelemetry = { PipelineTelemetryFactory.create(it) },
     val credentialSessions: Boolean = false,
+    val toolSessions: Boolean = false,
 )
 
 /**
@@ -443,6 +454,10 @@ internal fun composeServiceToServe(
     // answering from a registry nobody opened.
     val credentialRegistry = if (openings.credentialSessions) CredentialProviderSessions() else null
 
+    // The sessions of the TOOL providers, only when the operator asked for them (see above).
+    val toolRegistry = if (openings.toolSessions) ToolProviderSessions() else null
+    val brokersRoot = requireNotNull(substrate.socketAbsolute.parent).resolve(BROKERS_DIRECTORY)
+
     // The supervisor of the runs this service starts. It is composed with
     // the SAME store and the SAME control root the questions are answered
     // from, so a run started by a client is a run the service can answer
@@ -453,9 +468,7 @@ internal fun composeServiceToServe(
         controlAbsolute = substrate.controlAbsolute,
         supervisionRoot = substrate.supervisionRoot,
         clock = clock,
-        brokers = brokers.factory,
-        configurations = providers,
-        credentialSessions = credentialRegistry,
+        collaborators = ServiceCollaborators(brokers.factory, providers, credentialRegistry, toolRegistry, brokersRoot),
     )
 
     // The cancellation of a run, and the control port that writes its
@@ -497,6 +510,7 @@ internal fun composeServiceToServe(
                     null
                 },
                 credentialSessions = credentialRegistry,
+                toolSessions = toolRegistry,
                 parameterDescriptions = ApprovedManifestDescriber(ServiceStartAdmission(policy.scriptsRoot, null)),
             ),
         )
@@ -520,6 +534,10 @@ internal fun composeServiceToServe(
     // service on the same directory fails to bind above, and it must not remove the brokers of the
     // runs of the service that is alive.
     brokers.factory?.sweep()
+    if (brokers.factory == null && openings.toolSessions) {
+        // No factory to sweep the tool brokers' root: leftovers go here, socket held.
+        RunBrokerLease.sweep(brokersRoot)
+    }
     // The telemetry is opened last, once nothing can refuse the composition any more: a refusal
     // before this line has nothing to flush. It is the operator's opt-in (`PIPELINEK_OTEL_ENABLED`)
     // and without it the observer is the one that observes nothing.
@@ -569,13 +587,14 @@ private fun serveUntilStopped(
     policy: ServiceRunDeclaration,
     out: PrintStream,
     credentialSessions: Boolean,
+    toolSessions: Boolean = false,
 ): CliExit {
     val server = service.server
     val shutdown = Thread({ service.close() }, "pipelinek-service-shutdown")
     Runtime.getRuntime().addShutdownHook(shutdown)
     try {
         out.println("pipelinek service listening on ${substrate.socketPath}")
-        describeBoundary(out, profile, authorizationPath, service.authorizationCount, credentialSessions)
+        describeBoundary(out, profile, authorizationPath, service.authorizationCount, credentialSessions, toolSessions)
         describeRuns(out, policy)
         describeSubstrate(out, service.storePurpose)
         server.serve()
@@ -867,9 +886,7 @@ private fun composeSupervisor(
     controlAbsolute: Path,
     supervisionRoot: Path,
     clock: dev.rubentxu.pipeline.v2.domain.durable.Clock,
-    brokers: RunBrokerFactory?,
-    configurations: ConfigurationResolver?,
-    credentialSessions: CredentialProviderSessions?,
+    collaborators: ServiceCollaborators,
 ): ServiceRunSupervisor {
     return ServiceRunSupervisor(
         admission = ServiceStartAdmission(policy.scriptsRoot, policy.workspacesRoot),
@@ -896,11 +913,7 @@ private fun composeSupervisor(
             startDeadlineMillis = policy.startDeadlineMillis,
         ),
         supervisionRoot = supervisionRoot,
-        collaborators = ServiceCollaborators(
-            brokers = brokers,
-            configurations = configurations,
-            credentialSessions = credentialSessions,
-        ),
+        collaborators = collaborators,
         // The door that closes a run whose child was killed: it stamps the
         // terminal with the SAME clock the service stamps everything else, so
         // a run that the service closed says when the service closed it.
@@ -925,12 +938,15 @@ private fun composeSupervisor(
  * @property credentialSessions the sessions of the credential providers; `null` when the service
  *   does not serve them.
  * @property parameterDescriptions what describes the parameters of a script.
+ * @property toolSessions the sessions of the tool providers; `null` when the service does not
+ *   serve them.
  */
 private class ServiceAnswerSources(
     val providers: ConfigurationProviderSessions,
     val inputs: ServiceInputsBinding?,
     val credentialSessions: CredentialProviderSessions?,
     val parameterDescriptions: ServiceParameterDescriber,
+    val toolSessions: ToolProviderSessions? = null,
 )
 
 /**
@@ -1017,6 +1033,7 @@ private fun composeService(
         },
         credentialSessions = answers.credentialSessions,
         parameterDescriptions = answers.parameterDescriptions,
+        toolSessions = answers.toolSessions,
     )
     val stores = DurableStores.open(store, controlRootPath, clock)
     val streets = ServiceSubscription(
@@ -1089,6 +1106,7 @@ internal fun describeBoundary(
     authorizationPath: Path,
     authorizationCount: Int,
     credentialSessions: Boolean,
+    toolSessions: Boolean = false,
 ) {
     out.println("trust-profile ${profile.word}")
     out.println(
@@ -1119,6 +1137,15 @@ internal fun describeBoundary(
         } else {
             "credential-sessions closed: a run may not name a credential provider, and the " +
                 "local credential store is the only source of a credential"
+        },
+    )
+    out.println(
+        if (toolSessions) {
+            "tool-sessions served: a run may name a tool provider, and the tools it asks for " +
+                "come from the controller that registered its session"
+        } else {
+            "tool-sessions closed: a run may not name a tool provider, and the installations " +
+                "of this machine are the only source of a tool"
         },
     )
 }

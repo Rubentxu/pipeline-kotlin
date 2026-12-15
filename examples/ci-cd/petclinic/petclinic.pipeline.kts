@@ -1,3 +1,4 @@
+// GENERATED-DIVERGENTE from pipelinek-fabric-examples/pipelines/petclinic-maven.pipeline.kts at 1af997f — do not edit the body by hand; regenerate with tools/petclinic-source.py sync (body pinned divergente in tools/petclinic-source.pin.json)
 // A real Maven project is built, tested, published and raised in an ephemeral staging.
 //
 // This pipeline shows what a complete CI/CD run of PipelineK looks like: a Spring PetClinic build

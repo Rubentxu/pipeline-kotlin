@@ -310,6 +310,10 @@ val bcvModules = setOf(
     // configuration. An IDE loads this class by name from the template marker, so a rename or
     // a removed declaration breaks every editor that resolves the artifact.
     "pipeline-scripting-definition",
+    // The tooling implementation: catalogue-driven installation over the domain tool
+    // contract. The dump freezes exactly which provider and configuration types a
+    // consumer resolves, because a worker compiles against them.
+    "pipeline-tooling",
 )
 
 // SAST (detekt). Applied to every Kotlin subproject with a single
@@ -884,6 +888,11 @@ val publishedContractModules = listOf(
     // already published, so it joins by the same path and with no new
     // transitive coordinate of its own.
     "pipeline-credentials-api",
+    // The tooling implementation. It is published because the same
+    // catalogue-driven installer serves the local runner and an external
+    // worker, and the two must not verify differently. Its only project
+    // dependency is the domain contract, so resolving it pulls no engine.
+    "pipeline-tooling",
 )
 
 // ── the second ABI reading: the candidate against the PREVIOUSLY PUBLISHED artifact ──
@@ -960,6 +969,7 @@ val sdkBundleArtifactNames: Map<String, String> = mapOf(
     "pipeline-scripting-definition" to "pipelinek-scripting-definition",
     "pipeline-step-sdk:api" to "pipelinek-step-sdk-api",
     "pipeline-credentials-api" to "pipelinek-credentials-api",
+    "pipeline-tooling" to "pipelinek-tooling",
     "pipeline-sdk-bom" to "pipelinek-sdk-bom",
 )
 
@@ -1448,6 +1458,10 @@ val sdkPomMetadata = mapOf(
     "pipeline-credentials-api" to (
         "PipelineK Credentials API" to
             "The credentials contract of PipelineK: the scope, the secret store and the redaction a provider compiles against."
+        ),
+    "pipeline-tooling" to (
+        "PipelineK Tooling" to
+            "Catalogue-driven installation and verified activation of tool releases over the PipelineK domain contract."
         ),
     "pipeline-sdk-bom" to (
         "PipelineK SDK BOM" to

@@ -90,6 +90,11 @@ CONTRACTS: list[tuple[str, str, str]] = [
         "pipelinek/pipeline-step-sdk/api/api/api.api",
         "pipelinek/pipeline-step-sdk/api/src/main/kotlin",
     ),
+    (
+        "pipeline-tooling",
+        "pipelinek/pipeline-tooling/api/pipeline-tooling.api",
+        "pipelinek/pipeline-tooling/src/main/kotlin",
+    ),
 ]
 
 API_TYPE = re.compile(r"^public ((?:[A-Za-z]+ )*)(class|interface|object) (\S+)")

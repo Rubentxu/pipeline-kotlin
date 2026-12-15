@@ -74,6 +74,10 @@ dependencies {
         // the platform resolves the scope and store vocabulary of that release
         // without repeating the version.
         api("dev.rubentxu.pipelinek:pipelinek-credentials-api:${rootProject.version}")
+        // The tooling implementation, for the same reason: a consumer that pins
+        // the platform resolves the installer the local runner uses, at the same
+        // version as the contracts it already compiles against.
+        api("dev.rubentxu.pipelinek:pipelinek-tooling:${rootProject.version}")
     }
 }
 

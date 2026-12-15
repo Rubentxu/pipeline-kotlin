@@ -84,6 +84,12 @@ include(
     // It IS in `publishedContractModules` and in the BOM, and `:pipeline-runtime`
     // implements those three ports over the stores.
     ":pipeline-runtime-api",
+    // The tooling implementation: catalogue-driven installation of tool releases over
+    // the domain tool contract, plus the shared reader of installed releases.
+    // PUBLISHED CONTRACT: the same implementation serves the local runner and an
+    // external worker, and it depends on the domain contract only, so consuming it
+    // pulls no engine. See its build script.
+    ":pipeline-tooling",
     // The client of the local service: the wire vocabulary of `pipelinek.service/2` and the
     // typed client that speaks it. PUBLISHED CONTRACT: a consumer outside this repository
     // has to resolve it to talk to the service over the socket, and the CLI's own

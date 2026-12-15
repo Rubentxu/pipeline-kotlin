@@ -128,7 +128,7 @@ class DurableRunCoordinator(
     private val scriptedStageExecution: ScriptedStageExecution?,
     private val telemetry: PipelineTelemetry,
     toolProvider: dev.rubentxu.pipeline.v2.domain.tool.ToolProvider =
-        LocalToolProvider.fromEnvironment(),
+        configuredToolProvider(),
 ) {
     // The run's durable spine, the ports it was given and the values derived from them.
     private val journal = state.journal

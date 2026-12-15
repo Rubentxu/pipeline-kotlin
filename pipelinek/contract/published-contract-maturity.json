@@ -62,6 +62,7 @@
     "api": "EXPERIMENTAL",
     "pipeline-service-client": "EXPERIMENTAL",
     "pipeline-scripting-definition": "EXPERIMENTAL",
+    "pipeline-tooling": "EXPERIMENTAL",
     "pipeline-application": "EXPERIMENTAL"
   },
   "rationale": {

@@ -1,7 +1,4 @@
 // Caso negativo: build de Rust que falla por E0308 (tipo incompatible).
-// El crate vive en /opt/rust-canary-neg dentro de la imagen de certificacion.
-// Esperado: la etapa falla con cargo exit != 0; side effect: archivo .stderr
-// en /workspace/out/ contiene un diagnostic de tipo error[E0308].
 pipeline {
     stages {
         stage("rust-build-neg") {

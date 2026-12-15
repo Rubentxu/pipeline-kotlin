@@ -125,28 +125,167 @@ internal class SocketToolProvider(
         return ToolAcquisition.Acquired(SocketToolHandle(materialization, link, token, idempotencyKey))
     }
 
-    /** The refusal a refused answer earns, in the run's own types. */
-    private fun refusalOf(requirement: ToolRequirement, reading: ToolBrokerWire.ResponseReading.Refused): ToolRefusal =
-        when (reading.word) {
-            "not-installed" -> ToolRefusal.NotInstalled(requirement)
-            "version-mismatch" -> ToolRefusal.VersionMismatch(requirement, reading.installedVersion ?: requirement.version)
-            "digest-mismatch" -> digestMismatchOf(requirement, reading.actualDigest)
-            "invalid-descriptor" ->
-                ToolRefusal.InvalidDescriptor(requirement, "the provider declared the installation invalid")
+    /**
+     * The refusal a refused answer earns, in the run's own types.
+     *
+     * The requirement the answer carries wins when it carries one, because it is the
+     * requirement the refusal was decided for; a line that carries none is read against the
+     * requirement this run asked with, as such lines were read before they carried one. A
+     * case missing a fact its word promises —a line the wire reader would not hand over—
+     * arrives as the provider not answering, named by its word, never as a case invented
+     * to fill the gap.
+     */
+    private fun refusalOf(requirement: ToolRequirement, reading: ToolBrokerWire.ResponseReading.Refused): ToolRefusal {
+        val asked = reading.requirement ?: requirement
+        return when (reading.word) {
+            "not-installed" -> ToolRefusal.NotInstalled(asked)
+            "version-mismatch" ->
+                ToolRefusal.VersionMismatch(asked, reading.installedVersion ?: requirement.version)
+
+            "digest-mismatch" -> digestMismatchOf(asked, requirement, reading)
+            "invalid-descriptor" -> ToolRefusal.InvalidDescriptor(
+                asked,
+                reading.detail ?: "the provider declared the installation invalid",
+            )
 
             "unconfigured" -> ToolRefusal.Unconfigured
             "unavailable" -> ToolRefusal.Unavailable(reading.reason ?: "provider-denied")
+            "duplicate-tool", "conflicting-exports", "reserved-export" -> compositionRefusalOf(reading)
+            "incompatible-platform", "backend-not-allowed", "source-not-approved" ->
+                approvalRefusalOf(asked, reading)
+
+            "catalogue-invalid", "installer-unavailable", "installation-failed", "installation-timed-out",
+            "installation-cancelled", "offline-unavailable", "content-mismatch", "not-relocatable",
+            -> installationRefusalOf(asked, reading)
+
+            ToolBrokerWire.REFUSAL_REQUEST_NOT_READABLE,
+            ToolBrokerWire.REFUSAL_SESSION_NOT_RECOGNIZED,
+            ToolBrokerWire.REFUSAL_BROKER_FAILED,
+            -> ToolRefusal.Unavailable(reading.word)
+
+            // Unreachable from the wire: a word of this contract is one of the cases above,
+            // and any other word is unreadable there. Named by its word if it ever arrives.
+            else -> ToolRefusal.Unavailable(reading.word)
+        }
+    }
+
+    /** The refusal between tools of one scope, or the provider not answering by its word. */
+    private fun compositionRefusalOf(reading: ToolBrokerWire.ResponseReading.Refused): ToolRefusal =
+        when (reading.word) {
+            "duplicate-tool" ->
+                reading.name?.let { ToolRefusal.DuplicateTool(it) } ?: ToolRefusal.Unavailable(reading.word)
+
+            "conflicting-exports" -> {
+                val variable = reading.variable
+                val firstTool = reading.firstTool
+                val secondTool = reading.secondTool
+                if (variable != null && firstTool != null && secondTool != null) {
+                    ToolRefusal.ConflictingExports(variable, firstTool, secondTool)
+                } else {
+                    ToolRefusal.Unavailable(reading.word)
+                }
+            }
+
+            "reserved-export" -> {
+                val variable = reading.variable
+                val tool = reading.tool
+                if (variable != null && tool != null) {
+                    ToolRefusal.ReservedExport(variable, tool)
+                } else {
+                    ToolRefusal.Unavailable(reading.word)
+                }
+            }
+
             else -> ToolRefusal.Unavailable(reading.word)
         }
 
-    private fun digestMismatchOf(requirement: ToolRequirement, actualDigest: String?): ToolRefusal {
-        val actual = try {
-            actualDigest?.let { Digest(it) }
+    /** The refusal an unapproved origin earns, or the provider not answering by its word. */
+    private fun approvalRefusalOf(
+        asked: ToolRequirement,
+        reading: ToolBrokerWire.ResponseReading.Refused,
+    ): ToolRefusal = when (reading.word) {
+        "backend-not-allowed" ->
+            reading.backend?.let { ToolRefusal.BackendNotAllowed(asked, it) }
+                ?: ToolRefusal.Unavailable(reading.word)
+
+        "source-not-approved" ->
+            reading.source?.let { ToolRefusal.SourceNotApproved(asked, it) }
+                ?: ToolRefusal.Unavailable(reading.word)
+
+        "incompatible-platform" -> {
+            val required = reading.requiredPlatform
+            val actual = reading.actualPlatform
+            if (required != null && actual != null) {
+                ToolRefusal.IncompatiblePlatform(asked, required, actual)
+            } else {
+                ToolRefusal.Unavailable(reading.word)
+            }
+        }
+
+        else -> ToolRefusal.Unavailable(reading.word)
+    }
+
+    /** The refusal an installation earns, or the provider not answering by its word. */
+    private fun installationRefusalOf(
+        asked: ToolRequirement,
+        reading: ToolBrokerWire.ResponseReading.Refused,
+    ): ToolRefusal = when (reading.word) {
+        "catalogue-invalid" ->
+            reading.detail?.let { ToolRefusal.CatalogueInvalid(it) } ?: ToolRefusal.Unavailable(reading.word)
+
+        "installer-unavailable" ->
+            reading.detail?.let { ToolRefusal.InstallerUnavailable(it) }
+                ?: ToolRefusal.Unavailable(reading.word)
+
+        "installation-failed" ->
+            reading.detail?.let { ToolRefusal.InstallationFailed(asked, it) }
+                ?: ToolRefusal.Unavailable(reading.word)
+
+        "installation-timed-out" ->
+            reading.timeoutSeconds?.let { ToolRefusal.InstallationTimedOut(asked, it) }
+                ?: ToolRefusal.Unavailable(reading.word)
+
+        "installation-cancelled" -> ToolRefusal.InstallationCancelled(asked)
+        "offline-unavailable" -> ToolRefusal.OfflineUnavailable(asked)
+        "content-mismatch" -> contentMismatchOf(asked, reading)
+        "not-relocatable" ->
+            reading.detail?.let { ToolRefusal.NotRelocatable(asked, it) }
+                ?: ToolRefusal.Unavailable(reading.word)
+
+        else -> ToolRefusal.Unavailable(reading.word)
+    }
+
+    private fun digestMismatchOf(
+        asked: ToolRequirement,
+        requirement: ToolRequirement,
+        reading: ToolBrokerWire.ResponseReading.Refused,
+    ): ToolRefusal {
+        val actual = digestOf(reading.actualDigest)
+            ?: return ToolRefusal.InvalidDescriptor(asked, "the provider denial could not be read")
+        val expected = digestOf(reading.expectedDigest) ?: requirement.digest ?: actual
+        return ToolRefusal.DigestMismatch(asked, expected, actual)
+    }
+
+    private fun contentMismatchOf(
+        asked: ToolRequirement,
+        reading: ToolBrokerWire.ResponseReading.Refused,
+    ): ToolRefusal {
+        val expected = digestOf(reading.expectedDigest)
+        val actual = digestOf(reading.actualDigest)
+        return if (expected != null && actual != null) {
+            ToolRefusal.ContentMismatch(asked, expected, actual)
+        } else {
+            ToolRefusal.Unavailable(reading.word)
+        }
+    }
+
+    /** The digest [text] carries, or null when it carries none that a reader may hand on. */
+    private fun digestOf(text: String?): Digest? =
+        try {
+            text?.let { Digest(it) }
         } catch (_: IllegalArgumentException) {
             null
-        } ?: return ToolRefusal.InvalidDescriptor(requirement, "the provider denial could not be read")
-        return ToolRefusal.DigestMismatch(requirement, requirement.digest ?: actual, actual)
-    }
+        }
 
     private fun refused(reason: ToolRefusal): ToolAcquisition = ToolAcquisition.Refused(reason)
 

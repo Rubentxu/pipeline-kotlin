@@ -254,6 +254,55 @@ class DocumentationDriftTest {
     }
 
     /**
+     * The ecosystem table states the Studio pin without promising this release.
+     *
+     * Studio lives in its own repository and pins the SDK there, so the pin
+     * this document may state is a fact declared over there and recorded here
+     * as the allowed pin below. The other half of the row —the product
+     * version this pin is not aligned with— is read from this tree's build
+     * script, so that half cannot drift from the version this tree declares:
+     * when the version moves, this row has to move in the same change or the
+     * rule goes red. A row that named a newer pin, or one that dropped the
+     * not-aligned half, would promise a support the pin does not give.
+     */
+    @Test
+    fun `the documents state the Studio pin without claiming support for this release`() {
+        val version = declaredProductVersion()
+        val documents = listOfNotNull(
+            "README.md" to readme(),
+            readmeInSpanish()?.let { "README.es.md" to it },
+        )
+        val markers = mapOf("README.md" to "not aligned", "README.es.md" to "no alineado")
+
+        documents.forEach { (name, text) ->
+            val row = text.lines().firstOrNull { it.contains(STUDIO_PROJECT) }
+                ?: fail("the ecosystem table of $name names no Studio row, so this rule proves nothing")
+            val stated = VERSION_TOKEN.findAll(row).map { it.value }.toSet()
+            assertEquals(
+                setOf(STUDIO_PINNED_SDK, version),
+                stated,
+                "the Studio row of $name states $stated: it may state only the pinned SDK " +
+                    "and the product version it is not aligned with",
+            )
+            assertTrue(
+                row.contains(markers.getValue(name)),
+                "the Studio row of $name does not say that its pin is not aligned with this release",
+            )
+            assertTrue(
+                text.contains("**$version**"),
+                "the ecosystem table of $name does not name the product version this tree declares",
+            )
+        }
+
+        listOf("0.99.0 column", "columna 0.99.0").forEach { framing ->
+            assertTrue(
+                documents.none { it.second.contains(framing) },
+                "a document still presents its ecosystem table as the $framing against the current release",
+            )
+        }
+    }
+
+    /**
      * The documents name the schema this build publishes.
      *
      * The schema number is the warning a consumer gets when the shape of a
@@ -806,6 +855,22 @@ class DocumentationDriftTest {
         }
     }
 
+    /**
+     * The product version this tree declares.
+     *
+     * The declaration is the anchored version line of the root build script:
+     * one line, read once, and every subproject inherits it, so the value a
+     * document has to agree with has this tree as its only authority.
+     */
+    private fun declaredProductVersion(): String {
+        val build = repositoryRoot().resolve("pipelinek").resolve(BUILD_SCRIPT)
+        val line = Files.readString(build).lines()
+            .firstOrNull { PRODUCT_VERSION.containsMatchIn(it) }
+            ?: fail("the build declares no product version, so this rule proves nothing")
+        return PRODUCT_VERSION.find(line)?.groupValues?.get(1)
+            ?: fail("the build declares no product version, so this rule proves nothing")
+    }
+
     private fun readme(): String = Files.readString(repositoryRoot().resolve("README.md"))
 
     /**
@@ -850,6 +915,25 @@ class DocumentationDriftTest {
     private companion object {
         /** The name of this instrument, as the README has to name it. */
         const val INSTRUMENT_NAME = "DocumentationDriftTest"
+
+        /** The ecosystem project whose declared SDK pin the documents state. */
+        const val STUDIO_PROJECT = "pipelinek-studio"
+
+        /**
+         * The SDK the Studio repository pins, as its lockfile records it.
+         *
+         * The pin is declared in the Studio repository, so this value is the
+         * record this tree is allowed to state: when the Studio pin moves,
+         * the ecosystem row and this value move together, or a document goes
+         * on stating a pin that no longer exists.
+         */
+        const val STUDIO_PINNED_SDK = "0.48.0-rc1"
+
+        /** A version a table row states, as a reader reads it. */
+        val VERSION_TOKEN = Regex("""\d+\.\d+\.\d+(?:-rc\d+)?""")
+
+        /** The declaration of the product version, at the head of a line. */
+        val PRODUCT_VERSION = Regex("^version\\s*=\\s*\"([^\"]+)\"")
 
         /** How the resolver declares itself, which is how its owner is found. */
         const val RESOLVER_DECLARATION = "object PassphraseResolver"

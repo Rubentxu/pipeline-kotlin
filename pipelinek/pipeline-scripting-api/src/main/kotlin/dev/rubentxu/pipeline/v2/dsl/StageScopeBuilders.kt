@@ -876,6 +876,42 @@ open class StageScopeTopSteps(
     }
 
     /**
+     * A `withTools` block: the steps it wraps run with the tools it declares
+     * activated around them.
+     *
+     * The block declares requirements — a name and a version per tool — and
+     * nothing else: no path travels into the plan, because where a release
+     * is installed is a fact of the machine that runs the body, answered
+     * when the body starts. A requirement no local installation satisfies
+     * refuses the block by name before any step of it runs.
+     *
+     * A read inside the block does not see the activation: `env("JAVA_HOME")`
+     * answers what the plan declares, and the tool's own variables reach
+     * the children through their process environment, never through the
+     * plan. The block therefore changes nothing in the scope it opens,
+     * unlike `withEnv`, whose declaration the plan can read because the
+     * author wrote the values.
+     *
+     * @param requirements the tools the block declares, by name and version.
+     * @param block the steps that run with them activated.
+     */
+    fun withTools(
+        requirements: List<dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement>,
+        block: StepBodyScope.() -> Unit,
+    ) {
+        val inner = blockScope("withTools")
+        inner.block()
+        sequence.declare(StepSpec.WithTools(requirements = requirements, steps = inner.steps()))
+    }
+
+    fun withTools(
+        vararg requirements: dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement,
+        block: StepBodyScope.() -> Unit,
+    ) {
+        withTools(requirements.toList(), block)
+    }
+
+    /**
      * The name and the value each override declares.
      *
      * The rule is the one the runtime applies to the children of the block,

@@ -399,6 +399,31 @@ sealed interface StepSpec : dev.rubentxu.pipeline.v2.domain.durable.StepSpec {
     }
 
     /**
+     * A body that runs with tools activated around it.
+     *
+     * Each requirement names a tool and the version the body needs. The
+     * declaration carries no path: which release is installed on the machine
+     * that runs the body, and where, is answered when the body starts — and
+     * a requirement nothing installed satisfies refuses the scope by name
+     * before any step of it runs. At least one requirement is required: a
+     * scope that activates nothing is a scope that cannot fail, and it
+     * would read as a guarantee it never gave.
+     */
+    data class WithTools(
+        val requirements: List<dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement>,
+        val steps: List<StepSpec>,
+    ) : StepSpec {
+        init {
+            require(requirements.isNotEmpty()) {
+                "withTools declares at least one tool requirement"
+            }
+        }
+
+        override val name: String get() = "withTools"
+        override val type: String get() = "withTools"
+    }
+
+    /**
      * A body that runs with the working directory set to a path.
      *
      * The path is resolved against the stage workspace, and the working

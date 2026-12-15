@@ -42,6 +42,7 @@ private fun StepSpec.declaresCredentialBinding(): Boolean = when (this) {
     is StepSpec.CatchError -> steps.any { it.declaresCredentialBinding() }
     is StepSpec.WarnError -> steps.any { it.declaresCredentialBinding() }
     is StepSpec.WithEnv -> steps.any { it.declaresCredentialBinding() }
+    is StepSpec.WithTools -> steps.any { it.declaresCredentialBinding() }
     is StepSpec.Dir -> steps.any { it.declaresCredentialBinding() }
     is StepSpec.Timestamps -> steps.any { it.declaresCredentialBinding() }
     is StepSpec.WaitUntilBlock -> body.any { it.declaresCredentialBinding() }

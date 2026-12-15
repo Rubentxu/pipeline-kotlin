@@ -62,6 +62,18 @@ sealed interface BodyRuntimeValue {
 
     /** Environment overrides; keys are literal strings, values are literal strings. */
     data class EnvironmentValue(val values: Map<String, String>) : BodyRuntimeValue
+
+    /**
+     * The materializations one tool activation acquired for the body.
+     *
+     * The derivation reads only their releases: the frame it pushes records
+     * which verified releases ran, and the paths stay where they belong —
+     * in the options the children are launched with, for the length of
+     * the scope.
+     */
+    data class ToolValue(
+        val materializations: List<dev.rubentxu.pipeline.v2.domain.tool.ToolMaterialization>,
+    ) : BodyRuntimeValue
 }
 
 /**
@@ -146,6 +158,8 @@ sealed interface BodyContextDerivation {
  * | `Timestamps`         | anything (ignored)     | decorator-only projection    | `Derived(parent)`                 |
  * | `Deadline`           | anything (ignored)     | handled in `ShOptions`       | `Rejected(HandledOutsideOverlay)` |
  * | `CredentialLease`    | anything (ignored)     | handled by lease preamble    | `Rejected(HandledOutsideOverlay)` |
+ * | `ToolActivation`     | `ToolValue(materials)` | releases only, no paths     | `Derived(parent + Tools)`       |
+ * | `ToolActivation`     | `None` / other values  | missing or wrong-typed       | `Rejected(Missing/Invalid)`       |
 */
 fun deriveChildExecutionContext(
     parent: ExecutionContext,
@@ -170,6 +184,12 @@ fun deriveChildExecutionContext(
                 "expected DirectoryValue (path), got EnvironmentValue",
             ),
         )
+        is BodyRuntimeValue.ToolValue -> BodyContextDerivation.Rejected(
+            BodyContextRejection.InvalidRuntimeValue(
+                projection,
+                "expected DirectoryValue (path), got ToolValue",
+            ),
+        )
     }
     is BodyContextProjection.Environment -> when (val r = runtime) {
         is BodyRuntimeValue.EnvironmentValue -> BodyContextDerivation.Derived(
@@ -184,6 +204,12 @@ fun deriveChildExecutionContext(
                 "expected EnvironmentValue (map), got DirectoryValue",
             ),
         )
+        is BodyRuntimeValue.ToolValue -> BodyContextDerivation.Rejected(
+            BodyContextRejection.InvalidRuntimeValue(
+                projection,
+                "expected EnvironmentValue (map), got ToolValue",
+            ),
+        )
     }
     is BodyContextProjection.Timestamps -> BodyContextDerivation.Derived(parent)
     is BodyContextProjection.Deadline -> BodyContextDerivation.Rejected(
@@ -192,6 +218,28 @@ fun deriveChildExecutionContext(
     is BodyContextProjection.CredentialLease -> BodyContextDerivation.Rejected(
         BodyContextRejection.HandledOutsideOverlay(projection, "credential scope preamble"),
     )
+    is BodyContextProjection.ToolActivation -> when (val r = runtime) {
+        is BodyRuntimeValue.ToolValue -> BodyContextDerivation.Derived(
+            parent.pushed(
+                ContextOverlay.Tools(r.materializations.map { it.release }),
+            ),
+        )
+        BodyRuntimeValue.None -> BodyContextDerivation.Rejected(
+            BodyContextRejection.MissingRuntimeValue(projection),
+        )
+        is BodyRuntimeValue.DirectoryValue -> BodyContextDerivation.Rejected(
+            BodyContextRejection.InvalidRuntimeValue(
+                projection,
+                "expected ToolValue (materializations), got DirectoryValue",
+            ),
+        )
+        is BodyRuntimeValue.EnvironmentValue -> BodyContextDerivation.Rejected(
+            BodyContextRejection.InvalidRuntimeValue(
+                projection,
+                "expected ToolValue (materializations), got EnvironmentValue",
+            ),
+        )
+    }
 }
 
 

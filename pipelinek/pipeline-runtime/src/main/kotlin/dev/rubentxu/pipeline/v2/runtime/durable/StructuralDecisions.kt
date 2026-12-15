@@ -446,6 +446,19 @@ internal sealed interface BodyExecutionProjection {
         val bindings: List<CredentialBindingSpec>,
     ) : BodyExecutionProjection
 
+    /**
+     * The body runs under a tool activation (acquire -> environment overlay
+     * -> always release). Like a credential lease it is not a
+     * `BlockShellScope`: the values it projects exist only AFTER the
+     * acquisition effect, so the payload is decoded here, in the pure
+     * projector, and the acquisition runs as a preamble before any child.
+     * Carries the requirements exactly as declared; nothing in the payload
+     * names a location.
+     */
+    data class ToolActivation(
+        val requirements: List<dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement>,
+    ) : BodyExecutionProjection
+
     /** Decoded input is invalid: a typed SCHEMA rejection, never a fallback. */
     data class InvalidInput(val detail: String) : BodyExecutionProjection
 
@@ -592,6 +605,7 @@ internal fun BlockStepNode.projectScopedBody(
     is BodyContextProjection.Timestamps -> BodyExecutionProjection.Scope(BlockShellScope.TimestampsScope)
     is BodyContextProjection.Deadline -> decodeDeadline()
     is BodyContextProjection.CredentialLease -> decodeCredentialBindings()
+    is BodyContextProjection.ToolActivation -> decodeToolRequirements()
 }
 
 /**
@@ -640,6 +654,49 @@ internal fun BlockStepNode.decodeDeadline(): BodyExecutionProjection {
 // The credential bindings are decoded HERE, in the pure projection,
 // so an invalid payload is a typed schema rejection before the acquisition effect runs and
 // before any child is dispatched. There is no second decode on the execution path.
+/**
+ * Decodes the requirements a `withTools` payload declares.
+ *
+ * The payload is the declaration only — a name, a version and an optional
+ * digest pin per tool. Anything else (a path, an empty list, a blank
+ * segment) is a typed [BodyExecutionProjection.InvalidInput] before any
+ * acquisition runs, so a malformed scope never reaches a provider.
+ */
+internal fun BlockStepNode.decodeToolRequirements(): BodyExecutionProjection {
+    val payload = Json.parseToJsonElement(this.payload.encoded).jsonObject
+    val tools = payload["tools"]?.jsonArray
+        ?: return BodyExecutionProjection.InvalidInput("withTools requires a tools array")
+    if (tools.isEmpty()) {
+        return BodyExecutionProjection.InvalidInput("withTools requires at least one tool requirement")
+    }
+    val requirements = mutableListOf<dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement>()
+    for (entry in tools) {
+        val tool = entry.jsonObjectOrNull()
+            ?: return BodyExecutionProjection.InvalidInput("withTools requirement must be an object")
+        val name = tool["name"]?.jsonPrimitive?.contentOrNull
+            ?: return BodyExecutionProjection.InvalidInput("withTools requirement requires a name")
+        val version = tool["version"]?.jsonPrimitive?.contentOrNull
+            ?: return BodyExecutionProjection.InvalidInput("withTools requirement '$name' requires a version")
+        val digest = tool["digest"]?.jsonPrimitive?.contentOrNull
+        try {
+            requirements.add(
+                dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement(
+                    name = name,
+                    version = version,
+                    digest = digest?.let { dev.rubentxu.pipeline.v2.domain.Digest(it) },
+                ),
+            )
+        } catch (invalid: IllegalArgumentException) {
+            return BodyExecutionProjection.InvalidInput("withTools requirement invalid: ${invalid.message}")
+        }
+    }
+    return BodyExecutionProjection.ToolActivation(requirements)
+}
+
+private fun kotlinx.serialization.json.JsonElement.jsonObjectOrNull():
+    kotlinx.serialization.json.JsonObject? =
+    this as? kotlinx.serialization.json.JsonObject
+
 internal fun BlockStepNode.decodeCredentialBindings(): BodyExecutionProjection =
     try {
         BodyExecutionProjection.CredentialLease(CredentialBindingsPayload.decode(payload.encoded))

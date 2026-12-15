@@ -628,6 +628,20 @@ sealed interface ContextOverlay {
      */
     @Serializable
     data class RetryOverlay(val count: Int, val conditions: List<String>?) : ContextOverlay
+
+    /**
+     * The tool releases a body scope activated around its children.
+     *
+     * The frame records identities only: which release of which tool ran,
+     * under the digest that verified it. Where a release is installed is a
+     * fact of the machine that acquired it, and a path recorded here would
+     * age into a lie on any other machine — and into a dangling reference
+     * on this one once the scope that held it has ended.
+     */
+    @Serializable
+    data class Tools(
+        val releases: List<dev.rubentxu.pipeline.v2.domain.tool.ToolRelease>,
+    ) : ContextOverlay
 }
 
 /**

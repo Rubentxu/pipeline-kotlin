@@ -159,6 +159,11 @@ internal fun runCanonical(request: RunRequest): RunOutcome = runBlocking {
         // state, so it travels with the request and never with the state a
         // resumed run reads back.
         telemetry = request.telemetry,
+        // The tool provider of THIS run: the one its policy was given, or the installations
+        // of this machine when it was given none. One source, never both: a run started under
+        // a controller resolves its tools through it and never locally.
+        toolProvider = policy.toolProvider
+            ?: dev.rubentxu.pipeline.v2.runtime.durable.LocalToolProvider.fromEnvironment(),
     ).run(request.pipeline, request.runId)
 }
 

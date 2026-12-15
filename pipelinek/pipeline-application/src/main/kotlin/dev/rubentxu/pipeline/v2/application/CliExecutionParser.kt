@@ -187,6 +187,7 @@ internal object CliExecutionParser {
                 runConfigPath = state.runConfigPath,
                 runInputsPath = state.runInputsPath,
                 credentialBrokerPath = state.credentialBrokerPath,
+                toolBrokerPath = state.toolBrokerPath,
                 parameters = state.parameterValues.toMap(),
                 stashImports = state.stashImports.toList(),
                 describeParameters = state.describeParameters,
@@ -220,6 +221,8 @@ internal object CliExecutionParser {
             CliError.OptionBelongsToVerb("--run-inputs", "run", RUN_INPUTS_BELONGS_TO_RUN)
         state.credentialBrokerPath != null && command == CliCommand.VALIDATE ->
             CliError.OptionBelongsToVerb("--credential-broker", "run", CREDENTIAL_BROKER_BELONGS_TO_RUN)
+        state.toolBrokerPath != null && command == CliCommand.VALIDATE ->
+            CliError.OptionBelongsToVerb("--tool-broker", "run", TOOL_BROKER_BELONGS_TO_RUN)
         state.parameterValues.isNotEmpty() && command == CliCommand.VALIDATE ->
             CliError.OptionBelongsToVerb("--param", "run", PARAM_BELONGS_TO_RUN)
         state.stashImports.isNotEmpty() && command == CliCommand.VALIDATE ->
@@ -283,6 +286,15 @@ internal object CliExecutionParser {
      */
     private const val CREDENTIAL_BROKER_BELONGS_TO_RUN =
         "'validate' compiles a script and runs no step, so it asks no broker for a credential."
+
+    /**
+     * Why `--tool-broker` is refused by the verb that never runs anything.
+     *
+     * The broker is where a RUN asks for the releases of a `withTools` scope. A validation
+     * enters no scope, so accepting the option would promise a release it never asks for.
+     */
+    private const val TOOL_BROKER_BELONGS_TO_RUN =
+        "'validate' compiles a script and runs no step, so it asks no broker for a tool."
 
     /**
      * Why `--param` is refused by the verb that never runs anything.

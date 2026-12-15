@@ -137,7 +137,8 @@ internal fun serviceOutcomeOf(response: ServiceResponse): ServiceOutcome = when 
  * session limits instead, so the question pool cannot be occupied by them either.
  *
  * The operations of a credential provider session are questions for the same reason: a run that
- * is waiting for a credential is held by a controller that answers through them.
+ * is waiting for a credential is held by a controller that answers through them. The operations
+ * of a tool provider session are questions for the same reason again.
  */
 internal fun kindOf(request: ServiceRequest): ServiceRequestKind = when (request) {
     is ServiceRequest.StartRun, is ServiceRequest.CancelRun, is ServiceRequest.AnswerInput ->
@@ -147,7 +148,8 @@ internal fun kindOf(request: ServiceRequest): ServiceRequestKind = when (request
     is ServiceRequest.RunState, is ServiceRequest.ListInputs, is ServiceRequest.RunConfigurationQuery,
     is ServiceRequest.ProviderRegister, is ServiceRequest.ProviderPoll, is ServiceRequest.ProviderAnswer,
     is ServiceRequest.ProviderClose, is ServiceRequest.CredentialRegister, is ServiceRequest.CredentialPoll,
-    is ServiceRequest.CredentialAnswer, is ServiceRequest.CredentialClose,
+    is ServiceRequest.CredentialAnswer, is ServiceRequest.CredentialClose, is ServiceRequest.ToolRegister,
+    is ServiceRequest.ToolPoll, is ServiceRequest.ToolAnswer, is ServiceRequest.ToolClose,
     -> ServiceRequestKind.Query
 }
 
@@ -162,7 +164,8 @@ internal fun runOf(request: ServiceRequest): String? = when (request) {
     is ServiceRequest.DescribeParameters, is ServiceRequest.ProviderRegister,
     is ServiceRequest.ProviderPoll, is ServiceRequest.ProviderAnswer, is ServiceRequest.ProviderClose,
     is ServiceRequest.CredentialRegister, is ServiceRequest.CredentialPoll,
-    is ServiceRequest.CredentialAnswer, is ServiceRequest.CredentialClose,
+    is ServiceRequest.CredentialAnswer, is ServiceRequest.CredentialClose, is ServiceRequest.ToolRegister,
+    is ServiceRequest.ToolPoll, is ServiceRequest.ToolAnswer, is ServiceRequest.ToolClose,
     -> null
 }
 

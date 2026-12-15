@@ -177,6 +177,15 @@ data class ServiceRunStart(
      * the service does not compile the script, so it does not know them.
      */
     val parameters: Map<String, String> = emptyMap(),
+    /**
+     * The tool provider the service accepted for this run, or null when the run asks none.
+     *
+     * It is NEVER a name the request did not carry: an answer that does not carry the field is
+     * read as an answer that names no provider, and the client compares that with what it sent.
+     * A service that ignored the field is therefore a mismatch and not a silent success: the
+     * run would resolve its tools locally while the client believes a controller answered.
+     */
+    val toolProvider: String? = null,
 ) {
 
     /**
@@ -329,6 +338,49 @@ sealed interface ServiceCredentialPoll {
         val credentialId: String,
         val kind: String,
     ) : ServiceCredentialPoll
+}
+
+/**
+ * What a poll of a tool provider session found.
+ *
+ * Either nothing happened while the service held the poll ([Idle]), a run is waiting for a tool
+ * release ([Acquire]) or a run released one it held ([Release]).
+ */
+sealed interface ServiceToolPoll {
+
+    /** Nothing was asked or released while the poll was held; the lease was renewed. */
+    data object Idle : ServiceToolPoll
+
+    /**
+     * A run is waiting for the tool [requirement].
+     *
+     * The [requestId] is what the answer names and it can be answered ONCE. The
+     * [correlationId] names the run that is waiting, so the controller can show its operator
+     * which execution the tool is for. The [attempt] is the ordinal of the acquisition within
+     * that run —each execution of the scope, retries included, is a new attempt— and the
+     * [idempotencyKey] is the label the run repeats when it asks again after a lost answer:
+     * the same key is the same ask, and it is never handed out twice.
+     */
+    data class Acquire(
+        val requestId: String,
+        val correlationId: String,
+        val attempt: Long,
+        val idempotencyKey: String,
+        val requirement: dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement,
+    ) : ServiceToolPoll
+
+    /**
+     * A run released the acquisition [idempotencyKey] of the tool [name] version [version].
+     *
+     * The scope that held it is over. A release is a notice and not a question: it is delivered
+     * once, to the session the acquisition was asked of.
+     */
+    data class Release(
+        val idempotencyKey: String,
+        val correlationId: String,
+        val name: String,
+        val version: String,
+    ) : ServiceToolPoll
 }
 
 /**
@@ -493,7 +545,7 @@ class ServiceClient internal constructor(
     /** How long the client waits for an answer; `null` waits as long as it takes. */
     private val deadline: Duration?,
     /** The schema this client speaks. */
-    private val schema: String,
+    internal val schema: String,
     /** The seam the connection comes from. */
     private val channels: ServiceChannelFactory,
 ) {
@@ -614,6 +666,15 @@ class ServiceClient internal constructor(
      * names, and a difference is an [ServiceAnswer.Unreadable]: a service that does not know
      * the field started the run without them.
      *
+     * ## The tool provider
+     *
+     * The [toolProvider] is the NAME of a tool provider session this client registered. When it
+     * is present, the run resolves every tool it asks for through that session and never from
+     * the local installations: the answer echoes the name, and a difference is an
+     * [ServiceAnswer.Unreadable] for the same reason the stash imports are. When it is absent,
+     * the run resolves its tools from what is installed on the machine, which is the start that
+     * always was.
+     *
      * ## The deadline
      *
      * This call waits for the run to OWN ITSELF, which is not the same as
@@ -635,6 +696,7 @@ class ServiceClient internal constructor(
         configurationProvider: ServiceProviderReference? = null,
         credentialProvider: String? = null,
         stashes: List<String> = emptyList(),
+        toolProvider: String? = null,
     ): ServiceAnswer<ServiceRunStart> =
         ask(
             ServiceRequest.StartRun(
@@ -648,6 +710,7 @@ class ServiceClient internal constructor(
                 configurationProvider = configurationProvider,
                 credentialProvider = credentialProvider,
                 stashes = stashes,
+                toolProvider = toolProvider,
             ),
         ).narrow { result ->
             val runId = result.string("runId")
@@ -677,8 +740,14 @@ class ServiceClient internal constructor(
                     "the answer carries stash imports that are not the ones that were sent (run $runId)",
                 )
             }
+            val echoedToolProvider = result.text("toolProvider")
+            if (echoedToolProvider != toolProvider) {
+                return@narrow ServiceAnswer.Unreadable(
+                    "the answer carries a tool provider that is not the one that was sent (run $runId)",
+                )
+            }
             ServiceAnswer.Answered(
-                ServiceRunStart(runId, correlationId, ownerId, startedAtMs, echoed, echoedParameters),
+                ServiceRunStart(runId, correlationId, ownerId, startedAtMs, echoed, echoedParameters, echoedToolProvider),
             )
         }
 
@@ -928,7 +997,7 @@ class ServiceClient internal constructor(
     private fun answerCredential(request: ServiceRequest.CredentialAnswer): ServiceAnswer<ServiceProviderAck> =
         ask(request).narrow { result -> acknowledgement(result) }
 
-    private fun acknowledgement(result: JsonObject): ServiceAnswer<ServiceProviderAck> {
+    internal fun acknowledgement(result: JsonObject): ServiceAnswer<ServiceProviderAck> {
         val session = result.text("sessionId") ?: return ServiceAnswer.Unreadable("no sessionId")
         val outcome = result.text("outcome") ?: return ServiceAnswer.Unreadable("no outcome")
         return ServiceAnswer.Answered(ServiceProviderAck(session, outcome))
@@ -1095,7 +1164,7 @@ class ServiceClient internal constructor(
      * One request per connection is the wire's rule, so every question opens
      * its own connection and closes it when it is answered.
      */
-    private fun ask(request: ServiceRequest): ServiceAnswer<JsonObject> {
+    internal fun ask(request: ServiceRequest): ServiceAnswer<JsonObject> {
         val channel = open() ?: return ServiceAnswer.Unreachable(endpoint.toString(), "no service at the endpoint")
         return try {
             channel.write(ServiceCodec.encode(request, credential))
@@ -1158,7 +1227,7 @@ class ServiceClient internal constructor(
      * an unreachable service stays unreachable, whatever the caller was
      * going to do with the value.
      */
-    private fun <T> ServiceAnswer<JsonObject>.narrow(
+    internal fun <T> ServiceAnswer<JsonObject>.narrow(
         read: (JsonObject) -> ServiceAnswer<T>,
     ): ServiceAnswer<T> = when (this) {
         is ServiceAnswer.Answered -> read(value)
@@ -1167,6 +1236,15 @@ class ServiceClient internal constructor(
         is ServiceAnswer.Unreadable -> ServiceAnswer.Unreadable(detail)
         ServiceAnswer.TimedOut -> ServiceAnswer.TimedOut
     }
+
+    /**
+     * [narrow] callable from the operations of a provider session, which live apart from this
+     * class with the client as their receiver.
+     */
+    internal fun <T> narrowAnswer(
+        answer: ServiceAnswer<JsonObject>,
+        read: (JsonObject) -> ServiceAnswer<T>,
+    ): ServiceAnswer<T> = answer.narrow(read)
 }
 
 /**

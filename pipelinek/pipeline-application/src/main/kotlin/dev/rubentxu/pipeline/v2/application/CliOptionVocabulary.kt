@@ -135,6 +135,15 @@ internal class ParseState(
      */
     var credentialBrokerPath: String? = null
     /**
+     * `--tool-broker <directory>`. Where the tool broker of this run listens.
+     *
+     * It is a DIRECTORY and not a descriptor: the broker holds the way to the controller that
+     * holds the releases, and the run asks it for a release when a `withTools` scope acquires
+     * one. The service creates the directory, private to the run, and hands its path to the
+     * child through the command line.
+     */
+    var toolBrokerPath: String? = null
+    /**
      * `--param <name>=<value>`. The values the caller delivers for the parameters the
      * pipeline declares.
      *
@@ -382,6 +391,10 @@ private val EXECUTION_ONLY_VALUED: List<ValuedOption> =
         // verb that runs may carry it. A reader that accepted it would be promising a credential
         // it never asks for.
         ValuedOption.CREDENTIAL_BROKER,
+        // The broker the run asks for its tool releases is a socket the RUN connects to, so only
+        // a verb that runs may carry it. A reader that accepted it would be promising a release
+        // it never asks for.
+        ValuedOption.TOOL_BROKER,
         // The values of the parameters are delivered to a RUN, so only a verb that runs may
         // carry them.
         ValuedOption.PARAM,
@@ -535,6 +548,10 @@ private enum class ValuedOption(val token: String) {
     // Where the run finds the broker that hands it the credentials it asks for. It is a
     // directory the RUN connects to, and it is the only way a run learns that it has a broker.
     CREDENTIAL_BROKER("--credential-broker"),
+    // Where the run finds the broker that hands it the releases it asks for. It is a
+    // directory the RUN connects to, and it is the only way a run learns that it has a
+    // tool broker: present, the run asks it and never the local installations.
+    TOOL_BROKER("--tool-broker"),
     // The values the caller delivers for the parameters the pipeline declares. Repeating the
     // flag delivers one value per parameter.
     PARAM("--param"),
@@ -722,6 +739,12 @@ private object ValuedOptions {
         // by name, where the refusal can say which credential was asked for.
         ValuedOption.CREDENTIAL_BROKER ->
             nonBlank(value, "--credential-broker", index) { state.credentialBrokerPath = value }
+
+        // A path to the directory of the tool broker. Existence is NOT checked here: the run
+        // connects when a scope acquires a tool, and a broker that cannot be reached refuses
+        // THAT scope by name, where the refusal can say which tool was asked for.
+        ValuedOption.TOOL_BROKER ->
+            nonBlank(value, "--tool-broker", index) { state.toolBrokerPath = value }
 
         // The value of a parameter, spelled `name=value`.
         ValuedOption.PARAM -> applyParameter(value, index, state)

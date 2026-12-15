@@ -35,14 +35,21 @@ sealed interface ToolAcquisition {
 }
 
 /**
- * The port that turns a tool requirement into a materialization already
- * installed on this machine.
+ * The port that turns a tool requirement into a verified materialization.
  *
- * A provider performs no remote call and installs nothing: it resolves a
- * requirement against what is here, verifies the release it finds against
+ * A provider installs nothing itself: it resolves a requirement against the
+ * installations its source holds — a local installation tree, or the
+ * controller a run was given — verifies the release it is handed against
  * the requirement, and hands back a handle over it. What "installed" means
  * is the provider's own contract; the caller only ever sees requirements
  * go in and verified materializations — or named refusals — come out.
+ *
+ * There is exactly one source per provider and no substitution between
+ * them: choosing which provider a run gets is the composition's decision,
+ * and a provider whose source cannot be asked or does not answer refuses
+ * ([ToolRefusal.Unavailable]) instead of answering from somewhere else. A
+ * scope that needs a tool therefore either runs with the verified release
+ * of the source it was given, or it does not run.
  */
 fun interface ToolProvider {
 
@@ -55,6 +62,58 @@ fun interface ToolProvider {
      * nothing needs closing.
      */
     fun acquire(requirement: ToolRequirement): ToolAcquisition
+}
+
+/**
+ * Why this materialization does not satisfy [requirement], or null when it does.
+ *
+ * The check is the one every provider applies to whatever it is handed —
+ * a descriptor read from a local installation, or one a controller
+ * answered with: the release must be the tool, the version and, when the
+ * requirement pins one, the digest that were asked for, and every
+ * directory and export must lie inside the installation root. The check
+ * is lexical: whether those places exist is a fact of the machine, and
+ * deciding it belongs to the provider that runs on it.
+ *
+ * A materialization that fails is refused with the named reason and must
+ * not be activated: a release that only resembles the requirement is a
+ * different tool than the pipeline declared.
+ */
+fun ToolMaterialization.verificationRefusal(requirement: ToolRequirement): ToolRefusal? {
+    if (release.name != requirement.name) {
+        return ToolRefusal.InvalidDescriptor(
+            requirement,
+            "the materialization names tool '${release.name}' but tool '${requirement.name}' was required",
+        )
+    }
+    if (release.version != requirement.version) {
+        return ToolRefusal.VersionMismatch(requirement, release.version)
+    }
+    val pinned = requirement.digest
+    if (pinned != null && pinned != release.digest) {
+        return ToolRefusal.DigestMismatch(requirement, pinned, release.digest)
+    }
+    val rootPath = try {
+        java.nio.file.Path.of(root).normalize()
+    } catch (_: Exception) {
+        return ToolRefusal.InvalidDescriptor(requirement, "the root of the materialization is not a path")
+    }
+    fun inside(candidate: String): Boolean {
+        val resolved = try {
+            val path = java.nio.file.Path.of(candidate)
+            (if (path.isAbsolute) path else rootPath.resolve(path)).normalize()
+        } catch (_: Exception) {
+            return false
+        }
+        return resolved.startsWith(rootPath)
+    }
+    if (binDirectories.any { !inside(it) } || exports.values.any { !inside(it) }) {
+        return ToolRefusal.InvalidDescriptor(
+            requirement,
+            "a directory or export of the materialization leaves its root",
+        )
+    }
+    return null
 }
 
 /**

@@ -198,6 +198,17 @@ data class CliFlags(
      */
     val credentialBrokerPath: String? = null,
     /**
+     * The directory of the tool broker this run asks for its tools.
+     *
+     * The service creates it, private to the run, and hands the PATH to the child through the
+     * command line. The run holds no descriptor at its start: it asks the broker for a release
+     * only when a `withTools` scope acquires one.
+     *
+     * Absent means the run was given no tool broker, and that is the historical behaviour: the
+     * run resolves its tools from the installations of this machine.
+     */
+    val toolBrokerPath: String? = null,
+    /**
      * The values the caller delivers for the parameters the pipeline declares.
      *
      * They are RAW here: the rules that decide whether a value fits the declaration are the

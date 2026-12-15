@@ -78,9 +78,12 @@ internal class ServiceOperations(
     private val configurations: ServiceRunConfigurations? = null,
     credentialSessions: CredentialProviderSessions? = null,
     private val parameterDescriptions: ServiceParameterDescriber? = null,
+    toolSessions: ToolProviderSessions? = null,
 ) {
 
     private val credentials = CredentialProviderOperations(credentialSessions)
+
+    private val tools = ToolProviderOperations(toolSessions)
 
     /**
      * The answer to [request].
@@ -107,6 +110,10 @@ internal class ServiceOperations(
         is ServiceRequest.CredentialPoll -> credentials.poll(request, credentialDigest)
         is ServiceRequest.CredentialAnswer -> credentials.answer(request, credentialDigest)
         is ServiceRequest.CredentialClose -> credentials.close(request, credentialDigest)
+        is ServiceRequest.ToolRegister -> tools.register(request, credentialDigest)
+        is ServiceRequest.ToolPoll -> tools.poll(request, credentialDigest)
+        is ServiceRequest.ToolAnswer -> tools.answer(request, credentialDigest)
+        is ServiceRequest.ToolClose -> tools.close(request, credentialDigest)
     }
 
     /**
@@ -218,6 +225,7 @@ internal class ServiceOperations(
                     configurationProvider = request.configurationProvider,
                     credentialProvider = request.credentialProvider,
                     stashes = request.stashes,
+                    toolProvider = request.toolProvider,
                 ),
             )
         } catch (failure: Exception) {
@@ -271,6 +279,9 @@ internal class ServiceOperations(
                     if (outcome.stashes.isNotEmpty()) {
                         put("stashes", JsonArray(outcome.stashes.map { JsonPrimitive(it) }))
                     }
+                    // The tool provider comes back for the same reason, and only when the
+                    // request named one: the answer of every other start is unchanged.
+                    outcome.toolProvider?.let { put("toolProvider", JsonPrimitive(it)) }
                 },
             )
 

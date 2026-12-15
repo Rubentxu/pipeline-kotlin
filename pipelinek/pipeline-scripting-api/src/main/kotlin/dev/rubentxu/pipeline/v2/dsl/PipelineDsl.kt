@@ -1042,6 +1042,25 @@ class BranchScope : StepEmitter<BranchScope> {
     ) {
         withTools(requirements.toList(), block)
     }
+
+    /**
+     * `withEnvironment` inside a parallel branch: the steps of the branch run
+     * with the reusable environment it names activated, and no other branch
+     * observes it.
+     *
+     * @param reference the environment, by name and its pinned revision and lock.
+     * @param block the steps that run with the environment activated.
+     */
+    fun withEnvironment(
+        reference: dev.rubentxu.pipeline.v2.domain.environment.EnvironmentReference,
+        block: BranchScope.() -> Unit,
+    ) {
+        val inner = BranchScope()
+        inner.block()
+        sequence.declare(
+            StepSpec.WithEnvironment(reference = reference, steps = inner.capture()),
+        )
+    }
 }
 
 /**

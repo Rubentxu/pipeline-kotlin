@@ -424,6 +424,24 @@ sealed interface StepSpec : dev.rubentxu.pipeline.v2.domain.durable.StepSpec {
     }
 
     /**
+     * A body that runs with one reusable environment activated around it.
+     *
+     * The declaration is a reference — a name and the revision and lock that
+     * pin it — and nothing else: no variable value and no credential travels
+     * into the plan, because the definition is resolved, and what it
+     * declares is acquired, when the body starts. A reference whose pins no
+     * longer match the published definition refuses the scope by name before
+     * any step of it runs.
+     */
+    data class WithEnvironment(
+        val reference: dev.rubentxu.pipeline.v2.domain.environment.EnvironmentReference,
+        val steps: List<StepSpec>,
+    ) : StepSpec {
+        override val name: String get() = "withEnvironment"
+        override val type: String get() = "withEnvironment"
+    }
+
+    /**
      * A body that runs with the working directory set to a path.
      *
      * The path is resolved against the stage workspace, and the working

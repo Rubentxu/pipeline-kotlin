@@ -293,7 +293,7 @@ class StepDescriptorRegistry private constructor(
                     introduces = ContextKind.CREDENTIALS,
                 ),
             ),
-        ) + toolScopeRows() + listOf(
+        ) + toolScopeRows() + environmentScopeRows() + listOf(
             PluginStepId("core.timeout") to StepDescriptor(
                 stepId = "core.timeout",
                 name = "timeout",
@@ -354,6 +354,40 @@ class StepDescriptorRegistry private constructor(
          * time; the concatenation in [canonicalScopedBodyRows] keeps the
          * declaration order the registry has always published.
          */
+        private fun environmentScopeRows(): List<Pair<PluginStepId, StepDescriptor>> = listOf(
+            PluginStepId("core.withEnvironment") to StepDescriptor(
+                stepId = "core.withEnvironment",
+                name = "withEnvironment",
+                jenkinsSurface = "withEnvironment",
+                jenkinsDivergence = "Jenkins has no scope that activates a reusable environment " +
+                    "by reference: a Jenkins environment is declared inline or configured on the " +
+                    "controller. Here the scope names a published environment by identity — name, " +
+                    "revision and lock — and the definition it resolves to activates its tools, " +
+                    "plain variables and credential references under one precedence rule when the " +
+                    "body starts. A reference whose pins no longer match the published definition " +
+                    "refuses the scope by name before any child runs.",
+                configRef = "",
+                inputSchema = StepArguments(
+                    arguments = listOf(
+                        StepArgument(
+                            name = "reference",
+                            type = StepArgumentType.OBJECT,
+                            required = true,
+                            description = "the reusable environment the body runs with, by name and pinned revision and lock",
+                        ),
+                    ),
+                ).jsonSchema("core.withEnvironment"),
+                body = StepBody.Declared(
+                    invocation = BodyInvocationPolicy.ONCE,
+                    execution = BodyExecution(
+                        owner = BodyExecutionOwner.CANONICAL_ENGINE,
+                        policy = BodyExecutionPolicy.Scoped(BodyContextProjection.EnvironmentActivation),
+                    ),
+                    introduces = ContextKind.ENVIRONMENT_ACTIVATION,
+                ),
+            ),
+        )
+
         private fun toolScopeRows(): List<Pair<PluginStepId, StepDescriptor>> = listOf(
             PluginStepId("core.withTools") to StepDescriptor(
                 stepId = "core.withTools",

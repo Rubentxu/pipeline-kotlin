@@ -129,6 +129,8 @@ class DurableRunCoordinator(
     private val telemetry: PipelineTelemetry,
     toolProvider: dev.rubentxu.pipeline.v2.domain.tool.ToolProvider =
         configuredToolProvider(),
+    environmentProvider: dev.rubentxu.pipeline.v2.domain.environment.EnvironmentProvider =
+        dev.rubentxu.pipeline.v2.runtime.durable.environment.configuredEnvironmentProvider(),
 ) {
     // The run's durable spine, the ports it was given and the values derived from them.
     private val journal = state.journal
@@ -359,6 +361,7 @@ class DurableRunCoordinator(
         clock = clock,
         idGenerator = idGenerator,
         toolProvider = toolProvider,
+        environmentProvider = environmentProvider,
     )
     // The step-execution spine. A body child walks it again through the engine's own
     // `BodyChildDispatcher` seam — handed to `bodyDispatch` as the single re-entry reference —

@@ -912,6 +912,37 @@ open class StageScopeTopSteps(
     }
 
     /**
+     * A `withEnvironment` block: the steps it wraps run with one reusable
+     * environment activated around them.
+     *
+     * The block declares a reference — a name, and the revision and lock
+     * that pin the definition it asks for — and nothing else. Which tools
+     * it activates, which plain variables it publishes and which credential
+     * references it binds are answered when the body starts, by resolving
+     * the reference against the environments the machine publishes; a
+     * reference whose pins no longer match refuses the block by name before
+     * any step of it runs.
+     *
+     * A read inside the block does not see the activation, exactly as with
+     * `withTools`: what the definition declares reaches the children through
+     * their process environment when the body runs, never through the plan
+     * the author read while compiling. Secrets are never among the answers
+     * a read can give, because the block declares references and the lease
+     * is taken when the body starts.
+     *
+     * @param reference the environment, by name and its pinned revision and lock.
+     * @param block the steps that run with the environment activated.
+     */
+    fun withEnvironment(
+        reference: dev.rubentxu.pipeline.v2.domain.environment.EnvironmentReference,
+        block: StepBodyScope.() -> Unit,
+    ) {
+        val inner = blockScope("withEnvironment")
+        inner.block()
+        sequence.declare(StepSpec.WithEnvironment(reference = reference, steps = inner.steps()))
+    }
+
+    /**
      * The name and the value each override declares.
      *
      * The rule is the one the runtime applies to the children of the block,

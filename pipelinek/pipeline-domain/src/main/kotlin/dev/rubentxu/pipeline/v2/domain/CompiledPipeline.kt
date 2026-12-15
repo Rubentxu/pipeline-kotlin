@@ -642,6 +642,29 @@ sealed interface ContextOverlay {
     data class Tools(
         val releases: List<dev.rubentxu.pipeline.v2.domain.tool.ToolRelease>,
     ) : ContextOverlay
+
+    /**
+     * The reusable environment a body scope activated around its children.
+     *
+     * The frame records identities only: which environment ran, at which
+     * revision, under which lock, which tool releases it activated and
+     * which credentials it bound — by identifier, never by value, and with
+     * no path, because where a release or a materialized file lives is a
+     * fact of the machine that acquired it for this scope. A record that
+     * held either would age into a lie on any other machine, and a record
+     * that held a secret value would publish what the scope exists to keep
+     * out of the journal. Rebuilding the scope on a later attempt starts
+     * from these identities: the definition is resolved again against its
+     * pins, and the tools and credentials are acquired again.
+     */
+    @Serializable
+    data class EnvironmentActivation(
+        val name: String,
+        val revision: String,
+        val lock: Digest,
+        val tools: List<dev.rubentxu.pipeline.v2.domain.tool.ToolRelease>,
+        val credentials: List<CredentialsId>,
+    ) : ContextOverlay
 }
 
 /**

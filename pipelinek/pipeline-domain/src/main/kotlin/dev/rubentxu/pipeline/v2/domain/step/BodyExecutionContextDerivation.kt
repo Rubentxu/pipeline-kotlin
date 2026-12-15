@@ -74,6 +74,25 @@ sealed interface BodyRuntimeValue {
     data class ToolValue(
         val materializations: List<dev.rubentxu.pipeline.v2.domain.tool.ToolMaterialization>,
     ) : BodyRuntimeValue
+
+    /**
+     * The activation one reusable environment acquired for the body.
+     *
+     * The derivation reads only identities: the frame it pushes records
+     * which environment ran under which lock, which releases it activated
+     * and which credentials it bound. The paths and the values stay where
+     * they belong — in the options the children are launched with, for the
+     * length of the scope — and a credential appears here by identifier
+     * only, because its value must never enter a context that can be
+     * recorded.
+     */
+    data class EnvironmentActivationValue(
+        val name: String,
+        val revision: String,
+        val lock: dev.rubentxu.pipeline.v2.domain.Digest,
+        val materializations: List<dev.rubentxu.pipeline.v2.domain.tool.ToolMaterialization>,
+        val credentials: List<dev.rubentxu.pipeline.v2.domain.CredentialsId>,
+    ) : BodyRuntimeValue
 }
 
 /**
@@ -160,6 +179,8 @@ sealed interface BodyContextDerivation {
  * | `CredentialLease`    | anything (ignored)     | handled by lease preamble    | `Rejected(HandledOutsideOverlay)` |
  * | `ToolActivation`     | `ToolValue(materials)` | releases only, no paths     | `Derived(parent + Tools)`       |
  * | `ToolActivation`     | `None` / other values  | missing or wrong-typed       | `Rejected(Missing/Invalid)`       |
+ * | `EnvironmentAct.`    | `Envir.ActivationVal.` | identities only              | `Derived(parent + Env.Activation)`|
+ * | `EnvironmentAct.`    | `None` / other values  | missing or wrong-typed       | `Rejected(Missing/Invalid)`       |
 */
 fun deriveChildExecutionContext(
     parent: ExecutionContext,
@@ -190,6 +211,12 @@ fun deriveChildExecutionContext(
                 "expected DirectoryValue (path), got ToolValue",
             ),
         )
+        is BodyRuntimeValue.EnvironmentActivationValue -> BodyContextDerivation.Rejected(
+            BodyContextRejection.InvalidRuntimeValue(
+                projection,
+                "expected DirectoryValue (path), got EnvironmentActivationValue",
+            ),
+        )
     }
     is BodyContextProjection.Environment -> when (val r = runtime) {
         is BodyRuntimeValue.EnvironmentValue -> BodyContextDerivation.Derived(
@@ -208,6 +235,12 @@ fun deriveChildExecutionContext(
             BodyContextRejection.InvalidRuntimeValue(
                 projection,
                 "expected EnvironmentValue (map), got ToolValue",
+            ),
+        )
+        is BodyRuntimeValue.EnvironmentActivationValue -> BodyContextDerivation.Rejected(
+            BodyContextRejection.InvalidRuntimeValue(
+                projection,
+                "expected EnvironmentValue (map), got EnvironmentActivationValue",
             ),
         )
     }
@@ -237,6 +270,46 @@ fun deriveChildExecutionContext(
             BodyContextRejection.InvalidRuntimeValue(
                 projection,
                 "expected ToolValue (materializations), got EnvironmentValue",
+            ),
+        )
+        is BodyRuntimeValue.EnvironmentActivationValue -> BodyContextDerivation.Rejected(
+            BodyContextRejection.InvalidRuntimeValue(
+                projection,
+                "expected ToolValue (materializations), got EnvironmentActivationValue",
+            ),
+        )
+    }
+    is BodyContextProjection.EnvironmentActivation -> when (val r = runtime) {
+        is BodyRuntimeValue.EnvironmentActivationValue -> BodyContextDerivation.Derived(
+            parent.pushed(
+                ContextOverlay.EnvironmentActivation(
+                    name = r.name,
+                    revision = r.revision,
+                    lock = r.lock,
+                    tools = r.materializations.map { it.release },
+                    credentials = r.credentials,
+                ),
+            ),
+        )
+        BodyRuntimeValue.None -> BodyContextDerivation.Rejected(
+            BodyContextRejection.MissingRuntimeValue(projection),
+        )
+        is BodyRuntimeValue.DirectoryValue -> BodyContextDerivation.Rejected(
+            BodyContextRejection.InvalidRuntimeValue(
+                projection,
+                "expected EnvironmentActivationValue, got DirectoryValue",
+            ),
+        )
+        is BodyRuntimeValue.EnvironmentValue -> BodyContextDerivation.Rejected(
+            BodyContextRejection.InvalidRuntimeValue(
+                projection,
+                "expected EnvironmentActivationValue, got EnvironmentValue",
+            ),
+        )
+        is BodyRuntimeValue.ToolValue -> BodyContextDerivation.Rejected(
+            BodyContextRejection.InvalidRuntimeValue(
+                projection,
+                "expected EnvironmentActivationValue, got ToolValue",
             ),
         )
     }

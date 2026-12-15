@@ -379,6 +379,12 @@ object DslCompiledPipelineCompiler {
                 occurrence = occurrence,
                 scope = scope,
             )
+            is StepSpec.WithEnvironment -> blockStepNode(
+                step = step,
+                parentToken = parentToken,
+                occurrence = occurrence,
+                scope = scope,
+            )
             // WaitUntil projects to canonical BlockStepNode (body-owning).
             // The else -> OpaqueStepNode catch-all MUST NOT fire for this key.
             is StepSpec.WaitUntilBlock -> blockStepNode(
@@ -508,6 +514,7 @@ object DslCompiledPipelineCompiler {
             is StepSpec.WithCredentialsBlock -> step.steps
             is StepSpec.WithEnv -> step.steps
             is StepSpec.WithTools -> step.steps
+            is StepSpec.WithEnvironment -> step.steps
             is StepSpec.Timestamps -> step.steps
             is StepSpec.WaitUntilBlock -> step.body
             // The lock body children compile like every other block
@@ -574,6 +581,16 @@ object DslCompiledPipelineCompiler {
                     },
                 ),
             )
+        })
+        // The payload carries the reference and nothing else: a name and its
+        // pins. The definition it names is resolved when the body starts, so
+        // no variable value and no credential reference the author never
+        // wrote travels in the plan.
+        is StepSpec.WithEnvironment -> Json.encodeToString(JsonObject.serializer(), buildJsonObject {
+            put("kind", "withEnvironment")
+            put("name", step.reference.name)
+            step.reference.revision?.let { put("revision", it) }
+            step.reference.lock?.let { put("lock", it.value) }
         })
         is StepSpec.WithCredentialsBlock -> CredentialBindingsPayload.encode(
             step.bindings.map { it.toSpec() },

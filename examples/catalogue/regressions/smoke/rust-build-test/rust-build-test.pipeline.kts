@@ -1,13 +1,4 @@
 // Canary Rust con `cargo build --release` + `cargo test` contra un crate
-// vendoreado en /opt/rust-canary dentro de la imagen de certificacion.
-//
-// El container se ejecuta con --read-only, asi que cargo
-// no puede escribir Cargo.lock ni target/ dentro de /opt/rust-canary. Solucion:
-// copiar el crate a /workspace/rust-canary (que se monta rw) y compilar alli.
-//
-//   1) stage build:    `cargo build --release` -> exit 0; side effect: binario en /workspace/rust-canary/target/release/
-//   2) stage test:     `cargo test`            -> exit 0; side effect: "test result: ok. 2 passed"
-//   3) stage verify:   sha256 del binario + assert del output `rust-canary 3`
 pipeline {
     stages {
         stage("rust-prepare") {

@@ -1,5 +1,4 @@
 // dir nested + read/write/fileExists con hashes.
-// Escribe en subdirectorios anidados via dir(), verifica lectura y existencia.
 pipeline {
     stages {
         stage("dir-nested") {

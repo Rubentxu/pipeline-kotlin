@@ -6,6 +6,8 @@ Every example of a capability of PipelineK, with the pipeline that shows it and 
 
 The examples come in two groups. The **features** are the examples of the engine, by family. The **regressions** are the scenarios the release harness certifies a candidate with.
 
+Pipeline comments take at most one line (no consecutive `//` blocks, no `/* */`); long explanations belong in each example's README. The workspace checker is `scripts/check-pipeline-comments.py` in pipelinek-home.
+
 | Example | What it covers | Group |
 |---|---|---|
 | [`scripted-control-flow`](features/control-flow/scripted-control-flow/README.md) | which arm of a branch runs, and how many times the body of a loop runs | `control-flow` |

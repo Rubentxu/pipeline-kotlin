@@ -459,6 +459,22 @@ internal sealed interface BodyExecutionProjection {
         val requirements: List<dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement>,
     ) : BodyExecutionProjection
 
+    /**
+     * The body runs under a reusable environment activation (resolve ->
+     * acquire tools -> compose -> lease credentials -> always release in
+     * reverse). Like a credential lease it is not a `BlockShellScope`: the
+     * values it projects exist only after the acquisition effects, so the
+     * payload is decoded here, in the pure projector.
+     *
+     * Carries the reference exactly as declared — a name and its pins, never
+     * a definition and never a value — so the journal records an identity a
+     * later attempt can resolve and re-verify instead of a copy that could
+     * drift from the catalogue it came from.
+     */
+    data class EnvironmentActivation(
+        val reference: dev.rubentxu.pipeline.v2.domain.environment.EnvironmentReference,
+    ) : BodyExecutionProjection
+
     /** Decoded input is invalid: a typed SCHEMA rejection, never a fallback. */
     data class InvalidInput(val detail: String) : BodyExecutionProjection
 
@@ -606,6 +622,7 @@ internal fun BlockStepNode.projectScopedBody(
     is BodyContextProjection.Deadline -> decodeDeadline()
     is BodyContextProjection.CredentialLease -> decodeCredentialBindings()
     is BodyContextProjection.ToolActivation -> decodeToolRequirements()
+    is BodyContextProjection.EnvironmentActivation -> decodeEnvironmentReference()
 }
 
 /**
@@ -696,6 +713,33 @@ internal fun BlockStepNode.decodeToolRequirements(): BodyExecutionProjection {
 private fun kotlinx.serialization.json.JsonElement.jsonObjectOrNull():
     kotlinx.serialization.json.JsonObject? =
     this as? kotlinx.serialization.json.JsonObject
+
+/**
+ * Decodes the reference a `withEnvironment` payload declares.
+ *
+ * The payload is the identity only — a name, an optional revision and an
+ * optional lock. Anything else (a missing or blank name, a path segment with
+ * a separator) is a typed [BodyExecutionProjection.InvalidInput] before any
+ * resolution runs, so a malformed scope never reaches a provider.
+ */
+internal fun BlockStepNode.decodeEnvironmentReference(): BodyExecutionProjection {
+    val payload = Json.parseToJsonElement(this.payload.encoded).jsonObject
+    val name = payload["name"]?.jsonPrimitive?.contentOrNull
+        ?: return BodyExecutionProjection.InvalidInput("withEnvironment requires a name")
+    val revision = payload["revision"]?.jsonPrimitive?.contentOrNull
+    val lock = payload["lock"]?.jsonPrimitive?.contentOrNull
+    return try {
+        BodyExecutionProjection.EnvironmentActivation(
+            dev.rubentxu.pipeline.v2.domain.environment.EnvironmentReference(
+                name = name,
+                revision = revision,
+                lock = lock?.let { dev.rubentxu.pipeline.v2.domain.Digest(it) },
+            ),
+        )
+    } catch (invalid: IllegalArgumentException) {
+        BodyExecutionProjection.InvalidInput("withEnvironment reference invalid: ${invalid.message}")
+    }
+}
 
 internal fun BlockStepNode.decodeCredentialBindings(): BodyExecutionProjection =
     try {

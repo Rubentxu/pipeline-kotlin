@@ -164,6 +164,10 @@ internal fun runCanonical(request: RunRequest): RunOutcome = runBlocking {
         // a controller resolves its tools through it and never locally.
         toolProvider = policy.toolProvider
             ?: dev.rubentxu.pipeline.v2.runtime.durable.LocalToolProvider.fromEnvironment(),
+        // The environment provider of THIS run, under the same rule: one source,
+        // never both, and the catalogue of this machine when the run was given none.
+        environmentProvider = policy.environmentProvider
+            ?: dev.rubentxu.pipeline.v2.runtime.durable.environment.LocalEnvironmentProvider.fromEnvironment(),
     ).run(request.pipeline, request.runId)
 }
 

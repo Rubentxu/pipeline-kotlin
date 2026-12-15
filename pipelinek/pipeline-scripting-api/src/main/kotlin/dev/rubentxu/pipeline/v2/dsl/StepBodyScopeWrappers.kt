@@ -122,6 +122,17 @@ interface StepBodyScopeWrappers {
     )
 
     /**
+     * DECLARES the wrapper that runs the body with a reusable environment activated.
+     *
+     * @param reference the environment, by name and its pinned revision and lock
+     * @param block the steps that run with the environment activated
+     */
+    fun withEnvironment(
+        reference: dev.rubentxu.pipeline.v2.domain.environment.EnvironmentReference,
+        block: StepBodyScope.() -> Unit,
+    )
+
+    /**
      * DECLARES the wrapper that runs the body in a directory.
      *
      * @param path the workspace-relative directory

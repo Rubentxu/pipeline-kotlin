@@ -920,7 +920,7 @@ class LocalSecretStore(
      * @throws SecretStorePassphraseMismatchException if the passphrase does not
      *   match the store
      */
-    fun listMetadata(): List<CredentialMetadata> {
+    internal fun listMetadata(): List<CredentialMetadata> {
         requireOpen()
         if (!Files.exists(file) || Files.size(file) == 0L) return emptyList()
         val fileBytes = readStoreFile()

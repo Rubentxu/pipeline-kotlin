@@ -1,5 +1,6 @@
 plugins {
     kotlin("jvm")
+    `maven-publish`
 }
 
 group = "dev.rubentxu.pipeline.v2"
@@ -13,12 +14,19 @@ kotlin {
 }
 
 dependencies {
-    implementation(project(":pipeline-domain"))
+    // `api`, not `implementation`: the workspace anchors name domain types in
+    // their public signatures (`ExecutionLocation`, `PathAnchor`), so a
+    // consumer that calls them compiles against the domain contract. Hiding
+    // the dependency at runtime scope would put a type the signature names
+    // off the consumer's compile classpath.
+    api(project(":pipeline-domain"))
     implementation(project(":pipeline-scripting-api"))
-    // PipelineJson helper (see /PipelineJson.kt). This module
-    // exports JSON helpers that wrap kotlinx.serialization.json; the runtime
-    // dep is required because helpers build and parse JsonObject directly.
-    implementation(libs.kotlinx.serialization.json)
+    // PipelineJson helper (see /PipelineJson.kt). This module exports JSON
+    // helpers that wrap kotlinx.serialization.json, and the helpers' public
+    // signatures carry `JsonObject` and `Json` themselves, so the
+    // serialization API is `api` scope: a consumer that decodes through the
+    // helper compiles against it.
+    api(libs.kotlinx.serialization.json)
 }
 
 // The module is the SDK's public API surface, whose compatibility guarantee
@@ -44,4 +52,22 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+}
+
+// This module is on `publishedContractModules` in `pipelinek/build.gradle.kts`:
+// the step-author contract resolves as a Maven coordinate from the same
+// build-local repository as the other contracts, at the version the root
+// project declares. The pattern mirrors `:pipeline-events` exactly.
+publishing {
+    publications {
+        create<MavenPublication>("sdk") {
+            from(components["java"])
+        }
+    }
+    repositories {
+        maven {
+            name = "sdk"
+            url = uri(rootProject.layout.buildDirectory.dir("sdk-repo"))
+        }
+    }
 }

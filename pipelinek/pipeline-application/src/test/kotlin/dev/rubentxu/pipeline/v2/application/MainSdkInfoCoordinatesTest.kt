@@ -19,7 +19,7 @@ import java.io.PrintStream
  *
  * The list this test pins is the one the build generates from the single
  * declaration of the published coordinate. The test therefore does not restate the
- * coordinate as a fact of its own: it pins the SHAPE of the answer (eight entries, one
+ * coordinate as a fact of its own: it pins the SHAPE of the answer (ten entries, one
  * group, the BOM as the platform) and the NAME the solution publishes under, which is
  * the thing a rename has to carry.
  */
@@ -29,7 +29,7 @@ class MainSdkInfoCoordinatesTest {
         val answer = sdkInfo()
         val coordinates = answer["coordinates"]!!.jsonArray
 
-        assertEquals(8, coordinates.size, "the SDK publishes seven contracts and the BOM: $answer")
+        assertEquals(10, coordinates.size, "the SDK publishes nine contracts and the BOM: $answer")
 
         val groups = coordinates.map { it.jsonObject["group"]!!.jsonPrimitive.content }.distinct()
         assertEquals(1, groups.size, "every published coordinate carries the same group: $answer")
@@ -38,6 +38,7 @@ class MainSdkInfoCoordinatesTest {
         val artifacts = coordinates.map { it.jsonObject["artifact"]!!.jsonPrimitive.content }
         assertEquals(
             listOf(
+                "pipelinek-credentials-api",
                 "pipelinek-domain",
                 "pipelinek-events",
                 "pipelinek-output",
@@ -45,6 +46,7 @@ class MainSdkInfoCoordinatesTest {
                 "pipelinek-scripting-api",
                 "pipelinek-scripting-definition",
                 "pipelinek-service-client",
+                "pipelinek-step-sdk-api",
                 "pipelinek-sdk-bom",
             ),
             artifacts,
@@ -55,7 +57,7 @@ class MainSdkInfoCoordinatesTest {
         assertEquals("bom", scopes.last(), "the BOM is the platform a consumer pins: $answer")
         assertTrue(
             scopes.dropLast(1).all { it == "implementation" },
-            "the seven contracts are the ones a consumer compiles against: $answer",
+            "the nine contracts are the ones a consumer compiles against: $answer",
         )
     }
 

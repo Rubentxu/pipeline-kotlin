@@ -49,7 +49,7 @@ internal class BodyDispatch(
     private val clock: Clock,
     private val idGenerator: IdGenerator,
     private val toolProvider: dev.rubentxu.pipeline.v2.domain.tool.ToolProvider =
-        LocalToolProvider.fromEnvironment(),
+        configuredToolProvider(),
 ) {
 
     @Suppress("LongParameterList") // Every argument is named and read once; the alternative

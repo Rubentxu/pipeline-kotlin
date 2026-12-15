@@ -198,6 +198,112 @@ sealed interface ToolRefusal {
                 "declare the directories it needs instead"
         override val failureKind: FailureKind = FailureKind.USER
     }
+
+    /** The catalogue that approves installations could not be read as written. */
+    data class CatalogueInvalid(val detail: String) : ToolRefusal {
+        override val message: String =
+            "the tool catalogue could not be read: $detail"
+        override val failureKind: FailureKind = FailureKind.SCHEMA
+    }
+
+    /** The recipe exists for the tool, but not for the platform this machine runs. */
+    data class IncompatiblePlatform(
+        val requirement: ToolRequirement,
+        val required: String,
+        val actual: String,
+    ) : ToolRefusal {
+        override val message: String =
+            "tool '${requirement.name}' version '${requirement.version}' is released for " +
+                "platform '$required' but this machine is '$actual'"
+        override val failureKind: FailureKind = FailureKind.INFRASTRUCTURE
+    }
+
+    /** The backend named by the recipe is not one the operator allows. */
+    data class BackendNotAllowed(
+        val requirement: ToolRequirement,
+        val backend: String,
+    ) : ToolRefusal {
+        override val message: String =
+            "tool '${requirement.name}' version '${requirement.version}' would be installed " +
+                "by backend '$backend', which is not allowed"
+        override val failureKind: FailureKind = FailureKind.INFRASTRUCTURE
+    }
+
+    /** The source the recipe names is not an approved origin. */
+    data class SourceNotApproved(
+        val requirement: ToolRequirement,
+        val source: String,
+    ) : ToolRefusal {
+        override val message: String =
+            "tool '${requirement.name}' version '${requirement.version}' would be obtained " +
+                "from '$source', which is not an approved source"
+        override val failureKind: FailureKind = FailureKind.INFRASTRUCTURE
+    }
+
+    /** The installer binary the configuration names could not be used as configured. */
+    data class InstallerUnavailable(val detail: String) : ToolRefusal {
+        override val message: String =
+            "the tool installer is unavailable: $detail"
+        override val failureKind: FailureKind = FailureKind.INFRASTRUCTURE
+    }
+
+    /** The installer ran and refused, or produced output that violated a stated limit. */
+    data class InstallationFailed(
+        val requirement: ToolRequirement,
+        val detail: String,
+    ) : ToolRefusal {
+        override val message: String =
+            "installing tool '${requirement.name}' version '${requirement.version}' failed: $detail"
+        override val failureKind: FailureKind = FailureKind.INFRASTRUCTURE
+    }
+
+    /** The installer did not finish inside the time the catalogue allows. */
+    data class InstallationTimedOut(
+        val requirement: ToolRequirement,
+        val timeoutSeconds: Long,
+    ) : ToolRefusal {
+        override val message: String =
+            "installing tool '${requirement.name}' version '${requirement.version}' exceeded " +
+                "the allowed $timeoutSeconds seconds and was stopped"
+        override val failureKind: FailureKind = FailureKind.INFRASTRUCTURE
+    }
+
+    /** The installation was cancelled before it finished. */
+    data class InstallationCancelled(val requirement: ToolRequirement) : ToolRefusal {
+        override val message: String =
+            "installing tool '${requirement.name}' version '${requirement.version}' was cancelled"
+        override val failureKind: FailureKind = FailureKind.INFRASTRUCTURE
+    }
+
+    /** Offline mode was asked for a release that is not present and locked. */
+    data class OfflineUnavailable(val requirement: ToolRequirement) : ToolRefusal {
+        override val message: String =
+            "tool '${requirement.name}' version '${requirement.version}' is not installed " +
+                "and offline mode does not install it"
+        override val failureKind: FailureKind = FailureKind.INFRASTRUCTURE
+    }
+
+    /** Content produced by an installation does not carry the digest it was checked against. */
+    data class ContentMismatch(
+        val requirement: ToolRequirement,
+        val expected: Digest,
+        val actual: Digest,
+    ) : ToolRefusal {
+        override val message: String =
+            "tool '${requirement.name}' version '${requirement.version}' was produced with " +
+                "digest '${actual.value}' but '${expected.value}' was required"
+        override val failureKind: FailureKind = FailureKind.INFRASTRUCTURE
+    }
+
+    /** The installed tree cannot be moved to another machine or another root as it stands. */
+    data class NotRelocatable(
+        val requirement: ToolRequirement,
+        val detail: String,
+    ) : ToolRefusal {
+        override val message: String =
+            "tool '${requirement.name}' version '${requirement.version}' cannot be relocated: $detail"
+        override val failureKind: FailureKind = FailureKind.INFRASTRUCTURE
+    }
 }
 
 /**

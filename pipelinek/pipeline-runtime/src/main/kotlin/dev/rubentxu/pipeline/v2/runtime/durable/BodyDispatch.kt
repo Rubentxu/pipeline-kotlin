@@ -537,21 +537,8 @@ internal class BodyDispatch(
         }
         val handles = mutableListOf<dev.rubentxu.pipeline.v2.domain.tool.ToolHandle>()
         try {
-            for (requirement in definition.tools) {
-                when (val acquisition = toolProvider.acquire(requirement)) {
-                    is dev.rubentxu.pipeline.v2.domain.tool.ToolAcquisition.Acquired ->
-                        handles.add(acquisition.handle)
-                    is dev.rubentxu.pipeline.v2.domain.tool.ToolAcquisition.Refused ->
-                        return refuseEnvironmentActivation(
-                            block,
-                            runId,
-                            stageIndex,
-                            stepIndex,
-                            dev.rubentxu.pipeline.v2.domain.environment.EnvironmentRefusal.ToolRefused(
-                                acquisition.reason,
-                            ),
-                        )
-                }
+            acquireEnvironmentTools(definition, handles)?.let { refusal ->
+                return refuseEnvironmentActivation(block, runId, stageIndex, stepIndex, refusal)
             }
             val materializations = handles.map { it.materialization }
             val parentPath = stageShOptions.env["PATH"]?.materialize() ?: System.getenv("PATH")
@@ -617,7 +604,7 @@ internal class BodyDispatch(
                         composed.environment.mapValues {
                             dev.rubentxu.pipeline.v2.domain.SecretHandle.plain(it.value)
                         } +
-                        (leased?.env ?: emptyMap()),
+                        (leased?.env.orEmpty()),
                     sandbox = stageShOptions.sandbox.copy(
                         pathKeep = stageShOptions.sandbox.pathKeep + toolPathKeep(materializations),
                     ),
@@ -641,6 +628,29 @@ internal class BodyDispatch(
         } finally {
             handles.reversed().forEach { it.close() }
         }
+    }
+
+    /**
+     * Acquires every tool the definition declares, appending each handle to
+     * [handles] in declaration order, or answers the refusal that stopped
+     * the acquisition. Handles acquired before a refusal stay in the list:
+     * the caller's `finally` releases them in reverse order either way.
+     */
+    private fun acquireEnvironmentTools(
+        definition: dev.rubentxu.pipeline.v2.domain.environment.ReusableEnvironment,
+        handles: MutableList<dev.rubentxu.pipeline.v2.domain.tool.ToolHandle>,
+    ): dev.rubentxu.pipeline.v2.domain.environment.EnvironmentRefusal? {
+        for (requirement in definition.tools) {
+            when (val acquisition = toolProvider.acquire(requirement)) {
+                is dev.rubentxu.pipeline.v2.domain.tool.ToolAcquisition.Acquired ->
+                    handles.add(acquisition.handle)
+                is dev.rubentxu.pipeline.v2.domain.tool.ToolAcquisition.Refused ->
+                    return dev.rubentxu.pipeline.v2.domain.environment.EnvironmentRefusal.ToolRefused(
+                        acquisition.reason,
+                    )
+            }
+        }
+        return null
     }
 
     /**

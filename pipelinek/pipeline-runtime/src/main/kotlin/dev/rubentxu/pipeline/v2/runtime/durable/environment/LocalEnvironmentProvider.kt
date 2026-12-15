@@ -165,7 +165,7 @@ internal object EnvironmentCatalogueFile {
 
     private fun entry(obj: JsonObject): EnvironmentCatalogueEntry {
         val name = obj.requiredText("name")
-        val tools = (obj["tools"]?.jsonArray ?: emptyList()).map { element ->
+        val tools = (obj["tools"]?.jsonArray.orEmpty()).map { element ->
             val tool = element.jsonObject
             ToolRequirement(
                 name = tool.requiredText("name"),
@@ -175,11 +175,11 @@ internal object EnvironmentCatalogueFile {
         }
         val variables = (obj["variables"] as? JsonObject)?.mapValues { (_, value) ->
             value.jsonPrimitive.contentOrNull ?: error("variable values must be text")
-        } ?: emptyMap()
+        }.orEmpty()
         val credentials = obj["credentials"]?.let { credentialsElement ->
             val wrapped = buildJsonObject { put("bindings", credentialsElement) }
             CredentialBindingsPayload.decode(wrapped.toString())
-        } ?: emptyList()
+        }.orEmpty()
         val definition = ReusableEnvironment(
             name = name,
             revision = obj.requiredText("revision"),

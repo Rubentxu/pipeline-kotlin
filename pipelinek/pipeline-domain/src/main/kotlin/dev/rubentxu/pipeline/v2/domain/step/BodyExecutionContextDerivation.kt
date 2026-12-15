@@ -187,63 +187,8 @@ fun deriveChildExecutionContext(
     projection: BodyContextProjection,
     runtime: BodyRuntimeValue,
 ): BodyContextDerivation = when (projection) {
-    is BodyContextProjection.WorkingDirectory -> when (val r = runtime) {
-        is BodyRuntimeValue.DirectoryValue -> when {
-            r.path.isBlank() -> BodyContextDerivation.Rejected(
-                BodyContextRejection.InvalidRuntimeValue(projection, "path must not be blank"),
-            )
-            else -> BodyContextDerivation.Derived(
-                parent.pushed(ContextOverlay.Cwd(r.path)),
-            )
-        }
-        BodyRuntimeValue.None -> BodyContextDerivation.Rejected(
-            BodyContextRejection.MissingRuntimeValue(projection),
-        )
-        is BodyRuntimeValue.EnvironmentValue -> BodyContextDerivation.Rejected(
-            BodyContextRejection.InvalidRuntimeValue(
-                projection,
-                "expected DirectoryValue (path), got EnvironmentValue",
-            ),
-        )
-        is BodyRuntimeValue.ToolValue -> BodyContextDerivation.Rejected(
-            BodyContextRejection.InvalidRuntimeValue(
-                projection,
-                "expected DirectoryValue (path), got ToolValue",
-            ),
-        )
-        is BodyRuntimeValue.EnvironmentActivationValue -> BodyContextDerivation.Rejected(
-            BodyContextRejection.InvalidRuntimeValue(
-                projection,
-                "expected DirectoryValue (path), got EnvironmentActivationValue",
-            ),
-        )
-    }
-    is BodyContextProjection.Environment -> when (val r = runtime) {
-        is BodyRuntimeValue.EnvironmentValue -> BodyContextDerivation.Derived(
-            parent.pushed(ContextOverlay.Environment(EnvironmentSpec(r.values))),
-        )
-        BodyRuntimeValue.None -> BodyContextDerivation.Rejected(
-            BodyContextRejection.MissingRuntimeValue(projection),
-        )
-        is BodyRuntimeValue.DirectoryValue -> BodyContextDerivation.Rejected(
-            BodyContextRejection.InvalidRuntimeValue(
-                projection,
-                "expected EnvironmentValue (map), got DirectoryValue",
-            ),
-        )
-        is BodyRuntimeValue.ToolValue -> BodyContextDerivation.Rejected(
-            BodyContextRejection.InvalidRuntimeValue(
-                projection,
-                "expected EnvironmentValue (map), got ToolValue",
-            ),
-        )
-        is BodyRuntimeValue.EnvironmentActivationValue -> BodyContextDerivation.Rejected(
-            BodyContextRejection.InvalidRuntimeValue(
-                projection,
-                "expected EnvironmentValue (map), got EnvironmentActivationValue",
-            ),
-        )
-    }
+    is BodyContextProjection.WorkingDirectory -> deriveWorkingDirectory(parent, projection, runtime)
+    is BodyContextProjection.Environment -> deriveEnvironment(parent, projection, runtime)
     is BodyContextProjection.Timestamps -> BodyContextDerivation.Derived(parent)
     is BodyContextProjection.Deadline -> BodyContextDerivation.Rejected(
         BodyContextRejection.HandledOutsideOverlay(projection, "ShOptions.timeoutMs"),
@@ -251,69 +196,94 @@ fun deriveChildExecutionContext(
     is BodyContextProjection.CredentialLease -> BodyContextDerivation.Rejected(
         BodyContextRejection.HandledOutsideOverlay(projection, "credential scope preamble"),
     )
-    is BodyContextProjection.ToolActivation -> when (val r = runtime) {
-        is BodyRuntimeValue.ToolValue -> BodyContextDerivation.Derived(
-            parent.pushed(
-                ContextOverlay.Tools(r.materializations.map { it.release }),
-            ),
-        )
-        BodyRuntimeValue.None -> BodyContextDerivation.Rejected(
-            BodyContextRejection.MissingRuntimeValue(projection),
-        )
-        is BodyRuntimeValue.DirectoryValue -> BodyContextDerivation.Rejected(
-            BodyContextRejection.InvalidRuntimeValue(
-                projection,
-                "expected ToolValue (materializations), got DirectoryValue",
-            ),
-        )
-        is BodyRuntimeValue.EnvironmentValue -> BodyContextDerivation.Rejected(
-            BodyContextRejection.InvalidRuntimeValue(
-                projection,
-                "expected ToolValue (materializations), got EnvironmentValue",
-            ),
-        )
-        is BodyRuntimeValue.EnvironmentActivationValue -> BodyContextDerivation.Rejected(
-            BodyContextRejection.InvalidRuntimeValue(
-                projection,
-                "expected ToolValue (materializations), got EnvironmentActivationValue",
-            ),
-        )
-    }
-    is BodyContextProjection.EnvironmentActivation -> when (val r = runtime) {
-        is BodyRuntimeValue.EnvironmentActivationValue -> BodyContextDerivation.Derived(
-            parent.pushed(
-                ContextOverlay.EnvironmentActivation(
-                    name = r.name,
-                    revision = r.revision,
-                    lock = r.lock,
-                    tools = r.materializations.map { it.release },
-                    credentials = r.credentials,
-                ),
-            ),
-        )
-        BodyRuntimeValue.None -> BodyContextDerivation.Rejected(
-            BodyContextRejection.MissingRuntimeValue(projection),
-        )
-        is BodyRuntimeValue.DirectoryValue -> BodyContextDerivation.Rejected(
-            BodyContextRejection.InvalidRuntimeValue(
-                projection,
-                "expected EnvironmentActivationValue, got DirectoryValue",
-            ),
-        )
-        is BodyRuntimeValue.EnvironmentValue -> BodyContextDerivation.Rejected(
-            BodyContextRejection.InvalidRuntimeValue(
-                projection,
-                "expected EnvironmentActivationValue, got EnvironmentValue",
-            ),
-        )
-        is BodyRuntimeValue.ToolValue -> BodyContextDerivation.Rejected(
-            BodyContextRejection.InvalidRuntimeValue(
-                projection,
-                "expected EnvironmentActivationValue, got ToolValue",
-            ),
-        )
-    }
+    is BodyContextProjection.ToolActivation -> deriveToolActivation(parent, projection, runtime)
+    is BodyContextProjection.EnvironmentActivation ->
+        deriveEnvironmentActivation(parent, projection, runtime)
 }
 
+private fun deriveWorkingDirectory(
+    parent: ExecutionContext,
+    projection: BodyContextProjection.WorkingDirectory,
+    runtime: BodyRuntimeValue,
+): BodyContextDerivation = when (val r = runtime) {
+    is BodyRuntimeValue.DirectoryValue -> when {
+        r.path.isBlank() -> rejected(projection, "path must not be blank")
+        else -> BodyContextDerivation.Derived(parent.pushed(ContextOverlay.Cwd(r.path)))
+    }
+    BodyRuntimeValue.None -> missing(projection)
+    is BodyRuntimeValue.EnvironmentValue -> wrongValue(projection, "DirectoryValue (path)", r)
+    is BodyRuntimeValue.ToolValue -> wrongValue(projection, "DirectoryValue (path)", r)
+    is BodyRuntimeValue.EnvironmentActivationValue -> wrongValue(projection, "DirectoryValue (path)", r)
+}
 
+private fun deriveEnvironment(
+    parent: ExecutionContext,
+    projection: BodyContextProjection.Environment,
+    runtime: BodyRuntimeValue,
+): BodyContextDerivation = when (val r = runtime) {
+    is BodyRuntimeValue.EnvironmentValue -> BodyContextDerivation.Derived(
+        parent.pushed(ContextOverlay.Environment(EnvironmentSpec(r.values))),
+    )
+    BodyRuntimeValue.None -> missing(projection)
+    is BodyRuntimeValue.DirectoryValue -> wrongValue(projection, "EnvironmentValue (map)", r)
+    is BodyRuntimeValue.ToolValue -> wrongValue(projection, "EnvironmentValue (map)", r)
+    is BodyRuntimeValue.EnvironmentActivationValue -> wrongValue(projection, "EnvironmentValue (map)", r)
+}
 
+private fun deriveToolActivation(
+    parent: ExecutionContext,
+    projection: BodyContextProjection.ToolActivation,
+    runtime: BodyRuntimeValue,
+): BodyContextDerivation = when (val r = runtime) {
+    is BodyRuntimeValue.ToolValue -> BodyContextDerivation.Derived(
+        parent.pushed(ContextOverlay.Tools(r.materializations.map { it.release })),
+    )
+    BodyRuntimeValue.None -> missing(projection)
+    is BodyRuntimeValue.DirectoryValue -> wrongValue(projection, "ToolValue (materializations)", r)
+    is BodyRuntimeValue.EnvironmentValue -> wrongValue(projection, "ToolValue (materializations)", r)
+    is BodyRuntimeValue.EnvironmentActivationValue ->
+        wrongValue(projection, "ToolValue (materializations)", r)
+}
+
+private fun deriveEnvironmentActivation(
+    parent: ExecutionContext,
+    projection: BodyContextProjection.EnvironmentActivation,
+    runtime: BodyRuntimeValue,
+): BodyContextDerivation = when (val r = runtime) {
+    is BodyRuntimeValue.EnvironmentActivationValue -> BodyContextDerivation.Derived(
+        parent.pushed(
+            ContextOverlay.EnvironmentActivation(
+                name = r.name,
+                revision = r.revision,
+                lock = r.lock,
+                tools = r.materializations.map { it.release },
+                credentials = r.credentials,
+            ),
+        ),
+    )
+    BodyRuntimeValue.None -> missing(projection)
+    is BodyRuntimeValue.DirectoryValue -> wrongValue(projection, "EnvironmentActivationValue", r)
+    is BodyRuntimeValue.EnvironmentValue -> wrongValue(projection, "EnvironmentActivationValue", r)
+    is BodyRuntimeValue.ToolValue -> wrongValue(projection, "EnvironmentActivationValue", r)
+}
+
+private fun missing(projection: BodyContextProjection): BodyContextDerivation.Rejected =
+    BodyContextDerivation.Rejected(BodyContextRejection.MissingRuntimeValue(projection))
+
+private fun rejected(projection: BodyContextProjection, detail: String): BodyContextDerivation.Rejected =
+    BodyContextDerivation.Rejected(BodyContextRejection.InvalidRuntimeValue(projection, detail))
+
+private fun wrongValue(
+    projection: BodyContextProjection,
+    expected: String,
+    actual: BodyRuntimeValue,
+): BodyContextDerivation.Rejected =
+    rejected(projection, "expected $expected, got ${runtimeName(actual)}")
+
+private fun runtimeName(runtime: BodyRuntimeValue): String = when (runtime) {
+    BodyRuntimeValue.None -> "None"
+    is BodyRuntimeValue.DirectoryValue -> "DirectoryValue"
+    is BodyRuntimeValue.EnvironmentValue -> "EnvironmentValue"
+    is BodyRuntimeValue.ToolValue -> "ToolValue"
+    is BodyRuntimeValue.EnvironmentActivationValue -> "EnvironmentActivationValue"
+}

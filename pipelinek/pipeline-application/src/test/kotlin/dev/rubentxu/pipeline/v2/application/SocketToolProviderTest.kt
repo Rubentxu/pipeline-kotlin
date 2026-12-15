@@ -184,6 +184,72 @@ class SocketToolProviderTest {
     }
 
     @Test
+    fun `every refusal arrives as the refusal that was written`() {
+        val expected = listOf<ToolRefusal>(
+            ToolRefusal.NotInstalled(requirement()),
+            ToolRefusal.VersionMismatch(requirement(), "2"),
+            ToolRefusal.DigestMismatch(requirement(), Digest("sha256:expected"), Digest("sha256:other")),
+            ToolRefusal.InvalidDescriptor(requirement(), "the descriptor does not hold its shape"),
+            ToolRefusal.Unconfigured,
+            ToolRefusal.Unavailable("provider-gone"),
+            ToolRefusal.DuplicateTool("probe"),
+            ToolRefusal.ConflictingExports("PROBE_HOME", "probe", "other-tool"),
+            ToolRefusal.ReservedExport("PATH", "probe"),
+            ToolRefusal.CatalogueInvalid("the catalogue schema is not 1"),
+            ToolRefusal.IncompatiblePlatform(requirement(), "macos-arm64", "linux-x64"),
+            ToolRefusal.BackendNotAllowed(requirement(), "mise"),
+            ToolRefusal.SourceNotApproved(requirement(), "https://example.invalid/probe.tgz"),
+            ToolRefusal.InstallerUnavailable("the installer binary is missing"),
+            ToolRefusal.InstallationFailed(requirement(), "the installer refused"),
+            ToolRefusal.InstallationTimedOut(requirement(), 30L),
+            ToolRefusal.InstallationCancelled(requirement()),
+            ToolRefusal.OfflineUnavailable(requirement()),
+            ToolRefusal.ContentMismatch(requirement(), Digest("sha256:expected"), Digest("sha256:actual")),
+            ToolRefusal.NotRelocatable(requirement(), "the tree carries an absolute path"),
+        )
+
+        for (refusal in expected) {
+            val line = ToolBrokerWire.encodeRefused(refusal)
+            val acquisition = provider(FakeLink(line)).acquire(requirement())
+
+            val refused = assertInstanceOf(
+                ToolAcquisition.Refused::class.java,
+                acquisition,
+                "the refusal was read: $refusal",
+            )
+            assertEquals(refusal, refused.reason, "the refusal survives its line: $line")
+        }
+    }
+
+    @Test
+    fun `a line that carries no deciding facts is read as it was read`() {
+        fun refusedBy(line: String): ToolRefusal =
+            assertInstanceOf(
+                ToolAcquisition.Refused::class.java,
+                provider(FakeLink(line)).acquire(requirement()),
+            ).reason
+
+        assertEquals(
+            ToolRefusal.NotInstalled(requirement()),
+            refusedBy("""{"schema":"${ToolBrokerWire.SCHEMA}","ok":false,"refusal":"not-installed"}"""),
+        )
+        assertEquals(
+            ToolRefusal.VersionMismatch(requirement(), requirement().version),
+            refusedBy("""{"schema":"${ToolBrokerWire.SCHEMA}","ok":false,"refusal":"version-mismatch"}"""),
+        )
+        assertEquals(
+            ToolRefusal.InvalidDescriptor(requirement(), "the provider declared the installation invalid"),
+            refusedBy("""{"schema":"${ToolBrokerWire.SCHEMA}","ok":false,"refusal":"invalid-descriptor"}"""),
+        )
+        assertEquals(
+            ToolRefusal.Unavailable("composition-refused"),
+            refusedBy(
+                """{"schema":"${ToolBrokerWire.SCHEMA}","ok":false,"refusal":"unavailable","reason":"composition-refused"}""",
+            ),
+        )
+    }
+
+    @Test
     fun `a grant of another digest than the pinned one is refused here`() {
         val link = FakeLink(ToolBrokerWire.encodeGranted("rev-1", materialization(digest = "sha256:other")))
 

@@ -25,10 +25,10 @@ import kotlinx.serialization.json.put
  * One request per connection, one line each way. The run sends `{schema, token, op:"acquire",
  * idempotencyKey, attempt, requirement}` and the broker answers `{schema, ok:true, revision,
  * descriptor}` — the descriptor of a release already installed on this machine — or `{schema,
- * ok:false, refusal}` where the refusal is one of the fixed words of this contract and, for
- * the two cases a remedy needs, the fact that decides it. A release is asked for with
- * `{schema, token, op:"release", idempotencyKey}` and answered with `{schema, ok:true,
- * released}`.
+ * ok:false, refusal}` where the refusal is one of the fixed words of this contract and carries
+ * the facts its case decides by: the requirement it was asked for, and each field the case
+ * names. A release is asked for with `{schema, token, op:"release", idempotencyKey}` and
+ * answered with `{schema, ok:true, released}`.
  *
  * ## Why the answer carries a descriptor and not a tool
  *
@@ -68,8 +68,6 @@ internal object ToolBrokerWire {
     /** The word of a failure inside the broker while it answered. */
     const val REFUSAL_BROKER_FAILED: String = "broker-failed"
 
-    private val json: Json = Json
-
     /** The request line asking for [requirement] under [idempotencyKey] at ordinal [attempt]. */
     fun encodeAcquire(token: String, idempotencyKey: String, attempt: Long, requirement: ToolRequirement): String =
         buildJsonObject {
@@ -78,14 +76,7 @@ internal object ToolBrokerWire {
             put("op", OPERATION_ACQUIRE)
             put("idempotencyKey", idempotencyKey)
             put("attempt", attempt)
-            put(
-                "requirement",
-                buildJsonObject {
-                    put("name", requirement.name)
-                    put("version", requirement.version)
-                    requirement.digest?.let { put("digest", it.value) }
-                },
-            )
+            put("requirement", requirementJson(requirement))
         }.toString()
 
     /** The request line releasing the acquisition [idempotencyKey]. */
@@ -135,27 +126,116 @@ internal object ToolBrokerWire {
             put("schema", SCHEMA)
             put("ok", false)
             when (refusal) {
-                is ToolRefusal.NotInstalled -> put("refusal", "not-installed")
+                is ToolRefusal.NotInstalled -> {
+                    put("refusal", "not-installed")
+                    put("requirement", requirementJson(refusal.requirement))
+                }
+
                 is ToolRefusal.VersionMismatch -> {
                     put("refusal", "version-mismatch")
+                    put("requirement", requirementJson(refusal.requirement))
                     put("installedVersion", refusal.installedVersion)
                 }
 
                 is ToolRefusal.DigestMismatch -> {
                     put("refusal", "digest-mismatch")
+                    put("requirement", requirementJson(refusal.requirement))
+                    put("expectedDigest", refusal.expected.value)
                     put("actualDigest", refusal.actual.value)
                 }
 
-                is ToolRefusal.InvalidDescriptor -> put("refusal", "invalid-descriptor")
+                is ToolRefusal.InvalidDescriptor -> {
+                    put("refusal", "invalid-descriptor")
+                    put("requirement", requirementJson(refusal.requirement))
+                    put("detail", refusal.detail)
+                }
+
                 ToolRefusal.Unconfigured -> put("refusal", "unconfigured")
                 is ToolRefusal.Unavailable -> {
                     put("refusal", "unavailable")
                     put("reason", refusal.reason)
                 }
 
-                is ToolRefusal.DuplicateTool, is ToolRefusal.ConflictingExports, is ToolRefusal.ReservedExport -> {
-                    put("refusal", "unavailable")
-                    put("reason", "composition-refused")
+                is ToolRefusal.DuplicateTool -> {
+                    put("refusal", "duplicate-tool")
+                    put("name", refusal.name)
+                }
+
+                is ToolRefusal.ConflictingExports -> {
+                    put("refusal", "conflicting-exports")
+                    put("variable", refusal.variable)
+                    put("firstTool", refusal.firstTool)
+                    put("secondTool", refusal.secondTool)
+                }
+
+                is ToolRefusal.ReservedExport -> {
+                    put("refusal", "reserved-export")
+                    put("variable", refusal.variable)
+                    put("tool", refusal.tool)
+                }
+
+                is ToolRefusal.CatalogueInvalid -> {
+                    put("refusal", "catalogue-invalid")
+                    put("detail", refusal.detail)
+                }
+
+                is ToolRefusal.IncompatiblePlatform -> {
+                    put("refusal", "incompatible-platform")
+                    put("requirement", requirementJson(refusal.requirement))
+                    put("requiredPlatform", refusal.required)
+                    put("actualPlatform", refusal.actual)
+                }
+
+                is ToolRefusal.BackendNotAllowed -> {
+                    put("refusal", "backend-not-allowed")
+                    put("requirement", requirementJson(refusal.requirement))
+                    put("backend", refusal.backend)
+                }
+
+                is ToolRefusal.SourceNotApproved -> {
+                    put("refusal", "source-not-approved")
+                    put("requirement", requirementJson(refusal.requirement))
+                    put("source", refusal.source)
+                }
+
+                is ToolRefusal.InstallerUnavailable -> {
+                    put("refusal", "installer-unavailable")
+                    put("detail", refusal.detail)
+                }
+
+                is ToolRefusal.InstallationFailed -> {
+                    put("refusal", "installation-failed")
+                    put("requirement", requirementJson(refusal.requirement))
+                    put("detail", refusal.detail)
+                }
+
+                is ToolRefusal.InstallationTimedOut -> {
+                    put("refusal", "installation-timed-out")
+                    put("requirement", requirementJson(refusal.requirement))
+                    put("timeoutSeconds", refusal.timeoutSeconds)
+                }
+
+                is ToolRefusal.InstallationCancelled -> {
+                    put("refusal", "installation-cancelled")
+                    put("requirement", requirementJson(refusal.requirement))
+                }
+
+                is ToolRefusal.OfflineUnavailable -> {
+                    put("refusal", "offline-unavailable")
+                    put("requirement", requirementJson(refusal.requirement))
+                }
+
+                is ToolRefusal.ContentMismatch -> {
+                    put("refusal", "content-mismatch")
+                    put("requirement", requirementJson(refusal.requirement))
+                    put("expectedDigest", refusal.expected.value)
+                    put("actualDigest", refusal.actual.value)
+                }
+
+                is ToolRefusal.NotRelocatable -> {
+                    put("refusal", "not-relocatable")
+                    put("requirement", requirementJson(refusal.requirement))
+                    put("detail", refusal.detail)
                 }
             }
         }
@@ -191,15 +271,7 @@ internal object ToolBrokerWire {
         if (textOf(fields, "schema") != SCHEMA) return ResponseReading.Unreadable
         val ok = (fields["ok"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
             ?: return ResponseReading.Unreadable
-        if (!ok) {
-            val word = textOf(fields, "refusal") ?: return ResponseReading.Unreadable
-            return ResponseReading.Refused(
-                word = word,
-                installedVersion = labelOf(fields, "installedVersion"),
-                actualDigest = labelOf(fields, "actualDigest", ServiceProtocol.MAX_TOOL_PATH_LENGTH),
-                reason = labelOf(fields, "reason"),
-            )
-        }
+        if (!ok) return readRefused(fields)
         if ("refusal" in fields) return ResponseReading.Unreadable
         if (textOf(fields, "revision") == null && "descriptor" !in fields) {
             // A release answer: readable, and not a grant of anything.
@@ -211,6 +283,16 @@ internal object ToolBrokerWire {
             ?: return ResponseReading.Unreadable
         val materialization = decodeMaterialization(fields["descriptor"]) ?: return ResponseReading.Unreadable
         return ResponseReading.Granted(revision, materialization)
+    }
+
+    /**
+     * The refusal [fields] carry, or unreadable when the word is not of this contract or a
+     * case is missing a fact its word promises.
+     */
+    private fun readRefused(fields: JsonObject): ResponseReading {
+        val word = textOf(fields, "refusal") ?: return ResponseReading.Unreadable
+        val refused = refusedFrom(fields, word)
+        return if (isReadableRefusal(refused)) refused else ResponseReading.Unreadable
     }
 
     /** The requirement [element] carries, or null when it is not one this contract reads. */
@@ -271,28 +353,6 @@ internal object ToolBrokerWire {
         }
     }
 
-    /** The JSON object [line] holds, or null when it holds anything else. */
-    private fun objectOf(line: String): JsonObject? =
-        try {
-            json.parseToJsonElement(line) as? JsonObject
-        } catch (_: Exception) {
-            null
-        }
-
-    /** The text of the string field [name], or null when it is absent or is not a string. */
-    private fun textOf(fields: JsonObject, name: String): String? {
-        val element: JsonElement = fields[name] ?: return null
-        val primitive = element as? JsonPrimitive ?: return null
-        return if (primitive.isString) primitive.content else null
-    }
-
-    /** The label [name] holds, or null when it holds none, is empty or is over [maxLength]. */
-    private fun labelOf(fields: JsonObject, name: String, maxLength: Int = ServiceProtocol.MAX_PROVIDER_FIELD_LENGTH): String? {
-        val value = textOf(fields, name) ?: return null
-        if (value.isEmpty() || value.length > maxLength) return null
-        return value
-    }
-
     /** A request as the tool broker reads it. The token is never printed. */
     sealed interface Request {
 
@@ -334,15 +394,153 @@ internal object ToolBrokerWire {
         /** The answer to a release: whether the acquisition was held and let go. */
         data class Released(val released: Boolean) : ResponseReading
 
-        /** The broker said why nothing is handed out, in a fixed word and its deciding facts. */
+        /**
+         * The broker said why nothing is handed out, in a fixed word and its deciding facts.
+         *
+         * Only the facts the word names are present; a fact a line never wrote reads as null,
+         * so a line written before a fact existed reads exactly as it did then.
+         */
         data class Refused(
             val word: String,
             val installedVersion: String?,
             val actualDigest: String?,
             val reason: String?,
+            val requirement: ToolRequirement? = null,
+            val detail: String? = null,
+            val expectedDigest: String? = null,
+            val requiredPlatform: String? = null,
+            val actualPlatform: String? = null,
+            val backend: String? = null,
+            val source: String? = null,
+            val timeoutSeconds: Long? = null,
+            val name: String? = null,
+            val variable: String? = null,
+            val firstTool: String? = null,
+            val secondTool: String? = null,
+            val tool: String? = null,
         ) : ResponseReading
 
         /** The line was not an answer of this contract. */
         data object Unreadable : ResponseReading
     }
+}
+
+/**
+ * The refusal words whose lines predate carrying every fact, with the broker words.
+ *
+ * A fact such a line never wrote reads as absent, exactly as it did, and its reader
+ * supplies the fallback: these words are readable with whatever facts the line holds.
+ */
+private val LENIENT_REFUSAL_WORDS: Set<String> = setOf(
+    "not-installed", "version-mismatch", "digest-mismatch", "invalid-descriptor",
+    "unconfigured", "unavailable",
+    ToolBrokerWire.REFUSAL_REQUEST_NOT_READABLE,
+    ToolBrokerWire.REFUSAL_SESSION_NOT_RECOGNIZED,
+    ToolBrokerWire.REFUSAL_BROKER_FAILED,
+)
+
+/** The refusal words that promise only a detail. */
+private val DETAIL_ONLY_REFUSAL_WORDS: Set<String> = setOf("catalogue-invalid", "installer-unavailable")
+
+/** The refusal words that promise only the requirement they were asked for. */
+private val REQUIREMENT_ONLY_REFUSAL_WORDS: Set<String> = setOf("installation-cancelled", "offline-unavailable")
+
+/** The refusal words that promise the requirement and a detail. */
+private val REQUIREMENT_DETAIL_REFUSAL_WORDS: Set<String> = setOf("installation-failed", "not-relocatable")
+
+/**
+ * Whether [refused] carries every fact its word promises.
+ *
+ * A word nobody writes yet is not a refusal of this contract, so it is not readable
+ * rather than read as a case it does not name.
+ */
+private fun isReadableRefusal(refused: ToolBrokerWire.ResponseReading.Refused): Boolean = when {
+    refused.word in LENIENT_REFUSAL_WORDS -> true
+    refused.word in DETAIL_ONLY_REFUSAL_WORDS -> refused.detail != null
+    refused.word in REQUIREMENT_ONLY_REFUSAL_WORDS -> refused.requirement != null
+    refused.word in REQUIREMENT_DETAIL_REFUSAL_WORDS ->
+        refused.requirement != null && refused.detail != null
+
+    else -> isReadableStrictRefusal(refused)
+}
+
+/** Whether a refusal with several deciding facts carries each of them. */
+private fun isReadableStrictRefusal(refused: ToolBrokerWire.ResponseReading.Refused): Boolean =
+    when (refused.word) {
+        "duplicate-tool" -> refused.name != null
+        "conflicting-exports" ->
+            refused.variable != null && refused.firstTool != null && refused.secondTool != null
+
+        "reserved-export" -> refused.variable != null && refused.tool != null
+        "incompatible-platform" ->
+            refused.requirement != null && refused.requiredPlatform != null && refused.actualPlatform != null
+
+        "backend-not-allowed" -> refused.requirement != null && refused.backend != null
+        "source-not-approved" -> refused.requirement != null && refused.source != null
+        "installation-timed-out" -> refused.requirement != null && refused.timeoutSeconds != null
+        "content-mismatch" ->
+            refused.requirement != null && isDigestText(refused.expectedDigest) &&
+                isDigestText(refused.actualDigest)
+
+        else -> false
+    }
+
+/** The refusal [fields] carry under [word], with each fact the line holds or null. */
+private fun refusedFrom(fields: JsonObject, word: String): ToolBrokerWire.ResponseReading.Refused =
+    ToolBrokerWire.ResponseReading.Refused(
+        word = word,
+        installedVersion = labelOf(fields, "installedVersion"),
+        actualDigest = labelOf(fields, "actualDigest", ServiceProtocol.MAX_TOOL_PATH_LENGTH),
+        reason = labelOf(fields, "reason"),
+        requirement = ToolBrokerWire.decodeRequirement(fields["requirement"]),
+        detail = labelOf(fields, "detail", ServiceProtocol.MAX_TOOL_PATH_LENGTH),
+        expectedDigest = labelOf(fields, "expectedDigest", ServiceProtocol.MAX_TOOL_PATH_LENGTH),
+        requiredPlatform = labelOf(fields, "requiredPlatform"),
+        actualPlatform = labelOf(fields, "actualPlatform"),
+        backend = labelOf(fields, "backend"),
+        source = labelOf(fields, "source", ServiceProtocol.MAX_TOOL_PATH_LENGTH),
+        timeoutSeconds = (fields["timeoutSeconds"] as? JsonPrimitive)
+            ?.takeUnless { it.isString }?.contentOrNull?.toLongOrNull(),
+        name = labelOf(fields, "name"),
+        variable = labelOf(fields, "variable"),
+        firstTool = labelOf(fields, "firstTool"),
+        secondTool = labelOf(fields, "secondTool"),
+        tool = labelOf(fields, "tool"),
+    )
+
+/** Whether [text] is a digest a reader may hand on: present and not blank. */
+private fun isDigestText(text: String?): Boolean =
+    try {
+        text?.let { Digest(it) } != null
+    } catch (_: IllegalArgumentException) {
+        false
+    }
+
+/** The JSON object [requirement] travels as, in a request and in a refusal alike. */
+private fun requirementJson(requirement: ToolRequirement): JsonObject = buildJsonObject {
+    put("name", requirement.name)
+    put("version", requirement.version)
+    requirement.digest?.let { put("digest", it.value) }
+}
+
+/** The JSON object [line] holds, or null when it holds anything else. */
+private fun objectOf(line: String): JsonObject? =
+    try {
+        Json.parseToJsonElement(line) as? JsonObject
+    } catch (_: Exception) {
+        null
+    }
+
+/** The text of the string field [name], or null when it is absent or is not a string. */
+private fun textOf(fields: JsonObject, name: String): String? {
+    val element: JsonElement = fields[name] ?: return null
+    val primitive = element as? JsonPrimitive ?: return null
+    return if (primitive.isString) primitive.content else null
+}
+
+/** The label [name] holds, or null when it holds none, is empty or is over [maxLength]. */
+private fun labelOf(fields: JsonObject, name: String, maxLength: Int = ServiceProtocol.MAX_PROVIDER_FIELD_LENGTH): String? {
+    val value = textOf(fields, name) ?: return null
+    if (value.isEmpty() || value.length > maxLength) return null
+    return value
 }

@@ -400,13 +400,13 @@ object MainCredentialsCli {
     private fun renderCredentialsJson(metadata: List<CredentialMetadata>): String {
         val entries = metadata.joinToString(",") { credential ->
             buildString {
-                append("""{"id":""")
+                append("{\"id\":\"")
                 append(jsonEscape(credential.id))
-                append("""","kind":""")
+                append("\",\"kind\":\"")
                 append(jsonEscape(credential.kind))
-                append("""","scope":""")
+                append("\",\"scope\":\"")
                 append(jsonEscape(credential.scope))
-                append("""","state":""")
+                append("\",\"state\":\"")
                 append(jsonEscape(credential.state))
                 append("\"}")
             }

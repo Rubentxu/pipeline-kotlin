@@ -160,6 +160,11 @@ dependencies {
     implementation(project(":pipeline-scripting-api"))
     // The local artifact index the engine reads and writes.
     implementation(project(":pipeline-artefacts-local"))
+    // The tooling implementation behind the tool scopes: the shared reader of
+    // installed releases and the catalogue-driven installer. `implementation`,
+    // not `api`: no public signature of this module names a tooling type, so a
+    // consumer of the engine compiles against the domain tool contract alone.
+    implementation(project(":pipeline-tooling"))
     // The coroutines the engine's parallel stage and file-lock coordination use.
     implementation(libs.kotlinx.coroutines.core)
     // The telemetry the engine's spans and metrics are written with. The

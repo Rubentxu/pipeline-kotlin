@@ -1,0 +1,28 @@
+public final class dev/rubentxu/pipeline/v2/tooling/InstalledToolReader {
+	public fun <init> (Ljava/nio/file/Path;)V
+	public final fun acquire (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolAcquisition;
+}
+
+public final class dev/rubentxu/pipeline/v2/tooling/MiseToolProvider : dev/rubentxu/pipeline/v2/domain/tool/ToolProvider {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/tooling/MiseToolProvider$Companion;
+	public synthetic fun <init> (Ljava/nio/file/Path;Ldev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue;Ldev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits;Ljava/nio/file/Path;Ljava/util/List;Ljava/lang/String;ZLjava/lang/String;Ljava/nio/file/Path;Ljava/lang/String;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/nio/file/Path;Ldev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue;Ldev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits;Ljava/nio/file/Path;Ljava/util/List;Ljava/lang/String;ZLjava/lang/String;Ljava/nio/file/Path;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun acquire (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolAcquisition;
+}
+
+public final class dev/rubentxu/pipeline/v2/tooling/MiseToolProvider$Companion {
+	public final fun fromEnvironment ()Ldev/rubentxu/pipeline/v2/tooling/MiseToolProvider;
+}
+
+public final class dev/rubentxu/pipeline/v2/tooling/ToolingConfiguration {
+	public static final field DEFAULT_INSTALLER Ljava/lang/String;
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/tooling/ToolingConfiguration;
+	public final fun cataloguePath ()Ljava/nio/file/Path;
+	public final fun installedRoot ()Ljava/nio/file/Path;
+	public final fun installerCommand ()Ljava/util/List;
+	public final fun installerLockPath ()Ljava/nio/file/Path;
+	public final fun lockPath ()Ljava/nio/file/Path;
+	public final fun offlineRequested ()Z
+	public final fun pinnedInstallerVersion ()Ljava/lang/String;
+}
+

@@ -48,14 +48,25 @@ import kotlinx.serialization.json.buildJsonObject
  * payload, and the content digest must equal both a digest the requirement
  * pins and the digest the lock recorded for this key. Only then are the
  * descriptor and the manifest written, the payload moved into the
- * installation root in one rename, and the lock entry recorded. A refusal
- * at any of those steps publishes nothing.
+ * installation root in one rename, and the lock entry recorded. Recording
+ * rereads the current lock and merges the entry under a brief inter-process
+ * exclusion, so an entry another installation recorded in the meantime
+ * stands beside this one instead of being overwritten by the picture this
+ * installation loaded before it started; a different entry under the same
+ * key is detected and refused, never silently replaced. A refusal at any
+ * of those steps publishes nothing.
  *
- * Offline mode never starts the installer. A release that is present and
- * verified is acquired from the lock and the tree; anything else is refused
- * as offline-unavailable, with no fallback to the network. The installer
- * binary itself is part of the receipt: when a version is pinned, the
- * binary must report it before it is asked to install.
+ * Offline mode never starts the installer and never writes the lock: it
+ * distinguishes importing a release, which verifies and pins it, from
+ * merely consuming one that stands installed. A release that is present
+ * and verified is acquired from the lock and the tree, and a present
+ * release the lock does not know is consumed as it stands, with no pin
+ * created by discovery, because in reproducible mode recording a receipt
+ * stays an operator act rather than a side effect of reading. Anything
+ * the installer could only obtain is refused as offline-unavailable, with
+ * no fallback to the network. The installer binary itself is part of the
+ * receipt: when a version is pinned, the binary must report it before it
+ * is asked to install.
  *
  * The provider deliberately does not run installer tasks, hooks or plugin
  * code beyond what installing the pinned tool itself executes, and it does
@@ -139,7 +150,7 @@ class MiseToolProvider(
         if (cancelled()) return ToolAcquisition.Refused(ToolRefusal.InstallationCancelled(requirement))
         installerProblem()?.let { return ToolAcquisition.Refused(ToolRefusal.InstallerUnavailable(it)) }
         val base = root ?: return installed
-        return install(requirement, recipe, locked, lock, base)
+        return install(requirement, recipe, locked, base)
     }
 
     /**
@@ -164,11 +175,22 @@ class MiseToolProvider(
      *
      * A locked digest the present release does not carry refuses the
      * acquisition: content that disagrees with its own receipt is not the
-     * content that was verified, even when it is internally consistent. A
-     * release the lock does not know, but a recipe does, is recorded with
-     * the digest the reader verified, so the next disagreement has a
-     * receipt to disagree with. Without a catalogue there is no lock
-     * policy to apply, and presence alone answers.
+     * content that was verified, even when it is internally consistent, and
+     * a lock entry whose receipt fields disagree with the recipe refuses
+     * for the same reason. The platform of the present installation is
+     * checked before any pin under this platform is considered: a manifest
+     * that names another platform, or content the lock recorded only for
+     * another platform under the same digest, is refused as incompatible
+     * instead of being pinned under the platform it was not built for.
+     *
+     * A release the lock does not know, but a recipe does, is recorded
+     * online with the digest the reader verified, by merging against the
+     * lock as it stands when the entry is recorded, so the next
+     * disagreement has a receipt to disagree with. Offline the same
+     * release is merely consumed: no pin is created by discovery and the
+     * lock is not written. Without a recipe for this platform there is no
+     * receipt to record either, and presence alone answers; without a
+     * catalogue this function is not called at all.
      */
     private fun alignWithLock(
         requirement: ToolRequirement,
@@ -181,14 +203,25 @@ class MiseToolProvider(
             is LockLoad.Failed -> return ToolRefusal.CatalogueInvalid("tool lock: ${loaded.detail}")
         }
         val entry = lock.find(requirement.name, requirement.version, platform)
+        platformProblem(requirement, release, lock, entry != null)?.let { return it }
+        val recipe = approved.recipeFor(requirement.name, requirement.version, platform)
         if (entry != null) {
-            return if (entry.digest == release.digest) {
-                null
-            } else {
-                ToolRefusal.ContentMismatch(requirement, entry.digest, release.digest)
+            if (entry.digest != release.digest) {
+                return ToolRefusal.ContentMismatch(requirement, entry.digest, release.digest)
             }
+            if (recipe != null && (entry.backend != recipe.backend || entry.toolSpec != recipe.toolSpec ||
+                    entry.source != recipe.source)
+            ) {
+                return ToolRefusal.InstallationFailed(
+                    requirement,
+                    "the lock pins a different receipt for this tool; " +
+                        "correct the lock entry or the recipe so they agree",
+                )
+            }
+            return null
         }
-        val recipe = approved.recipeFor(requirement.name, requirement.version, platform) ?: return null
+        if (recipe == null) return null
+        if (offline || approved.offline) return null
         val healed = ToolLockEntry(
             name = requirement.name,
             version = requirement.version,
@@ -198,15 +231,45 @@ class MiseToolProvider(
             source = recipe.source,
             digest = release.digest,
         )
-        return try {
-            ToolCatalogueFile.writeLock(path, lock.withEntry(healed))
-            null
-        } catch (error: IOException) {
-            ToolRefusal.InstallationFailed(
-                requirement,
-                "the release is present and verified but the lock could not be written: " +
-                    (error.message ?: "unknown error"),
-            )
+        return recordEntry(
+            requirement,
+            path,
+            healed,
+            "the release is present and verified but the lock could not be written",
+        )
+    }
+
+    /**
+     * Why the present installation belongs to another platform, or `null`.
+     *
+     * The manifest is the tree's own statement of its platform and answers
+     * whenever one stands; a tree the lock recorded only for another
+     * platform, under the very digest this tree carries, is that other
+     * platform's content by receipt. A hand-placed tree with neither
+     * statement carries no platform fact to check, and is answered by the
+     * remaining rules instead of by an invented one.
+     */
+    private fun platformProblem(
+        requirement: ToolRequirement,
+        release: ToolRelease,
+        lock: ToolLock,
+        entryKnown: Boolean,
+    ): ToolRefusal? {
+        val installation = root?.resolve(requirement.name)?.resolve(requirement.version)
+        val manifested = installation?.resolve(MANIFEST_NAME)
+        if (manifested != null && Files.isRegularFile(manifested)) {
+            val manifest = ToolManifests.read(manifested)
+            if (manifest != null && manifest.platform != platform.value) {
+                return ToolRefusal.IncompatiblePlatform(requirement, manifest.platform, platform.value)
+            }
+        }
+        if (entryKnown) return null
+        val foreign = lock.entries.firstOrNull { candidate ->
+            candidate.name == requirement.name && candidate.version == requirement.version &&
+                candidate.platform != platform && candidate.digest == release.digest
+        }
+        return foreign?.let {
+            ToolRefusal.IncompatiblePlatform(requirement, it.platform.value, platform.value)
         }
     }
 
@@ -214,7 +277,6 @@ class MiseToolProvider(
         requirement: ToolRequirement,
         recipe: ToolRecipe,
         locked: ToolLockEntry?,
-        lock: ToolLock,
         base: Path,
     ): ToolAcquisition {
         val staging = try {
@@ -243,7 +305,7 @@ class MiseToolProvider(
             return when (val run = InstallerProcesses.run(command, staging, installerEnvironment(staging, lockedMode), limits, cancelled)) {
                 is InstallerRun.Completed ->
                     if (run.exitCode == 0) {
-                        verifyAndPublish(requirement, recipe, locked, lock, base, payload)
+                        verifyAndPublish(requirement, recipe, locked, base, payload)
                     } else {
                         refusal(
                             requirement,
@@ -268,7 +330,6 @@ class MiseToolProvider(
         requirement: ToolRequirement,
         recipe: ToolRecipe,
         locked: ToolLockEntry?,
-        lock: ToolLock,
         base: Path,
         payload: Path,
     ): ToolAcquisition {
@@ -285,7 +346,7 @@ class MiseToolProvider(
         }
         val target = base.resolve(recipe.name).resolve(recipe.version)
         if (Files.exists(target)) {
-            return existingOutcome(requirement, recipe, manifest.digest, lock)
+            return existingOutcome(requirement, recipe, manifest.digest)
         }
         try {
             Files.createDirectories(target.parent)
@@ -297,7 +358,7 @@ class MiseToolProvider(
         } catch (error: IOException) {
             return refusal(requirement, "the verified installation could not be published: ${error.message}")
         }
-        persistLock(requirement, recipe, manifest.digest, lock)?.let { return ToolAcquisition.Refused(it) }
+        persistLock(requirement, recipe, manifest.digest)?.let { return ToolAcquisition.Refused(it) }
         return reader.acquire(requirement)
     }
 
@@ -313,7 +374,6 @@ class MiseToolProvider(
         requirement: ToolRequirement,
         recipe: ToolRecipe,
         producedDigest: Digest,
-        lock: ToolLock,
     ): ToolAcquisition {
         val existing = reader.acquire(requirement)
         if (existing !is ToolAcquisition.Acquired) return existing
@@ -321,7 +381,7 @@ class MiseToolProvider(
         if (present != producedDigest) {
             return ToolAcquisition.Refused(ToolRefusal.ContentMismatch(requirement, producedDigest, present))
         }
-        persistLock(requirement, recipe, producedDigest, lock)?.let { return ToolAcquisition.Refused(it) }
+        persistLock(requirement, recipe, producedDigest)?.let { return ToolAcquisition.Refused(it) }
         return existing
     }
 
@@ -329,20 +389,43 @@ class MiseToolProvider(
         requirement: ToolRequirement,
         recipe: ToolRecipe,
         digest: Digest,
-        lock: ToolLock,
     ): ToolRefusal? {
         val path = lockFile ?: return null
         val entry = ToolLockEntry(recipe.name, recipe.version, platform, recipe.backend, recipe.toolSpec, recipe.source, digest)
-        return try {
-            ToolCatalogueFile.writeLock(path, lock.withEntry(entry))
-            null
-        } catch (error: IOException) {
+        return recordEntry(
+            requirement,
+            path,
+            entry,
+            "the release was installed and verified but the lock could not be written",
+        )
+    }
+
+    /**
+     * Records [entry] by merging it into the lock as it stands now.
+     *
+     * An entry another writer recorded meanwhile is kept beside this one,
+     * and the identical entry is already recorded; a different entry under
+     * the same key is a conflict that replaces nothing and is refused here
+     * with both digests named when they differ. A lock that cannot be
+     * excluded or written refuses with the previous lock standing whole.
+     */
+    private fun recordEntry(
+        requirement: ToolRequirement,
+        path: Path,
+        entry: ToolLockEntry,
+        writeFailure: String,
+    ): ToolRefusal? = when (val merged = ToolCatalogueFile.mergeLockEntry(path, entry)) {
+        is LockMerge.Written, LockMerge.AlreadyPresent -> null
+        is LockMerge.Conflict -> if (merged.existing.digest != entry.digest) {
+            ToolRefusal.ContentMismatch(requirement, merged.existing.digest, entry.digest)
+        } else {
             ToolRefusal.InstallationFailed(
                 requirement,
-                "the release was installed and verified but the lock could not be written: " +
-                    (error.message ?: "unknown error"),
+                "the lock pins a different receipt for this tool; " +
+                    "correct the lock entry or the recipe so they agree",
             )
         }
+        is LockMerge.Failed -> ToolRefusal.InstallationFailed(requirement, "$writeFailure: ${merged.detail}")
     }
 
     private sealed interface Produced {
@@ -544,7 +627,10 @@ class MiseToolProvider(
          * is carried as a named refusal on every acquisition instead of
          * failing the composition that built the provider. With no
          * catalogue configured, the provider answers exactly like the
-         * local reader over the same root.
+         * local reader over the same root: the lock then carries no policy
+         * to apply, no pin is checked, created or refused and the offline
+         * fact has no catalogue to bind to, so presence in the installed
+         * tree, verified by the reader, is the whole answer.
          */
         fun fromEnvironment(): MiseToolProvider {
             val cataloguePath = ToolingConfiguration.cataloguePath()

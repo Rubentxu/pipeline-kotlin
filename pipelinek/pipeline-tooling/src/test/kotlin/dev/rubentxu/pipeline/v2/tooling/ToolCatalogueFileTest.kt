@@ -6,6 +6,9 @@ import dev.rubentxu.pipeline.v2.domain.tool.ToolLockEntry
 import dev.rubentxu.pipeline.v2.domain.tool.ToolPlatform
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -105,5 +108,91 @@ class ToolCatalogueFileTest {
         val broken = temp.resolve("broken-lock.json")
         Files.writeString(broken, "nope")
         assertInstanceOf<LockLoad.Failed>(ToolCatalogueFile.loadLock(broken))
+    }
+
+    private fun entry(name: String, digest: String) = ToolLockEntry(
+        name = name,
+        version = "1",
+        platform = ToolPlatform("linux-x64"),
+        backend = "fixture",
+        toolSpec = "fixture:$name@1",
+        source = "fixture://approved/$name/1",
+        digest = Digest(digest),
+    )
+
+    private fun mergedOnBarrier(lockPath: Path, entries: List<ToolLockEntry>): List<LockMerge> {
+        val barrier = CyclicBarrier(entries.size)
+        val pool = Executors.newFixedThreadPool(entries.size)
+        try {
+            val futures = entries.map { toRecord ->
+                pool.submit<LockMerge> {
+                    barrier.await(10, TimeUnit.SECONDS)
+                    ToolCatalogueFile.mergeLockEntry(lockPath, toRecord)
+                }
+            }
+            return futures.map { it.get(30, TimeUnit.SECONDS) }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    private fun loadedEntries(lockPath: Path): List<ToolLockEntry> =
+        assertInstanceOf<LockLoad.Loaded>(ToolCatalogueFile.loadLock(lockPath)).lock.entries
+
+    @Test
+    fun `two writers merging different keys under a barrier keep both entries`() {
+        val lockPath = temp.resolve("tool-lock.json")
+        val first = entry("tool-a", "sha256:aaaa")
+        val second = entry("tool-b", "sha256:bbbb")
+
+        val results = mergedOnBarrier(lockPath, listOf(first, second))
+
+        assertTrue(results.all { it is LockMerge.Written }, "every independent key must be written: $results")
+        assertEquals(setOf(first, second), loadedEntries(lockPath).toSet())
+    }
+
+    @Test
+    fun `two writers merging the same key keep the standing entry and detect the conflict`() {
+        val lockPath = temp.resolve("tool-lock.json")
+        val first = entry("probe", "sha256:first")
+        val second = entry("probe", "sha256:second")
+
+        val results = mergedOnBarrier(lockPath, listOf(first, second))
+
+        val written = results.filterIsInstance<LockMerge.Written>()
+        val conflicts = results.filterIsInstance<LockMerge.Conflict>()
+        assertEquals(1, written.size, "exactly one receipt may stand for the key: $results")
+        assertEquals(1, conflicts.size, "the other writer must see the conflict: $results")
+        val standing = loadedEntries(lockPath).single()
+        assertEquals(written.single().lock.entries.single(), standing)
+        assertEquals(standing, conflicts.single().existing)
+    }
+
+    @Test
+    fun `merging the identical entry twice writes once and then finds it present`() {
+        val lockPath = temp.resolve("tool-lock.json")
+        val only = entry("probe", "sha256:only")
+
+        val first = ToolCatalogueFile.mergeLockEntry(lockPath, only)
+        val second = ToolCatalogueFile.mergeLockEntry(lockPath, only)
+
+        assertInstanceOf<LockMerge.Written>(first)
+        assertEquals(LockMerge.AlreadyPresent, second)
+        assertEquals(listOf(only), loadedEntries(lockPath))
+    }
+
+    @Test
+    fun `a lock that cannot be excluded fails the merge and keeps the previous lock`() {
+        val lockPath = temp.resolve("tool-lock.json")
+        val standing = entry("other", "sha256:other")
+        ToolCatalogueFile.writeLock(lockPath, ToolLock(entries = listOf(standing)))
+        val before = Files.readString(lockPath)
+        Files.createDirectories(lockPath.resolveSibling(lockPath.fileName.toString() + ".lock"))
+
+        val result = ToolCatalogueFile.mergeLockEntry(lockPath, entry("probe", "sha256:probe"))
+
+        assertInstanceOf<LockMerge.Failed>(result)
+        assertEquals(before, Files.readString(lockPath))
+        assertEquals(listOf(standing), loadedEntries(lockPath))
     }
 }

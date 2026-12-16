@@ -102,6 +102,12 @@ interface StepBodyScopeWrappers {
     /**
      * DECLARES the wrapper that runs the body with tools activated.
      *
+     * Activation only consumes verified local releases. Whether a missing
+     * release may be installed, or a missing lock pin recorded, belongs to
+     * the configured provider's catalogue and offline policy: offline, the
+     * scope runs with a release that stands installed and locked, and
+     * neither installs nor pins anything by discovery.
+     *
      * @param requirements the tools the body needs, by name and version
      * @param block the steps that run with the tools activated
      */
@@ -112,6 +118,12 @@ interface StepBodyScopeWrappers {
 
     /**
      * DECLARES the wrapper that runs the body with tools activated.
+     *
+     * Activation only consumes verified local releases. Whether a missing
+     * release may be installed, or a missing lock pin recorded, belongs to
+     * the configured provider's catalogue and offline policy: offline, the
+     * scope runs with a release that stands installed and locked, and
+     * neither installs nor pins anything by discovery.
      *
      * @param requirements the tools the body needs, by name and version
      * @param block the steps that run with the tools activated

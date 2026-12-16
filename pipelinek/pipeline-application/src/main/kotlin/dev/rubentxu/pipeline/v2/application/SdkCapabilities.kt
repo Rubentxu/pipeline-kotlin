@@ -61,6 +61,7 @@ import dev.rubentxu.pipeline.v2.runtime.materialization.WORKSPACE_FILE_MATERIALI
  * | `stash.generation.read.v1`    | EXPERIMENTAL | `v0.103.0`    |
  * | `stash.import.v1`             | EXPERIMENTAL | `v0.103.0`    |
  * | `tools.provider.v1`           | EXPERIMENTAL | `v0.105.0`    |
+ * | `tools.provider.withoutcredentials.v1` | EXPERIMENTAL | `v0.108.0` |
  *
  * The table used to live in a second file, inside the module that implements
  * the runtime ports, and that file claimed to be the canonical one. It was a
@@ -407,6 +408,17 @@ object SdkCapabilities {
             id = "tools.provider.v1",
             status = CapabilityStatus.EXPERIMENTAL,
             firstPublished = "v0.105.0",
+        ),
+        CapabilityEntry(
+            // The tool provider sessions of a sealed service with no credential granted: a run may
+            // name a tool provider and no credential provider, and the service serves its tools
+            // while its child is given a credential broker that holds no local provider and
+            // refuses every credential it is asked for. A build that does not list this id offers
+            // no such run, so a consumer refuses explicitly instead of granting a credential
+            // nobody will use. EXPERIMENTAL because the shape may still change.
+            id = "tools.provider.withoutcredentials.v1",
+            status = CapabilityStatus.EXPERIMENTAL,
+            firstPublished = "v0.108.0",
         ),
     )
 

@@ -32,7 +32,10 @@ import dev.rubentxu.pipeline.v2.runtime.durable.credentials.CredentialScopeFailu
 import dev.rubentxu.pipeline.v2.runtime.durable.credentials.CredentialScopeOutcome
 import dev.rubentxu.pipeline.v2.runtime.durable.credentials.CredentialScopePort
 import dev.rubentxu.pipeline.v2.sdk.runtime.durable.SandboxProfile
-import dev.rubentxu.pipeline.v2.tooling.MiseToolProvider
+import dev.rubentxu.pipeline.v2.domain.tool.ToolProvider
+import dev.rubentxu.pipeline.v2.tooling.ToolingInstaller
+import dev.rubentxu.pipeline.v2.tooling.ToolingMode
+import dev.rubentxu.pipeline.v2.tooling.ToolingOptions
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -109,13 +112,16 @@ class CataloguedToolInstallationIntegrationTest {
         allowedSources = allowedSources,
     )
 
-    private fun provider(script: Path, allowedSources: List<String>): MiseToolProvider = MiseToolProvider(
-        root = toolsRoot,
-        catalogue = catalogue(allowedSources),
-        lockFile = temp.resolve("tool-lock.json"),
-        installerCommand = listOf(script.toString()),
-        platform = ToolPlatform.current(),
-        cancelled = { false },
+    private fun provider(script: Path, allowedSources: List<String>): ToolProvider = ToolingInstaller.create(
+        ToolingOptions(
+            root = toolsRoot,
+            mode = ToolingMode.INSTALL,
+            catalogue = catalogue(allowedSources),
+            lockFile = temp.resolve("tool-lock.json"),
+            installerCommand = listOf(script.toString()),
+            platform = ToolPlatform.current(),
+            cancelled = { false },
+        ),
     )
 
     private fun installCount(): Int =
@@ -194,7 +200,7 @@ class CataloguedToolInstallationIntegrationTest {
     )
 
     /** The coordinator, composed the way the product composes it, over the catalogued provider. */
-    private fun coordinator(sink: EventSink, toolProvider: MiseToolProvider): DurableRunCoordinator =
+    private fun coordinator(sink: EventSink, toolProvider: ToolProvider): DurableRunCoordinator =
         DurableRunCoordinator(
             state = RunState(
                 journal = InMemoryOperationJournal(FixedClock),

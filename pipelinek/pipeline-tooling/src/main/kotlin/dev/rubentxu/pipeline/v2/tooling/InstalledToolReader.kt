@@ -4,6 +4,7 @@ import dev.rubentxu.pipeline.v2.domain.Digest
 import dev.rubentxu.pipeline.v2.domain.tool.ToolAcquisition
 import dev.rubentxu.pipeline.v2.domain.tool.ToolHandle
 import dev.rubentxu.pipeline.v2.domain.tool.ToolMaterialization
+import dev.rubentxu.pipeline.v2.domain.tool.ToolProvider
 import dev.rubentxu.pipeline.v2.domain.tool.ToolRefusal
 import dev.rubentxu.pipeline.v2.domain.tool.ToolRelease
 import dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement
@@ -70,8 +71,12 @@ internal fun containedPath(root: Path, relative: String): Path? {
  * With no configured root, every acquisition is refused as unconfigured: a
  * scope that needs a tool on a machine with no configured installations
  * fails by name rather than running without the tool it declared.
+ *
+ * Construction goes through [ToolingInstaller.create] in read-only mode,
+ * the one public entry for this reader; the class itself stays internal
+ * so no Kotlin consumer compiles against it directly.
  */
-class InstalledToolReader(private val root: Path?) {
+internal class InstalledToolReader(private val root: Path?) : ToolProvider {
 
     /**
      * Acquires [requirement] if a verified installation satisfies it.
@@ -81,7 +86,7 @@ class InstalledToolReader(private val root: Path?) {
      * that scope. On [ToolAcquisition.Refused] nothing was acquired and
      * nothing needs closing.
      */
-    fun acquire(requirement: ToolRequirement): ToolAcquisition {
+    override fun acquire(requirement: ToolRequirement): ToolAcquisition {
         val base = root ?: return ToolAcquisition.Refused(ToolRefusal.Unconfigured)
         val installation = base.resolve(requirement.name).resolve(requirement.version)
         if (!Files.isDirectory(installation)) {

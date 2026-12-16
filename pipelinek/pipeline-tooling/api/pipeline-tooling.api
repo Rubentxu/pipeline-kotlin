@@ -1,19 +1,3 @@
-public final class dev/rubentxu/pipeline/v2/tooling/InstalledToolReader {
-	public fun <init> (Ljava/nio/file/Path;)V
-	public final fun acquire (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolAcquisition;
-}
-
-public final class dev/rubentxu/pipeline/v2/tooling/MiseToolProvider : dev/rubentxu/pipeline/v2/domain/tool/ToolProvider {
-	public static final field Companion Ldev/rubentxu/pipeline/v2/tooling/MiseToolProvider$Companion;
-	public synthetic fun <init> (Ljava/nio/file/Path;Ldev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue;Ldev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits;Ljava/nio/file/Path;Ljava/util/List;Ljava/lang/String;ZLjava/lang/String;Ljava/nio/file/Path;Ljava/lang/String;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Ljava/nio/file/Path;Ldev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue;Ldev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits;Ljava/nio/file/Path;Ljava/util/List;Ljava/lang/String;ZLjava/lang/String;Ljava/nio/file/Path;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun acquire (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolAcquisition;
-}
-
-public final class dev/rubentxu/pipeline/v2/tooling/MiseToolProvider$Companion {
-	public final fun fromEnvironment ()Ldev/rubentxu/pipeline/v2/tooling/MiseToolProvider;
-}
-
 public final class dev/rubentxu/pipeline/v2/tooling/ToolingConfiguration {
 	public static final field DEFAULT_INSTALLER Ljava/lang/String;
 	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/tooling/ToolingConfiguration;
@@ -24,5 +8,116 @@ public final class dev/rubentxu/pipeline/v2/tooling/ToolingConfiguration {
 	public final fun lockPath ()Ljava/nio/file/Path;
 	public final fun offlineRequested ()Z
 	public final fun pinnedInstallerVersion ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/tooling/ToolingDescriptor {
+	public fun <init> (ILdev/rubentxu/pipeline/v2/tooling/ToolingMaturity;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ldev/rubentxu/pipeline/v2/tooling/ToolingMaturity;
+	public final fun copy (ILdev/rubentxu/pipeline/v2/tooling/ToolingMaturity;)Ldev/rubentxu/pipeline/v2/tooling/ToolingDescriptor;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/tooling/ToolingDescriptor;ILdev/rubentxu/pipeline/v2/tooling/ToolingMaturity;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/tooling/ToolingDescriptor;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getContractVersion ()I
+	public final fun getMaturity ()Ldev/rubentxu/pipeline/v2/tooling/ToolingMaturity;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/tooling/ToolingInstaller {
+	public static final field CONTRACT_VERSION I
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/tooling/ToolingInstaller;
+	public final fun create (Ldev/rubentxu/pipeline/v2/tooling/ToolingOptions;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolProvider;
+	public final fun fromEnvironment ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolProvider;
+	public final fun getDescriptor ()Ldev/rubentxu/pipeline/v2/tooling/ToolingDescriptor;
+	public final fun sealedCheck (Ljava/lang/ClassLoader;)Ldev/rubentxu/pipeline/v2/tooling/ToolingSealedCheck;
+}
+
+public final class dev/rubentxu/pipeline/v2/tooling/ToolingMaturity : java/lang/Enum {
+	public static final field EXPERIMENTAL Ldev/rubentxu/pipeline/v2/tooling/ToolingMaturity;
+	public static final field PUBLISHED Ldev/rubentxu/pipeline/v2/tooling/ToolingMaturity;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/tooling/ToolingMaturity;
+	public static fun values ()[Ldev/rubentxu/pipeline/v2/tooling/ToolingMaturity;
+}
+
+public final class dev/rubentxu/pipeline/v2/tooling/ToolingMode : java/lang/Enum {
+	public static final field INSTALL Ldev/rubentxu/pipeline/v2/tooling/ToolingMode;
+	public static final field OFFLINE Ldev/rubentxu/pipeline/v2/tooling/ToolingMode;
+	public static final field READ_ONLY Ldev/rubentxu/pipeline/v2/tooling/ToolingMode;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/tooling/ToolingMode;
+	public static fun values ()[Ldev/rubentxu/pipeline/v2/tooling/ToolingMode;
+}
+
+public final class dev/rubentxu/pipeline/v2/tooling/ToolingOptions {
+	public synthetic fun <init> (Ljava/nio/file/Path;Ldev/rubentxu/pipeline/v2/tooling/ToolingMode;Ldev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue;Ldev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits;Ljava/nio/file/Path;Ljava/util/List;Ljava/lang/String;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/nio/file/Path;Ldev/rubentxu/pipeline/v2/tooling/ToolingMode;Ldev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue;Ldev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits;Ljava/nio/file/Path;Ljava/util/List;Ljava/lang/String;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/nio/file/Path;
+	public final fun component10 ()Ljava/lang/String;
+	public final fun component11 ()Lkotlin/jvm/functions/Function0;
+	public final fun component2 ()Ldev/rubentxu/pipeline/v2/tooling/ToolingMode;
+	public final fun component3 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue;
+	public final fun component4 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits;
+	public final fun component5 ()Ljava/nio/file/Path;
+	public final fun component6 ()Ljava/util/List;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun component8 ()Ljava/nio/file/Path;
+	public final fun component9-FjNVBZ4 ()Ljava/lang/String;
+	public final fun copy-JxWCB1c (Ljava/nio/file/Path;Ldev/rubentxu/pipeline/v2/tooling/ToolingMode;Ldev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue;Ldev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits;Ljava/nio/file/Path;Ljava/util/List;Ljava/lang/String;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;)Ldev/rubentxu/pipeline/v2/tooling/ToolingOptions;
+	public static synthetic fun copy-JxWCB1c$default (Ldev/rubentxu/pipeline/v2/tooling/ToolingOptions;Ljava/nio/file/Path;Ldev/rubentxu/pipeline/v2/tooling/ToolingMode;Ldev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue;Ldev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits;Ljava/nio/file/Path;Ljava/util/List;Ljava/lang/String;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/tooling/ToolingOptions;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCancelled ()Lkotlin/jvm/functions/Function0;
+	public final fun getCatalogue ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue;
+	public final fun getCatalogueError ()Ljava/lang/String;
+	public final fun getInstallerCommand ()Ljava/util/List;
+	public final fun getLimits ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits;
+	public final fun getLockFile ()Ljava/nio/file/Path;
+	public final fun getMode ()Ldev/rubentxu/pipeline/v2/tooling/ToolingMode;
+	public final fun getPinnedInstallerVersion ()Ljava/lang/String;
+	public final fun getPlatform-FjNVBZ4 ()Ljava/lang/String;
+	public final fun getRoot ()Ljava/nio/file/Path;
+	public final fun getSeededInstallerLock ()Ljava/nio/file/Path;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/tooling/ToolingSealedCheck {
+}
+
+public final class dev/rubentxu/pipeline/v2/tooling/ToolingSealedCheck$Compatible : dev/rubentxu/pipeline/v2/tooling/ToolingSealedCheck {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/tooling/ToolingDescriptor;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/tooling/ToolingDescriptor;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/tooling/ToolingDescriptor;)Ldev/rubentxu/pipeline/v2/tooling/ToolingSealedCheck$Compatible;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/tooling/ToolingSealedCheck$Compatible;Ldev/rubentxu/pipeline/v2/tooling/ToolingDescriptor;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/tooling/ToolingSealedCheck$Compatible;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDescriptor ()Ldev/rubentxu/pipeline/v2/tooling/ToolingDescriptor;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/tooling/ToolingSealedCheck$Incompatible : dev/rubentxu/pipeline/v2/tooling/ToolingSealedCheck {
+	public fun <init> (II)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun copy (II)Ldev/rubentxu/pipeline/v2/tooling/ToolingSealedCheck$Incompatible;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/tooling/ToolingSealedCheck$Incompatible;IIILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/tooling/ToolingSealedCheck$Incompatible;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getExpectedVersion ()I
+	public final fun getFoundVersion ()I
+	public final fun getMessage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/tooling/ToolingSealedCheck$Unreadable : dev/rubentxu/pipeline/v2/tooling/ToolingSealedCheck {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/tooling/ToolingSealedCheck$Unreadable;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/tooling/ToolingSealedCheck$Unreadable;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/tooling/ToolingSealedCheck$Unreadable;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getMessage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 

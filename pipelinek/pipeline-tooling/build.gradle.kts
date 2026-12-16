@@ -11,6 +11,14 @@ plugins {
 // every type it names in its public surface is a domain type, a JDK path or
 // one declared here, so a consumer that resolves this coordinate pulls the
 // domain contract and nothing from the engine.
+//
+// The one public entry is the versioned facade, ToolingInstaller: typed
+// options in, the domain ToolProvider out, with the contract version and
+// maturity declared in the descriptor every sealed jar carries. The
+// installer and reader behind it are internal; a sealed worker that loads
+// this jar reflectively still reaches them by the names and shapes it
+// already knows, and refuses a jar whose declared contract version is not
+// the one it speaks before anything of it is built.
 
 group = "dev.rubentxu.pipeline.v2"
 

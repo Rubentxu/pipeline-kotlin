@@ -39,6 +39,7 @@ import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Tools pinned inside a `withEnvironment` definition, against the sealed service composed for real.
@@ -86,6 +87,9 @@ class EnvironmentToolingSealedServiceIntegrationTest {
     private var service: ServeComposition.Composed? = null
     private var thread: Thread? = null
 
+    /** How many times composing the service was asked to open the local credential store. */
+    private val storeOpenings = AtomicInteger(0)
+
     @BeforeEach
     fun arrange() {
         db = root.resolve("events.sqlite")
@@ -119,6 +123,23 @@ class EnvironmentToolingSealedServiceIntegrationTest {
                 stages {
                     stage("plain") {
                         sh("echo plain-ok")
+                    }
+                }
+            }
+            """.trimIndent() + "\n",
+        )
+        Files.writeString(
+            scripts.resolve(ZERO_GRANT_SCRIPT_NAME),
+            """
+            pipeline {
+                stages {
+                    stage("eager") {
+                        withEnvironment(dev.rubentxu.pipeline.v2.domain.environment.EnvironmentReference("probe-env", revision = "1")) {
+                            sh("probe-version")
+                        }
+                        environment("deploy-key", "DEPLOY_KEY") {
+                            sh("echo credential-step-ran")
+                        }
                     }
                 }
             }
@@ -185,6 +206,45 @@ class EnvironmentToolingSealedServiceIntegrationTest {
         assertEquals(acquisition.idempotencyKey, released.idempotencyKey, "the release is of the acquisition that was asked")
         assertEquals(started.correlationId, released.correlationId)
         controller.stop()
+    }
+
+    @Test
+    fun `a sealed service that grants no credential executes the remote tool and refuses the credential by the broker name`() {
+        start(credentialSessions = true, toolSessions = false, grantCredential = false)
+        val controller = Controller()
+        controller.register()
+
+        val started = assertInstanceOf(
+            ServiceAnswer.Answered::class.java,
+            client().startRun(ZERO_GRANT_SCRIPT_NAME, toolProvider = PROVIDER),
+            "the run was not started under the tool provider with zero credential grants",
+        ).value as ServiceRunStart
+        assertEquals(PROVIDER, started.toolProvider, "the answer names the provider it bound")
+        controller.answerRequests()
+
+        val terminal = awaitTerminal(started.runId)
+        controller.stop()
+
+        assertTrue(
+            terminal.terminal is dev.rubentxu.pipeline.v2.runtime.inspect.TerminalObservation.Failed,
+            "with no credential granted the credential step must fail: $terminal",
+        )
+        val output = outputOf(started.runId)
+        assertTrue(output.contains(READY_MARK), "the remote tool executed before the credential step: $output")
+        assertFalse(output.contains("credential-step-ran"), "the credential step never ran")
+        val combined = output + supervisionEvidenceOf()
+        assertTrue(
+            combined.contains("credential-not-granted") ||
+                combined.contains("not granted to the client that started"),
+            "the broker refused the credential by name instead of a local store answering: ${combined.take(4000)}",
+        )
+        assertFalse(
+            combined.contains("the credential store could not be opened") ||
+                combined.contains("the credential store could not be unlocked"),
+            "the local credential store was opened to answer the run: ${combined.take(4000)}",
+        )
+        assertEquals(0, storeOpenings.get(), "composing the sealed service opened the local store")
+        assertEquals(1, controller.acquisitions.size, "exactly one tool acquisition was asked")
     }
 
     @Test
@@ -435,7 +495,7 @@ class EnvironmentToolingSealedServiceIntegrationTest {
      * With [credentialSessions] the service is the sealed one: every run is brokered and the
      * local credential store is never opened.
      */
-    private fun start(credentialSessions: Boolean, toolSessions: Boolean) {
+    private fun start(credentialSessions: Boolean, toolSessions: Boolean, grantCredential: Boolean = true) {
         val registry = when (val read = ServiceStartRegistry.read(root.resolve(ServiceStartRegistry.FILE_NAME))) {
             is ServiceStartRegistryReading.Read -> read.registry
             is ServiceStartRegistryReading.Refused -> error(read.detail)
@@ -465,11 +525,9 @@ class EnvironmentToolingSealedServiceIntegrationTest {
                         STARTER_TOKEN,
                         "starter",
                         ServiceScope.WithRights(ServiceScope.All, setOf(ServiceScope.Right.Start)),
-                        // One grant composes the broker factory in the sealed composition:
-                        // without it the lease serves tools alone and the child opens the
-                        // local credential store. The plain composition grants nothing, so
-                        // no store is opened there either.
-                        if (credentialSessions) {
+                        // The sealed rows grant one credential unless the row asks for zero
+                        // permissions; the plain composition grants nothing either way.
+                        if (credentialSessions && grantCredential) {
                             setOf(CredentialGrant("deploy-key", BrokeredCredentialKind.STRING))
                         } else {
                             emptySet()
@@ -481,6 +539,10 @@ class EnvironmentToolingSealedServiceIntegrationTest {
             err = java.io.PrintStream(java.io.ByteArrayOutputStream(), true),
             openings = ServeOpenings(
                 environment = emptyMap(),
+                brokerOpening = {
+                    storeOpenings.incrementAndGet()
+                    ServiceCredentialAccess.Refused("the local store must not be opened")
+                },
                 credentialSessions = credentialSessions,
                 toolSessions = toolSessions,
             ),
@@ -510,6 +572,9 @@ class EnvironmentToolingSealedServiceIntegrationTest {
 
         /** The name of the script under trial. */
         private const val SCRIPT_NAME: String = "env-tools.pipeline.kts"
+
+        /** The name of the script that pins a tool and then binds a credential. */
+        private const val ZERO_GRANT_SCRIPT_NAME: String = "env-tools-zero-grants.pipeline.kts"
 
         /** The name of the script that names no provider. */
         private const val PLAIN_SCRIPT_NAME: String = "plain.pipeline.kts"

@@ -57,6 +57,7 @@ class SdkCapabilitiesRegistryTest {
         Triple("stash.generation.read.v1", SdkCapabilities.CapabilityStatus.EXPERIMENTAL, "v0.103.0"),
         Triple("stash.import.v1", SdkCapabilities.CapabilityStatus.EXPERIMENTAL, "v0.103.0"),
         Triple("tools.provider.v1", SdkCapabilities.CapabilityStatus.EXPERIMENTAL, "v0.105.0"),
+        Triple("tools.provider.withoutcredentials.v1", SdkCapabilities.CapabilityStatus.EXPERIMENTAL, "v0.108.0"),
     )
 
     @Test

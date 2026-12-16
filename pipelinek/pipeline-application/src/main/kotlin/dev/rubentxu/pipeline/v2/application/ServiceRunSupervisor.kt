@@ -1446,9 +1446,11 @@ internal class ServiceRunSupervisor(
      * cannot be opened, and never a run that goes on with another source.
      *
      * The two brokers travel in one lease but are opened independently: a run that named only a
-     * tool provider is given a lease that serves tools and no credential broker, so its
-     * credential seam is the one it would have had with no broker at all, and a run that named
-     * only a credential provider is given no tool broker and resolves its tools locally.
+     * tool provider of a service that was not sealed is given a lease that serves tools and no
+     * credential broker, so its credential seam is the one it would have had with no broker at
+     * all; a sealed run is given a credential broker with empty grants and no local provider, so
+     * its child never opens the local store, granted or not; and a run that named only a
+     * credential provider is given no tool broker and resolves its tools locally.
      */
     private fun openLease(binding: BrokerBinding, correlationId: String): RunBrokerLease? {
         val factory = collaborators.brokers
@@ -1495,12 +1497,14 @@ internal class ServiceRunSupervisor(
             if (root == null || toolPort == null) {
                 throw RunBrokerLeaseException("the tool broker of the run could not be started")
             }
+            // A sealed service never sends a remote run back to the local store, granted or not.
+            val sealed = collaborators.credentialSessions != null
             RunBrokerLease.open(
                 root = root,
                 grants = emptySet(),
                 provider = null,
                 toolPort = toolPort,
-                serveCredentials = false,
+                serveCredentials = sealed,
                 ownsToolPort = true,
             )
         }

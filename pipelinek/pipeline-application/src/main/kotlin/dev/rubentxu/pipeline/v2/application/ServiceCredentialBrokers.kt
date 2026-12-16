@@ -92,9 +92,10 @@ private const val WIPED: Char = '\u0000'
 internal sealed interface ServiceBrokers {
 
     /**
-     * The service can start. [factory] is null when no authorization grants a credential, and
-     * then [provider] is null too: such a service never opens the store. The service owns
-     * [provider] and closes it after everything that may read from it.
+     * The service can start. [factory] is null when no authorization grants a credential and the
+     * service reads credentials from its own store, and then [provider] is null too: such a
+     * service never opens the store. The service owns [provider] and closes it after everything
+     * that may read from it.
      */
     data class Composed(val factory: RunBrokerFactory?, val provider: CredentialProvider?) : ServiceBrokers
 
@@ -119,7 +120,9 @@ internal sealed interface ServiceBrokers {
  * @param connectedOnly whether the credentials of the runs are held by connected controllers and
  *   not by the service. Then the store is NOT opened, whatever the environment says: the brokers
  *   have no local provider, so a run that did not name a controller is refused every credential it
- *   asks and no credential is looked up anywhere else.
+ *   asks and no credential is looked up anywhere else. A factory is composed even when no
+ *   authorization grants a credential, because a remote tool run needs that broker lease to keep
+ *   its child off the local store.
  */
 internal fun composeServiceBrokers(
     authorizations: ServiceAuthorizations,
@@ -128,9 +131,6 @@ internal fun composeServiceBrokers(
     opening: (Map<String, String>) -> ServiceCredentialAccess = ::openServiceCredentialProvider,
     connectedOnly: Boolean = false,
 ): ServiceBrokers {
-    if (!authorizations.grantsAnyCredential) {
-        return ServiceBrokers.Composed(factory = null, provider = null)
-    }
     if (connectedOnly) {
         val factory = RunBrokerFactory(brokersRoot, provider = null, grantsOf = authorizations::grantsOfDigest)
         return if (factory.fits()) {
@@ -140,6 +140,9 @@ internal fun composeServiceBrokers(
                 "the credential broker cannot be placed below the directory of the socket: its path would be too long",
             )
         }
+    }
+    if (!authorizations.grantsAnyCredential) {
+        return ServiceBrokers.Composed(factory = null, provider = null)
     }
     val provider = when (val access = opening(environment)) {
         is ServiceCredentialAccess.Opened -> access.provider

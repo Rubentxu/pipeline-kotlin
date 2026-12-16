@@ -75,9 +75,15 @@ import kotlinx.serialization.json.buildJsonObject
  * materialization or a named refusal. The provider trusts the catalogue as the approval
  * boundary: a backend the operator allows runs the code its installer runs,
  * and the catalogue is the written record of that decision.
+ *
+ * Construction goes through [ToolingInstaller.create], the one public
+ * entry that hands these facts over as typed options. The positional
+ * shape stays because a sealed worker loads this class reflectively and
+ * states the same facts; internal visibility keeps that load working
+ * while no Kotlin consumer compiles against the constructor.
  */
-@Suppress("LongParameterList") // Every argument is a named fact of the machine; a holder type would only rename them.
-class MiseToolProvider(
+@Suppress("LongParameterList") // The positional shape is the sealed loading contract; the typed entry is ToolingInstaller.
+internal class MiseToolProvider(
     private val root: Path?,
     private val catalogue: ToolCatalogue?,
     private val limits: ToolInstallLimits = ToolInstallLimits(),
@@ -613,53 +619,10 @@ class MiseToolProvider(
         }
     }
 
-    /** The configuration entry point and the bounds of the version probe. */
+    /** The bounds of the installer version probe. */
     companion object {
         private const val VERSION_TIMEOUT_SECONDS: Long = 30L
         private const val VERSION_MAX_OUTPUT_BYTES: Long = 65_536L
         private const val TAIL_LENGTH: Int = 500
-
-        /**
-         * The provider the machine configuration names.
-         *
-         * The root, catalogue, lock, installer and offline facts are read
-         * through [ToolingConfiguration]; a catalogue that cannot be read
-         * is carried as a named refusal on every acquisition instead of
-         * failing the composition that built the provider. With no
-         * catalogue configured, the provider answers exactly like the
-         * local reader over the same root: the lock then carries no policy
-         * to apply, no pin is checked, created or refused and the offline
-         * fact has no catalogue to bind to, so presence in the installed
-         * tree, verified by the reader, is the whole answer.
-         */
-        fun fromEnvironment(): MiseToolProvider {
-            val cataloguePath = ToolingConfiguration.cataloguePath()
-            var catalogue: ToolCatalogue? = null
-            var limits = ToolInstallLimits()
-            var error: String? = null
-            if (cataloguePath != null) {
-                when (val loaded = ToolCatalogueFile.loadCatalogue(cataloguePath)) {
-                    is CatalogueLoad.Loaded -> {
-                        catalogue = loaded.catalogue
-                        limits = loaded.limits
-                    }
-                    is CatalogueLoad.Failed -> error = loaded.detail
-                }
-            }
-            val lockPath = ToolingConfiguration.lockPath()
-                ?: cataloguePath?.toAbsolutePath()?.parent?.resolve("tool-lock.json")
-                ?: ToolingConfiguration.installedRoot()?.resolve("tool-lock.json")
-            return MiseToolProvider(
-                root = ToolingConfiguration.installedRoot(),
-                catalogue = catalogue,
-                limits = limits,
-                lockFile = lockPath,
-                installerCommand = ToolingConfiguration.installerCommand(),
-                pinnedInstallerVersion = ToolingConfiguration.pinnedInstallerVersion(),
-                offline = ToolingConfiguration.offlineRequested(),
-                seededMiseLock = ToolingConfiguration.installerLockPath(),
-                catalogueError = error,
-            )
-        }
     }
 }

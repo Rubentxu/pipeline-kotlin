@@ -171,6 +171,39 @@ class ServiceToolProviderProtocolTest {
     }
 
     @Test
+    fun `a renewal decodes with its request and its extension, and without one asks for the default slice`() {
+        assertEquals(
+            ServiceRequest.ToolRenew(ServiceProtocol.SCHEMA, "session-1", "request-1", 750L),
+            decoded(
+                """{"schema":"pipelinek.service/2","op":"tool.provider.renew","sessionId":"session-1",""" +
+                    """"requestId":"request-1","extendMillis":750}""",
+            ),
+        )
+        assertEquals(
+            ServiceRequest.ToolRenew(ServiceProtocol.SCHEMA, "session-1", "request-1", 0L),
+            decoded(
+                """{"schema":"pipelinek.service/2","op":"tool.provider.renew","sessionId":"session-1",""" +
+                    """"requestId":"request-1"}""",
+            ),
+            "an absent extension is the slice the service grants by default",
+        )
+        listOf(
+            """{"schema":"pipelinek.service/2","op":"tool.provider.renew","requestId":"request-1"}""",
+            """{"schema":"pipelinek.service/2","op":"tool.provider.renew","sessionId":"session-1"}""",
+            """{"schema":"pipelinek.service/2","op":"tool.provider.renew","sessionId":"session-1","requestId":"request-1","extendMillis":0}""",
+            """{"schema":"pipelinek.service/2","op":"tool.provider.renew","sessionId":"session-1","requestId":"request-1","extendMillis":-1}""",
+            """{"schema":"pipelinek.service/2","op":"tool.provider.renew","sessionId":"session-1","requestId":"request-1","extendMillis":${ServiceProtocol.MAX_PROVIDER_RENEW_MILLIS + 1}}""",
+            """{"schema":"pipelinek.service/2","op":"tool.provider.renew","sessionId":"session-1","requestId":"request-1","extendMillis":"soon"}""",
+        ).forEach { line ->
+            assertEquals(
+                ServiceDecoding.Refused(ServiceRefusal.MalformedRequest),
+                ServiceCodec.decode(line),
+                "this line is not a renewal: $line",
+            )
+        }
+    }
+
+    @Test
     fun `a close decodes with the one name it needs`() {
         assertEquals(
             ServiceRequest.ToolClose(ServiceProtocol.SCHEMA, "session-1"),
@@ -221,6 +254,8 @@ class ServiceToolProviderProtocolTest {
                 ServiceProtocol.SCHEMA, "session-1", "request-1", false, null, null,
                 ServiceToolDenial.VersionMismatch("2"),
             ),
+            ServiceRequest.ToolRenew(ServiceProtocol.SCHEMA, "session-1", "request-1", 250L),
+            ServiceRequest.ToolRenew(ServiceProtocol.SCHEMA, "session-1", "request-1", 0L),
             ServiceRequest.ToolClose(ServiceProtocol.SCHEMA, "session-1"),
             ServiceRequest.StartRun(
                 schema = ServiceProtocol.SCHEMA,
@@ -328,12 +363,62 @@ class ServiceToolProviderProtocolTest {
     }
 
     @Test
+    fun `a poll answered with a budget hands it to the acquisition and one answered without carries none`() {
+        val withBudget = client(
+            FakeChannel(
+                answered(
+                    """{"state":"asked","requestId":"request-1","correlationId":"corr-1","attempt":3,""" +
+                        """"acquisitionOrdinal":3,"budgetMillis":12345,"totalBudgetMillis":67890,""" +
+                        """"idempotencyKey":"key-9","requirement":{"name":"probe","version":"1","digest":"sha256:probe-1"}}""",
+                ),
+            ),
+        ).pollToolProvider("session-1", 100L)
+        val withoutBudget = client(
+            FakeChannel(
+                answered(
+                    """{"state":"asked","requestId":"request-1","correlationId":"corr-1","attempt":3,""" +
+                        """"idempotencyKey":"key-9","requirement":{"name":"probe","version":"1","digest":"sha256:probe-1"}}""",
+                ),
+            ),
+        ).pollToolProvider("session-1", 100L)
+
+        val budgeted = assertInstanceOf(
+            ServiceToolPoll.Acquire::class.java,
+            assertInstanceOf(ServiceAnswer.Answered::class.java, withBudget).value,
+        )
+        assertEquals(3L, budgeted.attempt)
+        assertEquals(3L, budgeted.acquisitionOrdinal, "the ordinal under the name that says what it counts")
+        assertEquals(12345L, budgeted.budgetMillis)
+        assertEquals(67890L, budgeted.totalBudgetMillis)
+        assertEquals(
+            ServiceToolPoll.Acquire(
+                "request-1", "corr-1", 3L, "key-9",
+                ToolRequirement("probe", "1", Digest("sha256:probe-1")),
+            ),
+            budgeted,
+            "the five facts a poll without a budget has always had still say what the ask is",
+        )
+
+        val plain = assertInstanceOf(
+            ServiceToolPoll.Acquire::class.java,
+            assertInstanceOf(ServiceAnswer.Answered::class.java, withoutBudget).value,
+        )
+        assertEquals(3L, plain.acquisitionOrdinal)
+        assertEquals(null, plain.budgetMillis, "a service that communicates no budget leaves none to read")
+        assertEquals(null, plain.totalBudgetMillis)
+    }
+
+    @Test
     fun `a poll answered in a shape nobody asked for is not a success`() {
         listOf(
             """{"state":"asked","requestId":"r","correlationId":"c","attempt":1,"idempotencyKey":"k"}""",
             """{"state":"asked","requestId":"r","correlationId":"c","attempt":1,"idempotencyKey":"k","requirement":{"name":"probe"}}""",
             """{"state":"asked","requestId":"r","correlationId":"c","idempotencyKey":"k","requirement":{"name":"probe","version":"1"}}""",
             """{"state":"released","idempotencyKey":"k","correlationId":"c","name":"probe"}""",
+            """{"state":"asked","requestId":"r","correlationId":"c","attempt":1,"acquisitionOrdinal":2,"idempotencyKey":"k","requirement":{"name":"probe","version":"1"}}""",
+            """{"state":"asked","requestId":"r","correlationId":"c","attempt":1,"budgetMillis":-1,"idempotencyKey":"k","requirement":{"name":"probe","version":"1"}}""",
+            """{"state":"asked","requestId":"r","correlationId":"c","attempt":1,"budgetMillis":"soon","idempotencyKey":"k","requirement":{"name":"probe","version":"1"}}""",
+            """{"state":"asked","requestId":"r","correlationId":"c","attempt":1,"totalBudgetMillis":{},"idempotencyKey":"k","requirement":{"name":"probe","version":"1"}}""",
             """{"state":"later"}""",
             "{}",
         ).forEach { result ->
@@ -400,6 +485,73 @@ class ServiceToolProviderProtocolTest {
             null,
             (assertInstanceOf(ServiceAnswer.Answered::class.java, plain).value as ServiceRunStart).toolProvider,
             "a start that names no provider is answered as it always was",
+        )
+    }
+
+    @Test
+    fun `the client renews an acquisition and reads back the budget that remains`() {
+        val channel = FakeChannel(
+            answered("""{"sessionId":"session-1","outcome":"renewed","budgetMillis":19000,"totalBudgetMillis":899000}"""),
+        )
+
+        val answer = client(channel).renewToolAcquire("session-1", "request-1", 20_000L)
+
+        assertEquals(
+            ServiceAcquireRenewal("session-1", 19_000L, 899_000L),
+            assertInstanceOf(ServiceAnswer.Answered::class.java, answer).value,
+        )
+        val line = channel.written.single()
+        assertTrue(line.contains("\"op\":\"tool.provider.renew\""), line)
+        assertTrue(line.contains("\"extendMillis\":20000"), line)
+    }
+
+    @Test
+    fun `a renewal that asks for no extension writes none and a negative one is not sent`() {
+        val channel = FakeChannel(
+            answered("""{"sessionId":"session-1","outcome":"renewed","budgetMillis":20000,"totalBudgetMillis":900000}"""),
+        )
+
+        client(channel).renewToolAcquire("session-1", "request-1")
+
+        assertFalse(channel.written.single().contains("extendMillis"), channel.written.single())
+
+        val refused = client(FakeChannel(emptyList())).renewToolAcquire("session-1", "request-1", -1L)
+        assertInstanceOf(ServiceAnswer.Unreadable::class.java, refused)
+    }
+
+    @Test
+    fun `a renewal answered in a shape nobody asked for is not a success`() {
+        listOf(
+            """{"sessionId":"session-1","outcome":"renewed"}""",
+            """{"sessionId":"session-1","outcome":"answered","budgetMillis":1,"totalBudgetMillis":2}""",
+            """{"outcome":"renewed","budgetMillis":1,"totalBudgetMillis":2}""",
+            """{"sessionId":"session-1","outcome":"renewed","budgetMillis":-1,"totalBudgetMillis":2}""",
+        ).forEach { result ->
+            assertInstanceOf(
+                ServiceAnswer.Unreadable::class.java,
+                client(FakeChannel(answered(result))).renewToolAcquire("session-1", "request-1", 20_000L),
+                "a renewal answered with $result",
+            )
+        }
+    }
+
+    @Test
+    fun `a renewal against a service that does not serve it is refused with the missing support named`() {
+        val channel = FakeChannel(
+            listOf(
+                """{"schema":"pipelinek.service/2","kind":"refused","refusal":{"kind":"unknown-op"}}""",
+            ),
+        )
+
+        val answer = client(channel).renewToolAcquire("session-1", "request-1", 20_000L)
+
+        assertEquals(
+            ServiceRefusal.ToolProviderRefused(
+                "acquire-budget-not-supported",
+                "this service does not serve tool acquire renewals",
+            ),
+            assertInstanceOf(ServiceAnswer.Refused::class.java, answer).refusal,
+            "the combination without support is explained, not discovered at a silent deadline",
         )
     }
 

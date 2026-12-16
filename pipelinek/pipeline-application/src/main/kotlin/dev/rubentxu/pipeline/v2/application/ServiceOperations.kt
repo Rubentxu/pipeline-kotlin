@@ -113,6 +113,7 @@ internal class ServiceOperations(
         is ServiceRequest.ToolRegister -> tools.register(request, credentialDigest)
         is ServiceRequest.ToolPoll -> tools.poll(request, credentialDigest)
         is ServiceRequest.ToolAnswer -> tools.answer(request, credentialDigest)
+        is ServiceRequest.ToolRenew -> tools.renew(request, credentialDigest)
         is ServiceRequest.ToolClose -> tools.close(request, credentialDigest)
     }
 

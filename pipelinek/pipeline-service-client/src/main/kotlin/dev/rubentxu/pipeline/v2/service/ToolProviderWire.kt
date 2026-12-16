@@ -15,12 +15,17 @@ import kotlinx.serialization.json.contentOrNull
  * of [ServiceToolDenial]. Whether the name is legal, whether the session is alive and whether
  * the descriptor satisfies the requirement that was asked are rules, and the service refuses
  * them by name.
+ *
+ * One reading and one writing per operation of a session, plus the readers they share: the
+ * function count is the size of this session's contract.
  */
+@Suppress("TooManyFunctions")
 internal object ToolProviderWire {
 
     private const val OP_REGISTER = "tool.provider.register"
     private const val OP_POLL = "tool.provider.poll"
     private const val OP_ANSWER = "tool.provider.answer"
+    private const val OP_RENEW = "tool.provider.renew"
     private const val OP_CLOSE = "tool.provider.close"
 
     private const val DECISION_GRANT = "grant"
@@ -51,6 +56,7 @@ internal object ToolProviderWire {
             }
             OP_POLL -> decodePoll(request, schema, credential)
             OP_ANSWER -> decodeAnswer(request, schema, credential)
+            OP_RENEW -> decodeRenew(request, schema, credential)
             OP_CLOSE -> {
                 val sessionId = request.label("sessionId")
                 if (sessionId == null) {
@@ -151,6 +157,21 @@ internal object ToolProviderWire {
         }
     }
 
+    /**
+     * Writes the `tool.provider.renew` fields of [request] into this document.
+     *
+     * An absent extension asks for the slice the service grants by default, so a renewal that
+     * asks for none writes none — as a poll without a wait writes no wait.
+     */
+    fun JsonObjectBuilder.putRenew(request: ServiceRequest.ToolRenew) {
+        put("op", JsonPrimitive(OP_RENEW))
+        put("sessionId", JsonPrimitive(request.sessionId))
+        put("requestId", JsonPrimitive(request.requestId))
+        if (request.extendMillis > 0L) {
+            put("extendMillis", JsonPrimitive(request.extendMillis))
+        }
+    }
+
     /** Writes the `tool.provider.close` fields of [request] into this document. */
     fun JsonObjectBuilder.putClose(request: ServiceRequest.ToolClose) {
         put("op", JsonPrimitive(OP_CLOSE))
@@ -215,6 +236,32 @@ internal object ToolProviderWire {
             ServiceRequest.ToolAnswer(schema, sessionId, requestId, granted, null, null, denial),
             credential,
         )
+    }
+
+    /**
+     * The renewal this line asks for.
+     *
+     * The extension is a positive number of milliseconds no bigger than the protocol's bound;
+     * an absent extension asks for the slice the service grants by default. The service caps
+     * the slice again with its own limit.
+     */
+    private fun decodeRenew(request: JsonObject, schema: String, credential: String?): ServiceDecoding {
+        val sessionId = request.label("sessionId")
+            ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
+        val requestId = request.label("requestId")
+            ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
+        val extendMillis = if (request["extendMillis"] == null) {
+            0L
+        } else {
+            (request["extendMillis"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+                ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
+        }
+        if (request["extendMillis"] != null &&
+            (extendMillis < 1L || extendMillis > ServiceProtocol.MAX_PROVIDER_RENEW_MILLIS)
+        ) {
+            return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
+        }
+        return ServiceDecoding.Decoded(ServiceRequest.ToolRenew(schema, sessionId, requestId, extendMillis), credential)
     }
 
     /**

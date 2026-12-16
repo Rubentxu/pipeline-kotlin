@@ -11,6 +11,7 @@ import dev.rubentxu.pipeline.v2.domain.tool.verificationRefusal
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -37,8 +38,11 @@ import java.util.concurrent.atomic.AtomicLong
  * acquisition within this run: each execution of a scope —a retry included— is a new ask with
  * a new key, and a repetition of the identical line after a lost answer is the same ask,
  * which the service answers with the outcome already decided instead of acquiring twice. The
- * exchange is retried once on a transport failure, with the identical line: the key is what
- * makes the repetition safe.
+ * ordinal counts acquisitions, so it is never the attempt of an execution. The exchange is
+ * retried once on a transport failure, with the identical line: the key is what makes the
+ * repetition safe. A timed-out exchange is repeated with the identical line while the budget
+ * of this provider lasts, because a provider that renews its ask keeps the broker waiting past
+ * one exchange window and each repetition rejoins the same ask instead of starting another.
  *
  * ## The verification
  *
@@ -57,10 +61,13 @@ import java.util.concurrent.atomic.AtomicLong
  * @param link how the run talks to the broker.
  * @param sessionToken the token of the session, or null when the run holds none; every ask is
  *   then refused as an unreachable broker.
+ * @param maxWaitMillis how long one ask may keep rejoining the broker across timed-out
+ *   exchanges; the default is the longest ask a tool session allows.
  */
 internal class SocketToolProvider(
     private val link: CredentialBrokerLink,
     private val sessionToken: String?,
+    private val maxWaitMillis: Long = ToolProviderLimits().maxAskMillis,
 ) : ToolProvider {
 
     /** How many acquisitions this run has asked for: the ordinal the next ask carries. */
@@ -69,9 +76,13 @@ internal class SocketToolProvider(
     override fun acquire(requirement: ToolRequirement): ToolAcquisition {
         val token = sessionToken ?: return refused(ToolRefusal.Unavailable(UNREACHABLE))
         val idempotencyKey = UUID.randomUUID().toString()
-        val attempt = acquisitions.incrementAndGet()
-        val line = ToolBrokerWire.encodeAcquire(token, idempotencyKey, attempt, requirement)
-        val answer = exchangeTwice(line) ?: return refused(ToolRefusal.Unavailable(UNREACHABLE))
+        val acquisitionOrdinal = acquisitions.incrementAndGet()
+        val line = ToolBrokerWire.encodeAcquire(token, idempotencyKey, acquisitionOrdinal, requirement)
+        val answer = when (val exchange = exchangeUntilAnswered(line)) {
+            is ExchangeOutcome.Answered -> exchange.line
+            ExchangeOutcome.Unreachable -> return refused(ToolRefusal.Unavailable(UNREACHABLE))
+            ExchangeOutcome.TimedOut -> return refused(ToolRefusal.Unavailable("provider-timeout"))
+        }
         return when (val reading = ToolBrokerWire.decodeResponse(answer)) {
             ToolBrokerWire.ResponseReading.Unreadable ->
                 refused(ToolRefusal.Unavailable(ANSWER_NOT_READABLE))
@@ -84,22 +95,48 @@ internal class SocketToolProvider(
         }
     }
 
+    /** What exchanging [line] with the broker came to. */
+    private sealed interface ExchangeOutcome {
+
+        /** The broker answered with [line]. */
+        data class Answered(val line: String) : ExchangeOutcome
+
+        /** The broker could not be reached even by the repetition. */
+        data object Unreachable : ExchangeOutcome
+
+        /** The broker stayed silent past the whole waiting budget of this ask. */
+        data object TimedOut : ExchangeOutcome
+    }
+
     /**
-     * The answer line for [line], or null when the broker could not be reached twice.
+     * The answer line for [line], or the named negative that stopped the exchanges.
      *
      * The repetition sends the identical line: it carries the idempotency key that makes the
-     * second ask the same ask, so a first ask whose answer was lost cannot acquire twice.
+     * second ask the same ask, so a first ask whose answer was lost cannot acquire twice. A
+     * transport failure is repeated once. A timed-out exchange is repeated while the waiting
+     * budget lasts, because the broker may still be holding the ask for a provider that
+     * renewed it; each timed-out exchange already waited its own window, so the repetition
+     * cannot spin against a quiet broker.
      */
-    private fun exchangeTwice(line: String): String? {
-        try {
-            return link.exchange(line)
-        } catch (_: Throwable) {
-            // What the link threw may have been made of what it read; nothing of it travels.
-        }
-        return try {
-            link.exchange(line)
-        } catch (_: Throwable) {
-            null
+    private fun exchangeUntilAnswered(line: String): ExchangeOutcome {
+        val startedNanos = System.nanoTime()
+        var failures = 0
+        while (true) {
+            try {
+                return ExchangeOutcome.Answered(link.exchange(line))
+            } catch (failure: CredentialBrokerRefusedException) {
+                if (failure.refusal == CredentialBrokerRefusal.BROKER_TIMED_OUT) {
+                    val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos)
+                    if (elapsed >= maxWaitMillis) return ExchangeOutcome.TimedOut
+                } else {
+                    failures++
+                    if (failures >= 2) return ExchangeOutcome.Unreachable
+                }
+            } catch (_: Throwable) {
+                // What the link threw may have been made of what it read; nothing of it travels.
+                failures++
+                if (failures >= 2) return ExchangeOutcome.Unreachable
+            }
         }
     }
 

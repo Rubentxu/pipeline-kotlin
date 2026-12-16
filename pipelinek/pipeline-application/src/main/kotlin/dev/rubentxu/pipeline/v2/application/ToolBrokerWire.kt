@@ -68,14 +68,22 @@ internal object ToolBrokerWire {
     /** The word of a failure inside the broker while it answered. */
     const val REFUSAL_BROKER_FAILED: String = "broker-failed"
 
-    /** The request line asking for [requirement] under [idempotencyKey] at ordinal [attempt]. */
-    fun encodeAcquire(token: String, idempotencyKey: String, attempt: Long, requirement: ToolRequirement): String =
+    /**
+     * The request line asking for [requirement] under [idempotencyKey] at acquisition ordinal
+     * [acquisitionOrdinal].
+     *
+     * The ordinal travels twice: as `attempt`, the word lines written before it had its own
+     * name carried, and as `acquisitionOrdinal`, which says what the number counts. It is the
+     * ordinal of the acquisition within the run, never the attempt of an execution.
+     */
+    fun encodeAcquire(token: String, idempotencyKey: String, acquisitionOrdinal: Long, requirement: ToolRequirement): String =
         buildJsonObject {
             put("schema", SCHEMA)
             put("token", token)
             put("op", OPERATION_ACQUIRE)
             put("idempotencyKey", idempotencyKey)
-            put("attempt", attempt)
+            put("attempt", acquisitionOrdinal)
+            put("acquisitionOrdinal", acquisitionOrdinal)
             put("requirement", requirementJson(requirement))
         }.toString()
 
@@ -253,6 +261,12 @@ internal object ToolBrokerWire {
                 val attempt = (fields["attempt"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
                     ?: return RequestReading.Unreadable
                 if (attempt < 0L) return RequestReading.Unreadable
+                // A line that names the ordinal twice must name the same number twice.
+                val ordinal = fields["acquisitionOrdinal"]?.let { element ->
+                    (element as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+                        ?: return RequestReading.Unreadable
+                }
+                if (ordinal != null && ordinal != attempt) return RequestReading.Unreadable
                 val requirement = decodeRequirement(fields["requirement"]) ?: return RequestReading.Unreadable
                 RequestReading.Read(Request.Acquire(token, key, attempt, requirement))
             }
@@ -356,13 +370,22 @@ internal object ToolBrokerWire {
     /** A request as the tool broker reads it. The token is never printed. */
     sealed interface Request {
 
-        /** Asks for [requirement] under [idempotencyKey] at acquisition ordinal [attempt]. */
+        /**
+         * Asks for [requirement] under [idempotencyKey] at acquisition ordinal [attempt].
+         *
+         * [attempt] is a legacy name kept so lines written before the ordinal had its own name
+         * still read; [acquisitionOrdinal] is the same number under the name that says what it
+         * counts, and a mismatch between the two words is not a request.
+         */
         data class Acquire(
             val token: String,
             val idempotencyKey: String,
             val attempt: Long,
             val requirement: ToolRequirement,
         ) : Request {
+
+            /** The ordinal of this acquisition within its run, under its own name. */
+            val acquisitionOrdinal: Long get() = attempt
             override fun toString(): String =
                 "Acquire(idempotencyKey=$idempotencyKey, attempt=$attempt, requirement=$requirement)"
         }

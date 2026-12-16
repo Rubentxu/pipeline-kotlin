@@ -10,6 +10,7 @@ import dev.rubentxu.pipeline.v2.service.ToolProviderWire.putAnswer as putToolAns
 import dev.rubentxu.pipeline.v2.service.ToolProviderWire.putClose as putToolClose
 import dev.rubentxu.pipeline.v2.service.ToolProviderWire.putPoll as putToolPoll
 import dev.rubentxu.pipeline.v2.service.ToolProviderWire.putRegister as putToolRegister
+import dev.rubentxu.pipeline.v2.service.ToolProviderWire.putRenew as putToolRenew
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -192,6 +193,16 @@ object ServiceProtocol {
      * limit, which is smaller, and this bound is only what keeps the number a number.
      */
     const val MAX_PROVIDER_POLL_WAIT_MILLIS: Long = 60_000L
+
+    /**
+     * The longest renewal one `tool.provider.renew` may ask for, in milliseconds.
+     *
+     * A renewal extends the slice of an ask that is still being answered; a number bigger
+     * than this is not a renewal but a way to hold an ask open without answering it. The
+     * service also caps the slice by its own ask limit, which is smaller, and this bound is
+     * only what keeps the number a number — as with the wait of a poll.
+     */
+    const val MAX_PROVIDER_RENEW_MILLIS: Long = 60_000L
 
     /**
      * The longest secret, in bytes, a credential provider may hand over in one answer.
@@ -755,6 +766,33 @@ sealed interface ServiceRequest {
                 "decision=${if (granted) "grant" else "deny"}, revision=$revision, " +
                 "descriptor=${descriptor?.let { "${it.name} ${it.version}" }})"
     }
+
+    /**
+     * The request to RENEW the budget of an acquisition a poll asked for.
+     *
+     * ## What a renewal is
+     *
+     * The provider that is still working —installing, typically— asks for more of the slice
+     * before it runs out. [extendMillis] is the slice it asks for; zero asks for the slice the
+     * service grants by default, and the service caps any ask to its own slice and to the
+     * bound of the whole acquisition in any case.
+     *
+     * ## What it never does
+     *
+     * It never answers the ask: a renewal is not a grant and not a denial, and the request it
+     * names still has to be answered once, by the session it was handed to. It never revives
+     * an ask that already expired or was already answered.
+     *
+     * A service that does not serve this operation refuses it by name, so a client that needs
+     * the time for a long installation learns that the budget has no support here instead of
+     * discovering it when its answer arrives after a silent deadline.
+     */
+    data class ToolRenew(
+        override val schema: String,
+        val sessionId: String,
+        val requestId: String,
+        val extendMillis: Long,
+    ) : ServiceRequest
 
     /** The request to CLOSE a tool provider session instead of letting its lease lapse. */
     data class ToolClose(
@@ -1892,7 +1930,11 @@ object ServiceCodec {
      * The authorization travels with the request and not in a second line:
      * one question per connection is the wire's rule, and a handshake before
      * the question would make every client two round trips for one fact.
+     *
+     * The dispatch has one branch per request of the contract, so its count is the size
+     * of the contract and not a tangle to undo.
      */
+    @Suppress("CyclomaticComplexMethod")
     fun encode(request: ServiceRequest, credential: String?): String {
         val document = buildJsonObject {
             put("schema", JsonPrimitive(request.schema))
@@ -1947,6 +1989,7 @@ object ServiceCodec {
                 is ServiceRequest.ToolRegister -> putToolRegister(request)
                 is ServiceRequest.ToolPoll -> putToolPoll(request)
                 is ServiceRequest.ToolAnswer -> putToolAnswer(request)
+                is ServiceRequest.ToolRenew -> putToolRenew(request)
                 is ServiceRequest.ToolClose -> putToolClose(request)
             }
         }

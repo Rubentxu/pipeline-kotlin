@@ -7,13 +7,13 @@ import dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement
  *
  * The run asks through its broker; the broker judges the session token and then asks here. A
  * provider bound to one run answers for that run and no other: [acquire] names the run and the
- * attempt it serves, [release] lets go of one acquisition by its idempotency key, and [close]
+ * acquisition ordinal it serves, [release] lets go of one acquisition by its idempotency key, and [close]
  * fails every ask of the run still waiting, because the run is over.
  */
 internal interface ToolBrokerPort : AutoCloseable {
 
     /** Asks for a release satisfying [requirement] under the idempotency key [idempotencyKey]. */
-    fun acquire(requirement: ToolRequirement, idempotencyKey: String, attempt: Long): ToolResolution
+    fun acquire(requirement: ToolRequirement, idempotencyKey: String, acquisitionOrdinal: Long): ToolResolution
 
     /** Releases the acquisition [idempotencyKey] holds; false when no such acquisition is held. */
     fun release(idempotencyKey: String): Boolean
@@ -31,7 +31,9 @@ internal interface ToolBrokerPort : AutoCloseable {
  * identity ([provider]) and the run itself ([execution]). The requirement asked is the one a
  * `withTools` scope of that run declared, correlated with the acquisition ordinal the run
  * numbers it by, so a controller can show its operator which execution is asking and a repeated
- * ask after a lost answer returns the outcome already decided instead of acquiring twice.
+ * ask after a lost answer returns the outcome already decided instead of acquiring twice. The
+ * ordinal counts acquisitions within the run, so it is told apart from any attempt of an
+ * execution. When [runDeadlineAtMillis] is known, no renewal of an ask outlives the run.
  *
  * ## What it never does
  *
@@ -45,10 +47,11 @@ internal class ConnectedToolProvider(
     private val owner: String,
     private val provider: String,
     private val execution: String,
+    private val runDeadlineAtMillis: Long? = null,
 ) : ToolBrokerPort {
 
-    override fun acquire(requirement: ToolRequirement, idempotencyKey: String, attempt: Long): ToolResolution =
-        asker.acquire(owner, provider, execution, attempt, idempotencyKey, requirement)
+    override fun acquire(requirement: ToolRequirement, idempotencyKey: String, acquisitionOrdinal: Long): ToolResolution =
+        asker.acquire(owner, provider, execution, acquisitionOrdinal, idempotencyKey, requirement, runDeadlineAtMillis)
 
     override fun release(idempotencyKey: String): Boolean =
         asker.releaseAcquisition(owner, provider, execution, idempotencyKey) is ProviderSessionOutcome.Accepted

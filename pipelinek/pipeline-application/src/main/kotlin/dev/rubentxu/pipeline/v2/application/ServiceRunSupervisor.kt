@@ -1462,7 +1462,14 @@ internal class ServiceRunSupervisor(
         val toolPort = binding.toolProvider?.let { name ->
             val sessions = collaborators.toolSessions
                 ?: throw RunBrokerLeaseException("the connected tool provider of the run is not available")
-            ConnectedToolProvider(sessions, owner, name, correlationId)
+            // An acquisition renewed past the life of its run would answer a run that is already over.
+            ConnectedToolProvider(
+                sessions,
+                owner,
+                name,
+                correlationId,
+                runDeadlineAtMillis = System.currentTimeMillis() + runPolicy.deadlineMillis,
+            )
         }
         val credentialProviderName = binding.credentialProvider
         return if (credentialProviderName != null) {

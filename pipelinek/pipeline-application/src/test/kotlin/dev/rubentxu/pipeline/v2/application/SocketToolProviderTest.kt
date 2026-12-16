@@ -75,6 +75,10 @@ class SocketToolProviderTest {
         val request = link.written.single()
         assertTrue(request.contains("\"op\":\"acquire\""), request)
         assertTrue(request.contains("\"attempt\":1"), "the first acquisition of the run: $request")
+        assertTrue(
+            request.contains("\"acquisitionOrdinal\":1"),
+            "the ordinal travels under its own name beside the older word: $request",
+        )
 
         acquired.handle.close()
         acquired.handle.close()
@@ -134,6 +138,36 @@ class SocketToolProviderTest {
         val refused = assertInstanceOf(ToolAcquisition.Refused::class.java, acquisition)
         assertEquals(ToolRefusal.Unavailable(SocketToolProvider.UNREACHABLE), refused.reason)
         assertEquals(2, link.written.size, "one repetition and then the named refusal")
+    }
+
+    @Test
+    fun `a timed-out exchange is repeated with the identical line until the broker answers`() {
+        val link = FakeLink(
+            ToolBrokerWire.encodeGranted("rev-1", materialization()),
+            timeouts = 3,
+        )
+        val provider = SocketToolProvider(link, TOKEN, 60_000L)
+
+        val acquisition = provider.acquire(requirement())
+
+        assertInstanceOf(ToolAcquisition.Acquired::class.java, acquisition)
+        assertEquals(4, link.written.size, "three silent windows and then the answer")
+        assertTrue(
+            link.written.all { it == link.written[0] },
+            "every repetition rejoins the same ask with the identical line",
+        )
+    }
+
+    @Test
+    fun `an ask whose exchanges keep timing out is refused as provider timeout when its waiting budget ends`() {
+        val link = FakeLink(timeouts = Int.MAX_VALUE)
+        val provider = SocketToolProvider(link, TOKEN, 1L)
+
+        val acquisition = provider.acquire(requirement())
+
+        val refused = assertInstanceOf(ToolAcquisition.Refused::class.java, acquisition)
+        assertEquals(ToolRefusal.Unavailable("provider-timeout"), refused.reason)
+        assertTrue(link.written.isNotEmpty() && link.written.all { it == link.written[0] })
     }
 
     @Test
@@ -292,10 +326,14 @@ class SocketToolProviderTest {
         const val TOKEN: String = "session-token"
     }
 
-    /** A link that answers with the lines it was given and fails the first [failures] exchanges. */
+    /**
+     * A link that answers with the lines it was given, fails the first [failures] exchanges and
+     * times out the first [timeouts].
+     */
     private class FakeLink(
         private vararg val answers: String,
         private val failures: Int = 0,
+        private val timeouts: Int = 0,
     ) : CredentialBrokerLink {
 
         /** The lines it was asked with, in order. */
@@ -303,8 +341,14 @@ class SocketToolProviderTest {
 
         private var index = 0
 
+        private var timedOut = 0
+
         override fun exchange(line: String): String {
             written += line
+            if (timedOut < timeouts) {
+                timedOut++
+                throw CredentialBrokerRefusedException(null, CredentialBrokerRefusal.BROKER_TIMED_OUT)
+            }
             if (written.size <= failures) throw java.io.IOException("the broker is not there")
             return answers[index++]
         }

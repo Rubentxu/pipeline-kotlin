@@ -633,6 +633,14 @@ DECLARED_TREE_BOOT_CHECKS = {
         "to start, and it says so on its stdout, where the service does not "
         "read it, so only a real child says so. The gate calls them"
     ),
+    "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/EnvironmentToolingSealedServiceIntegrationTest.kt": (
+        "the rows where a controller keeps the tools an environment pins over "
+        "the socket and the step of the run runs with the release it handed out"
+    ),
+    "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/ToolProviderIntegrationTest.kt": (
+        "the rows where a controller keeps the tool releases of a run over the "
+        "socket and the step of that run runs with the release it handed out"
+    ),
 }
 
 

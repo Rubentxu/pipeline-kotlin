@@ -357,6 +357,7 @@ class DurableRunCoordinator(
         bodyExecutionEngine = bodyExecutionEngine,
         bodyInvokerAdapter = bodyInvokerAdapter,
         leaseAdmission = leaseAdmission,
+        journal = journal,
         eventSink = eventSink,
         clock = clock,
         idGenerator = idGenerator,

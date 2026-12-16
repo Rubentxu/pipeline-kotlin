@@ -12,6 +12,7 @@ import dev.rubentxu.pipeline.v2.domain.durable.TaskSpec
 import dev.rubentxu.pipeline.v2.domain.durable.TaskStream
 import dev.rubentxu.pipeline.v2.runtime.RunConfiguration
 import dev.rubentxu.pipeline.v2.runtime.RunConfigurationOutcome
+import dev.rubentxu.pipeline.v2.runtime.durable.environment.EnvironmentConfiguration
 import dev.rubentxu.pipeline.v2.service.ServiceProviderReference
 import dev.rubentxu.pipeline.v2.service.ServiceRefusal
 import kotlinx.coroutines.CancellationException
@@ -328,6 +329,11 @@ internal data class ServiceRunCommand(
      * @param toolBroker the directory of the tool broker of the run, or null when the run was
      *   given none. It travels as a directory for the same reason the credential broker does:
      *   the argv names the place, the token stays in a file the child reads once and deletes.
+     * @param environmentCatalogue the catalogue of reusable environments this service was
+     *   configured with, or null when none was. It travels as a JVM property because the child
+     *   resolves its `withEnvironment` references against the catalogue of the machine it runs
+     *   on, and a property given to this process does not cross into the child by itself: the
+     *   environment variable would, a system property would not.
      */
     // Every parameter is one option of the child's argv, named and read once; grouping them
     // would hide which option each one becomes.
@@ -343,6 +349,7 @@ internal data class ServiceRunCommand(
         trainingArchive: Path? = null,
         stashImports: List<Path> = emptyList(),
         toolBroker: Path? = null,
+        environmentCatalogue: Path? = null,
     ): List<String> {
         val argv = mutableListOf(javaBinary)
         // The JVM REFUSES to start when it is told to map an archive and to
@@ -358,6 +365,9 @@ internal data class ServiceRunCommand(
             sharedArchive?.let { argv += "-XX:SharedArchiveFile=$it" }
         }
         trainingArchive?.let { argv += "-XX:ArchiveClassesAtExit=$it" }
+        environmentCatalogue?.let {
+            argv += "-D${EnvironmentConfiguration.CATALOGUE_PROPERTY}=$it"
+        }
         argv += listOf(
             "-cp",
             classpath,
@@ -1043,6 +1053,8 @@ internal class ServiceRunSupervisor(
             training,
             paths.stashes,
             lease?.directory?.takeIf { lease.servesTools },
+            // The configured catalogue crosses into the child absolute, so it means the same file there.
+            EnvironmentConfiguration.cataloguePath()?.toAbsolutePath(),
         )
         val watcher = LaunchWatcher(supervisionDir.resolve(CHILD_LOG_NAME))
         val job = Job()

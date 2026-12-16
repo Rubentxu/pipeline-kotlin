@@ -466,14 +466,10 @@ internal fun composeServiceToServe(
     // answering from a registry nobody opened.
     val credentialRegistry = if (openings.credentialSessions) CredentialProviderSessions() else null
 
-    // The sessions of the TOOL providers: when the operator asked for them, and with the
-    // credential sessions, because a sealed run acquires the tools its environments pin
-    // through the same controller it names for its top-level tools — without the registry
-    // here, the only answers left were a refusal before the run started or the installations
-    // of this machine inside the child. Neither opt-in alone changes: a service opened with
-    // neither still refuses by name, and a start that names no provider is never affected.
-    val toolRegistry =
-        if (openings.toolSessions || openings.credentialSessions) ToolProviderSessions() else null
+    // The sessions of the TOOL providers: with their opt-in, and with the credential
+    // sessions — a sealed run asks its controller for its environments' tools too, and
+    // without the registry only a refusal or the local installations remained.
+    val toolRegistry = if (openings.toolSessions || openings.credentialSessions) ToolProviderSessions() else null
     val brokersRoot = requireNotNull(substrate.socketAbsolute.parent).resolve(BROKERS_DIRECTORY)
 
     // The supervisor of the runs this service starts. It is composed with

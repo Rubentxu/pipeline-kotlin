@@ -12,6 +12,7 @@ import dev.rubentxu.pipeline.v2.domain.durable.TaskSpec
 import dev.rubentxu.pipeline.v2.domain.durable.TaskStream
 import dev.rubentxu.pipeline.v2.runtime.RunConfiguration
 import dev.rubentxu.pipeline.v2.runtime.RunConfigurationOutcome
+import dev.rubentxu.pipeline.v2.runtime.durable.environment.EnvironmentConfiguration
 import dev.rubentxu.pipeline.v2.service.ServiceProviderReference
 import dev.rubentxu.pipeline.v2.service.ServiceRefusal
 import kotlinx.coroutines.CancellationException
@@ -365,7 +366,7 @@ internal data class ServiceRunCommand(
         }
         trainingArchive?.let { argv += "-XX:ArchiveClassesAtExit=$it" }
         environmentCatalogue?.let {
-            argv += "-D${dev.rubentxu.pipeline.v2.runtime.durable.environment.EnvironmentConfiguration.CATALOGUE_PROPERTY}=$it"
+            argv += "-D${EnvironmentConfiguration.CATALOGUE_PROPERTY}=$it"
         }
         argv += listOf(
             "-cp",
@@ -1052,10 +1053,8 @@ internal class ServiceRunSupervisor(
             training,
             paths.stashes,
             lease?.directory?.takeIf { lease.servesTools },
-            // The catalogue this service was configured with, absolute so it means the same
-            // file from the child's working directory as it means from this process.
-            dev.rubentxu.pipeline.v2.runtime.durable.environment.EnvironmentConfiguration
-                .cataloguePath()?.toAbsolutePath(),
+            // The configured catalogue crosses into the child absolute, so it means the same file there.
+            EnvironmentConfiguration.cataloguePath()?.toAbsolutePath(),
         )
         val watcher = LaunchWatcher(supervisionDir.resolve(CHILD_LOG_NAME))
         val job = Job()

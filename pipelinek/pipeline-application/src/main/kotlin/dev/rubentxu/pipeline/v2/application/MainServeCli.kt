@@ -75,7 +75,13 @@ internal const val SERVE_USAGE: String =
  * Without it the service answers `tool.provider.*` with a refusal that names
  * the missing capability and refuses any start that names a tool provider:
  * a capability nobody asked for is not opened by accident, and a client can
- * tell a service without it from one that merely refused its session.
+ * tell a service without it from one that merely refused its session. The
+ * sealed composition is the one exception: opened with the credential
+ * sessions, the service serves the tool sessions too, because a sealed run
+ * asks its own controller for the tools its environments pin exactly as it
+ * asks for the tools it pins at the top level — a sealed service without
+ * them could only refuse those runs before they started, or let their
+ * children resolve the tools from the installations of this machine.
  *
  * ## Why the opt-in CLOSES the local store
  *
@@ -253,7 +259,12 @@ internal fun runServeVerb(args: Array<String>, out: PrintStream, err: PrintStrea
         is ServeComposition.Composed -> composed
         is ServeComposition.Refused -> return composed.exit
     }
-    return serveUntilStopped(service, substrate, profile, authorizationPath, policy, out, credentialSessions, toolSessions)
+    // The boundary says what the service SERVES, and the sealed composition serves the tool
+    // sessions with the credential ones: the printed word follows the composition, not the flag.
+    return serveUntilStopped(
+        service, substrate, profile, authorizationPath, policy, out, credentialSessions,
+        toolSessions || credentialSessions,
+    )
 }
 
 /**
@@ -343,7 +354,8 @@ internal sealed interface ServeComposition {
  * @property telemetryOpening how the telemetry is opened.
  * @property credentialSessions whether the service serves the sessions of the credential
  *   providers, and therefore whether it opens the local store at all.
- * @property toolSessions whether the service serves the sessions of the tool providers.
+ * @property toolSessions whether the service serves the sessions of the tool providers. The
+ *   sealed composition serves them with the credential sessions even when this is false.
  */
 internal data class ServeOpenings(
     val environment: Map<String, String> = System.getenv(),
@@ -454,8 +466,14 @@ internal fun composeServiceToServe(
     // answering from a registry nobody opened.
     val credentialRegistry = if (openings.credentialSessions) CredentialProviderSessions() else null
 
-    // The sessions of the TOOL providers, only when the operator asked for them (see above).
-    val toolRegistry = if (openings.toolSessions) ToolProviderSessions() else null
+    // The sessions of the TOOL providers: when the operator asked for them, and with the
+    // credential sessions, because a sealed run acquires the tools its environments pin
+    // through the same controller it names for its top-level tools — without the registry
+    // here, the only answers left were a refusal before the run started or the installations
+    // of this machine inside the child. Neither opt-in alone changes: a service opened with
+    // neither still refuses by name, and a start that names no provider is never affected.
+    val toolRegistry =
+        if (openings.toolSessions || openings.credentialSessions) ToolProviderSessions() else null
     val brokersRoot = requireNotNull(substrate.socketAbsolute.parent).resolve(BROKERS_DIRECTORY)
 
     // The supervisor of the runs this service starts. It is composed with
@@ -534,7 +552,7 @@ internal fun composeServiceToServe(
     // service on the same directory fails to bind above, and it must not remove the brokers of the
     // runs of the service that is alive.
     brokers.factory?.sweep()
-    if (brokers.factory == null && openings.toolSessions) {
+    if (brokers.factory == null && toolRegistry != null) {
         // No factory to sweep the tool brokers' root: leftovers go here, socket held.
         RunBrokerLease.sweep(brokersRoot)
     }

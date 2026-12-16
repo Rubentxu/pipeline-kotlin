@@ -31,7 +31,9 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 object EnvironmentConfiguration {
 
-    private const val CATALOGUE_PROPERTY = "pipelinek.environments.catalogue"
+    /** The system property that names the catalogue; the one spelling a launcher forwards to a child. */
+    const val CATALOGUE_PROPERTY = "pipelinek.environments.catalogue"
+
     private const val CATALOGUE_ENVIRONMENT = "PIPELINEK_ENVIRONMENTS_CATALOGUE"
 
     /** The catalogue file that publishes reusable environments, if one is configured. */

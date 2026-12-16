@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.runtime.durable
 
+import dev.rubentxu.pipeline.v2.domain.Digest
 import dev.rubentxu.pipeline.v2.domain.IdGenerator
 import dev.rubentxu.pipeline.v2.runtime.SpanScope
 import dev.rubentxu.pipeline.v2.runtime.durable.credentials.CredentialLeaseAdmission
@@ -14,10 +15,17 @@ import dev.rubentxu.pipeline.v2.domain.RunId
 import dev.rubentxu.pipeline.v2.domain.StepOutcome
 import dev.rubentxu.pipeline.v2.domain.credentials.CredentialBindingSpec
 import dev.rubentxu.pipeline.v2.domain.durable.Clock
+import dev.rubentxu.pipeline.v2.domain.durable.DurableOperation
+import dev.rubentxu.pipeline.v2.domain.durable.Fingerprint
+import dev.rubentxu.pipeline.v2.domain.durable.OperationInput
+import dev.rubentxu.pipeline.v2.domain.durable.ReplayPolicy
 import dev.rubentxu.pipeline.v2.domain.step.BodyPolicyResolution
 import dev.rubentxu.pipeline.v2.domain.step.BodyPolicyResolver
 import dev.rubentxu.pipeline.v2.events.EventSink
 import dev.rubentxu.pipeline.v2.sdk.runtime.durable.ShOptions
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * The body of a body-bearing Step: its declared policy, its projection, its credential
@@ -45,6 +53,7 @@ internal class BodyDispatch(
     // ADMISION: the lease of the credentials is decided by its owner, and the body dispatch only
     // observes whether it was admitted. The port itself is not the dispatch's business.
     private val leaseAdmission: CredentialLeaseAdmission,
+    private val journal: OperationJournal,
     private val eventSink: EventSink,
     private val clock: Clock,
     private val idGenerator: IdGenerator,
@@ -53,6 +62,8 @@ internal class BodyDispatch(
     private val environmentProvider: dev.rubentxu.pipeline.v2.domain.environment.EnvironmentProvider =
         dev.rubentxu.pipeline.v2.runtime.durable.environment.configuredEnvironmentProvider(),
 ) {
+    // The one owner of the journal row identity, shared with the engine's own writes.
+    private val invocationRecord = DurableInvocationRecord(journal)
 
     @Suppress("LongParameterList") // Every argument is named and read once; the alternative
     // would be a holder that exists only to satisfy a counting rule.
@@ -492,7 +503,12 @@ internal class BodyDispatch(
      * The reference is resolved first — a lookup that acquires nothing — and
      * the definition is checked on its own before anything is acquired, so a
      * definition that contradicts itself refuses without leasing a secret or
-     * activating a tool. Tools are acquired next and composed over the
+     * activating a tool. The definition the first entry resolves is journaled
+     * by its pinned identity before anything is acquired, and a later entry
+     * resolves that identity instead of the declared reference, so a catalogue
+     * that moved cannot silently change the environment a resumed run
+     * continues with; a pinned identity no provider can answer refuses the
+     * scope by name instead. Tools are acquired next and composed over the
      * parent; only then are the credentials leased, so a tool refusal never
      * opens the store. Release runs in the reverse order of acquisition on
      * every path out of the scope: the credential lease closes first, then
@@ -520,7 +536,26 @@ internal class BodyDispatch(
         spanScope: SpanScope,
         reentry: BodyChildDispatcher,
     ): StepOutcome {
-        val definition = when (val resolution = environmentProvider.resolve(reference)) {
+        // A resumed entry resolves the identity the first entry journaled, never the declared
+        // reference again: the catalogue may have moved, and the run must not move with it.
+        val pinOperationId = environmentPinOperationId(runId, stageIndex, stepIndex, parentBodyPath)
+        val recordedPin = invocationRecord.read(pinOperationId)
+        val effectiveReference = if (recordedPin == null) {
+            reference
+        } else {
+            pinnedReferenceOf(recordedPin, reference.name)
+                ?: return refuseEnvironmentActivation(
+                    block,
+                    runId,
+                    stageIndex,
+                    stepIndex,
+                    dev.rubentxu.pipeline.v2.domain.environment.EnvironmentRefusal.InvalidDefinition(
+                        "the journaled environment identity of '${reference.name}' cannot be read, " +
+                            "so this run cannot continue under a known environment",
+                    ),
+                )
+        }
+        val definition = when (val resolution = environmentProvider.resolve(effectiveReference)) {
             is dev.rubentxu.pipeline.v2.domain.environment.EnvironmentResolution.Resolved ->
                 resolution.definition
             is dev.rubentxu.pipeline.v2.domain.environment.EnvironmentResolution.Refused ->
@@ -534,6 +569,13 @@ internal class BodyDispatch(
             is dev.rubentxu.pipeline.v2.domain.environment.EnvironmentComposition.Composed -> Unit
             is dev.rubentxu.pipeline.v2.domain.environment.EnvironmentComposition.Refused ->
                 return refuseEnvironmentActivation(block, runId, stageIndex, stepIndex, preflight.reason)
+        }
+        if (recordedPin == null) {
+            // The pin lands before any acquisition, so a crash after it resumes under the same
+            // identity and a crash before it ran no effect under any identity yet.
+            recordEnvironmentPin(pinOperationId, block, runId, definition.pinnedReference())?.let { refusal ->
+                return refuseEnvironmentActivation(block, runId, stageIndex, stepIndex, refusal)
+            }
         }
         val handles = mutableListOf<dev.rubentxu.pipeline.v2.domain.tool.ToolHandle>()
         try {
@@ -687,6 +729,82 @@ internal class BodyDispatch(
         )
     }
 
+    /** The operation id the pinned environment identity of one activation is filed under. */
+    private fun environmentPinOperationId(
+        runId: RunId,
+        stageIndex: Int,
+        stepIndex: Int,
+        parentBodyPath: List<BlockSegment>,
+    ): String = OpId(runId.value, stageIndex, stepIndex, bodyPath = parentBodyPath).format() +
+        ENVIRONMENT_PIN_SUFFIX
+
+    /** The pinned reference a journal row records, or null when the row records none for [expectedName]. */
+    private fun pinnedReferenceOf(
+        row: DurableOperation,
+        expectedName: String,
+    ): dev.rubentxu.pipeline.v2.domain.environment.EnvironmentReference? {
+        val params = row.input.params
+        val name = params[ENVIRONMENT_PIN_NAME_KEY]?.jsonPrimitive?.contentOrNull ?: return null
+        if (name != expectedName) return null
+        val revision = params[ENVIRONMENT_PIN_REVISION_KEY]?.jsonPrimitive?.contentOrNull ?: return null
+        val lock = params[ENVIRONMENT_PIN_LOCK_KEY]?.jsonPrimitive?.contentOrNull ?: return null
+        return try {
+            dev.rubentxu.pipeline.v2.domain.environment.EnvironmentReference(
+                name = name,
+                revision = revision,
+                lock = Digest(lock),
+            )
+        } catch (invalid: IllegalArgumentException) {
+            null
+        }
+    }
+
+    /**
+     * Journals [pinned] as the identity this activation runs under, before anything is acquired.
+     *
+     * The row carries the identity only — a name, a revision and a lock — because an identity is
+     * safe to record and replay, while the values the definition activates are acquired again at
+     * every entry and never written here.
+     */
+    private fun recordEnvironmentPin(
+        pinOperationId: String,
+        block: BlockStepNode,
+        runId: RunId,
+        pinned: dev.rubentxu.pipeline.v2.domain.environment.EnvironmentReference,
+    ): dev.rubentxu.pipeline.v2.domain.environment.EnvironmentRefusal? {
+        val input = OperationInput(
+            stepId = block.pluginStepId.value,
+            params = mapOf(
+                ENVIRONMENT_PIN_NAME_KEY to JsonPrimitive(pinned.name),
+                ENVIRONMENT_PIN_REVISION_KEY to JsonPrimitive(requireNotNull(pinned.revision)),
+                ENVIRONMENT_PIN_LOCK_KEY to JsonPrimitive(requireNotNull(pinned.lock).value),
+            ),
+            runId = runId.value + ENVIRONMENT_PIN_SUFFIX,
+            attempt = DurableInvocationRecord.ATTEMPT,
+        )
+        val fingerprint = Fingerprint.compute(
+            input,
+            block.pluginStepId.value,
+            ReplayPolicy.RERUN,
+            DurableInvocationRecord.ATTEMPT,
+        )
+        return try {
+            invocationRecord.admit(pinOperationId, fingerprint, input, alreadyJournaled = null)
+            null
+        } catch (duplicate: IllegalStateException) {
+            // A concurrent entry won the write; this entry continues only under the identity it pinned.
+            val recorded = invocationRecord.read(pinOperationId)?.let { pinnedReferenceOf(it, pinned.name) }
+            if (recorded == pinned) {
+                null
+            } else {
+                dev.rubentxu.pipeline.v2.domain.environment.EnvironmentRefusal.InvalidDefinition(
+                    "the journaled environment identity of '${pinned.name}' was already pinned by " +
+                        "another entry of this run and does not match the resolved definition",
+                )
+            }
+        }
+    }
+
     /**
      * Refuses a tool activation before any child runs, and publishes the refusal.
      *
@@ -764,5 +882,13 @@ internal class BodyDispatch(
                 message = message,
             ),
         )
+    }
+
+    private companion object {
+        // The namespace of the pin row, so it never occupies the operation id or the run id of a step.
+        const val ENVIRONMENT_PIN_SUFFIX = "-environment-pin"
+        const val ENVIRONMENT_PIN_NAME_KEY = "environmentName"
+        const val ENVIRONMENT_PIN_REVISION_KEY = "revision"
+        const val ENVIRONMENT_PIN_LOCK_KEY = "lock"
     }
 }

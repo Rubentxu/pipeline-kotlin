@@ -467,9 +467,11 @@ internal sealed interface BodyExecutionProjection {
      * payload is decoded here, in the pure projector.
      *
      * Carries the reference exactly as declared — a name and its pins, never
-     * a definition and never a value — so the journal records an identity a
-     * later attempt can resolve and re-verify instead of a copy that could
-     * drift from the catalogue it came from.
+     * a definition and never a value. The definition the first entry resolves
+     * is journaled by its pinned identity before the body runs, and a later
+     * entry resolves that identity, so the journal holds the effective
+     * identity a resume continues under instead of a copy that could drift
+     * from the catalogue it came from.
      */
     data class EnvironmentActivation(
         val reference: dev.rubentxu.pipeline.v2.domain.environment.EnvironmentReference,

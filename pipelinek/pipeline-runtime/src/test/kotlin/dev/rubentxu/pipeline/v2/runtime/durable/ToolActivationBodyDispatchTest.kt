@@ -24,6 +24,7 @@ import dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement
 import dev.rubentxu.pipeline.v2.events.DomainEvent
 import dev.rubentxu.pipeline.v2.events.EventSink
 import dev.rubentxu.pipeline.v2.events.StepFailed
+import dev.rubentxu.pipeline.v2.events.durable.InMemoryOperationJournal
 import dev.rubentxu.pipeline.v2.runtime.NoopPipelineTelemetry
 import dev.rubentxu.pipeline.v2.runtime.SequentialIdGenerator
 import dev.rubentxu.pipeline.v2.runtime.SpanScope
@@ -90,6 +91,7 @@ class ToolActivationBodyDispatchTest {
                     CredentialScopeOutcome.Unavailable(CredentialScopeFailure.StoreUnavailable("not used"))
                 },
             ),
+            journal = InMemoryOperationJournal(FixedClock),
             eventSink = sink,
             clock = FixedClock,
             idGenerator = SequentialIdGenerator(),

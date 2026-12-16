@@ -231,7 +231,9 @@ repositories {
 // can be tagged v0.107.0-rcN.
 // The 0.108.0 train opens here (ProductVersion 0.108.0) and its candidates
 // can be tagged v0.108.0-rcN.
-version = "0.108.0"
+// The 0.109.0 train opens here (ProductVersion 0.109.0) and its candidates
+// can be tagged v0.109.0-rcN.
+version = "0.109.0"
 
 // Single-version provider. The root project.version is the SOLE authority
 // for every subproject's publication version and for the jar manifest Implementation-Version

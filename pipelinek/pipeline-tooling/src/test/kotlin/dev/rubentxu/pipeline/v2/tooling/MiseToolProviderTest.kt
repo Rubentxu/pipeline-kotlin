@@ -39,6 +39,7 @@ class MiseToolProviderTest {
     private val lockFile: Path get() = temp.resolve("tool-lock.json")
     private val counter: Path get() = temp.resolve("installs.log")
     private val arguments: Path get() = temp.resolve("installer-args.log")
+    private val installerEnvironment: Path get() = temp.resolve("installer-env.log")
 
     private enum class InstallerMode { INSTALLS, FAILING, SLEEPING, NOISY, ESCAPING }
 
@@ -57,6 +58,7 @@ class MiseToolProviderTest {
             #!/bin/sh
             if [ "${'$'}1" = "--version" ]; then echo "2099.1.0 fixture"; exit 0; fi
             echo "${'$'}@" >> "$arguments"
+            printf 'MISE_PARANOID=%s\n' "${'$'}{MISE_PARANOID-}" > "$installerEnvironment"
             spec="${'$'}2"
             target="${'$'}3"
             echo install >> "$counter"
@@ -323,5 +325,14 @@ class MiseToolProviderTest {
 
         assertTrue(Files.readString(arguments).contains("--locked"))
         assertEquals(1, installCount())
+    }
+
+    @Test
+    fun `the installer runs under the pinned installer's paranoid switch`() {
+        val script = writeInstaller()
+
+        acquired(provider(script)).handle.close()
+
+        assertEquals("MISE_PARANOID=1\n", Files.readString(installerEnvironment))
     }
 }

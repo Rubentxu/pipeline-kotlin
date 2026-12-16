@@ -443,7 +443,10 @@ class MiseToolProvider(
         environment["XDG_CACHE_HOME"] = staging.resolve("cache").toString()
         environment["XDG_CONFIG_HOME"] = staging.resolve("config").toString()
         environment["XDG_STATE_HOME"] = staging.resolve("state").toString()
-        environment["MISE_PARANOID"] = "config,env_files,plugins,provenance"
+        // The pinned installer defines this switch as a boolean: "1" enables its
+        // whole paranoid behaviour (trusted-config checks, plugin trust and
+        // provenance re-verification), and any other shape refuses to start.
+        environment["MISE_PARANOID"] = "1"
         if (lockedMode) environment["MISE_LOCKED"] = "1"
         return environment
     }

@@ -61,6 +61,12 @@ internal fun containedPath(root: Path, relative: String): Path? {
  * and calls nothing remote, and closing a handle deletes nothing, because
  * an installation is shared by every scope that activates it.
  *
+ * The reader answers for identity and content only. The platform a
+ * manifest names is part of that content statement, but whether it matches
+ * the machine is the catalogue provider's policy, checked where a
+ * catalogue stands; a tree without a manifest carries no platform fact
+ * for either reader to check, and is verified by its descriptor alone.
+ *
  * With no configured root, every acquisition is refused as unconfigured: a
  * scope that needs a tool on a machine with no configured installations
  * fails by name rather than running without the tool it declared.

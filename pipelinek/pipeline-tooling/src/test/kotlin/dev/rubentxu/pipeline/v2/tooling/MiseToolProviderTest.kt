@@ -11,6 +11,9 @@ import dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -43,9 +46,13 @@ class MiseToolProviderTest {
 
     private enum class InstallerMode { INSTALLS, FAILING, SLEEPING, NOISY, ESCAPING }
 
-    private fun writeInstaller(mode: InstallerMode = InstallerMode.INSTALLS): Path {
+    private fun writeInstaller(
+        mode: InstallerMode = InstallerMode.INSTALLS,
+        concurrentLockJson: String? = null,
+    ): Path {
+        val lockWrite = concurrentLockJson?.let { json -> "printf '%s' '$json' > \"$lockFile\"\n" }.orEmpty()
         val body = when (mode) {
-            InstallerMode.INSTALLS -> produceProbe()
+            InstallerMode.INSTALLS -> lockWrite + produceProbe()
             InstallerMode.FAILING -> "echo boom >&2\nexit 3\n"
             InstallerMode.SLEEPING -> "sleep 10\n"
             InstallerMode.NOISY -> "yes x | head -c 5000\n" + produceProbe()
@@ -130,6 +137,62 @@ class MiseToolProviderTest {
 
     private fun requirement(digest: String? = null) =
         ToolRequirement("probe", "1", digest?.let(::Digest))
+
+    private fun catalogueFor(name: String) = ToolCatalogue(
+        recipes = listOf(
+            ToolRecipe(
+                name = name,
+                version = "1",
+                platform = ToolPlatform("linux-x64"),
+                backend = "fixture",
+                toolSpec = "fixture:$name@1",
+                source = "fixture://approved/$name/1",
+                binDirs = listOf("bin"),
+                executables = listOf("bin/$name"),
+            ),
+        ),
+        allowedBackends = listOf("fixture"),
+        allowedSources = listOf("fixture://approved/"),
+    )
+
+    private fun placeTree(name: String, digest: String) {
+        val bin = toolsRoot.resolve(name).resolve("1").resolve("bin")
+        Files.createDirectories(bin)
+        val executable = bin.resolve(name)
+        Files.writeString(executable, "#!/bin/sh\necho $name\n")
+        Files.setPosixFilePermissions(executable, PosixFilePermissions.fromString("rwxr-xr-x"))
+        Files.writeString(
+            toolsRoot.resolve(name).resolve("1").resolve("tool.json"),
+            """{"name":"$name","version":"1","digest":"$digest","binDirs":["bin"],"exports":{}}""",
+        )
+    }
+
+    private fun lockEntryJson(name: String, platform: String, digest: String): String =
+        """{"name":"$name","version":"1","platform":"$platform","backend":"fixture",""" +
+            """"toolSpec":"fixture:$name@1","source":"fixture://approved/$name/1","digest":"$digest"}"""
+
+    private fun lockJson(vararg entries: String): String =
+        entries.joinToString(prefix = """{"schema":1,"entries":[""", postfix = """]}""", separator = ",")
+
+    private fun loadedLockNames(): List<String> =
+        assertInstanceOf<LockLoad.Loaded>(ToolCatalogueFile.loadLock(lockFile))
+            .lock.entries.map { it.name }
+
+    private fun acquireOnBarrier(providers: List<MiseToolProvider>, requirements: List<ToolRequirement>): List<ToolAcquisition> {
+        val barrier = CyclicBarrier(providers.size)
+        val pool = Executors.newFixedThreadPool(providers.size)
+        try {
+            val futures = providers.zip(requirements).map { (providerToUse, requirement) ->
+                pool.submit<ToolAcquisition> {
+                    barrier.await(10, TimeUnit.SECONDS)
+                    providerToUse.acquire(requirement)
+                }
+            }
+            return futures.map { it.get(30, TimeUnit.SECONDS) }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
 
     private fun installCount(): Int =
         if (Files.exists(counter)) Files.readAllLines(counter).size else 0
@@ -334,5 +397,130 @@ class MiseToolProviderTest {
         acquired(provider(script)).handle.close()
 
         assertEquals("MISE_PARANOID=1\n", Files.readString(installerEnvironment))
+    }
+
+    @Test
+    fun `two writers healing different tools under a barrier keep both entries`() {
+        val script = writeInstaller()
+        placeTree("tool-a", "sha256:aaaa")
+        placeTree("tool-b", "sha256:bbbb")
+        val providers = listOf(
+            provider(script, catalogueFor("tool-a")),
+            provider(script, catalogueFor("tool-b")),
+        )
+        val requirements = listOf(ToolRequirement("tool-a", "1"), ToolRequirement("tool-b", "1"))
+
+        val results = acquireOnBarrier(providers, requirements)
+
+        results.forEach { result ->
+            assertInstanceOf<ToolAcquisition.Acquired>(result).handle.close()
+        }
+        assertEquals(setOf("tool-a", "tool-b"), loadedLockNames().toSet())
+        assertEquals(0, installCount(), "healing a present release must not run the installer")
+    }
+
+    @Test
+    fun `a lock entry written during installation stands beside the installed entry`() {
+        val concurrent = lockJson(lockEntryJson("other", "linux-x64", "sha256:other"))
+        val script = writeInstaller(concurrentLockJson = concurrent)
+
+        acquired(provider(script)).handle.close()
+
+        assertEquals(setOf("probe", "other"), loadedLockNames().toSet())
+        assertEquals(1, installCount())
+
+        acquired(provider(script)).handle.close()
+        assertEquals(1, installCount(), "the second correct use must not install again")
+    }
+
+    @Test
+    fun `a conflicting entry written during installation is detected and kept`() {
+        val concurrent = lockJson(lockEntryJson("probe", "linux-x64", "sha256:concurrent"))
+        val script = writeInstaller(concurrentLockJson = concurrent)
+        val provider = provider(script)
+
+        val reason = assertInstanceOf<ToolAcquisition.Refused>(provider.acquire(requirement())).reason
+
+        val mismatch = assertInstanceOf<ToolRefusal.ContentMismatch>(reason)
+        assertEquals(Digest("sha256:concurrent"), mismatch.expected)
+        val lock = assertInstanceOf<LockLoad.Loaded>(ToolCatalogueFile.loadLock(lockFile)).lock
+        assertEquals(listOf(Digest("sha256:concurrent")), lock.entries.map { it.digest })
+        assertEquals(1, installCount())
+    }
+
+    @Test
+    fun `offline consumption creates no pin and installs nothing`() {
+        val script = writeInstaller()
+        placeTree("probe", "sha256:present")
+
+        acquired(provider(script, offline = true)).handle.close()
+
+        assertFalse(Files.exists(lockFile), "offline consumption must not create a lock pin by discovery")
+        assertEquals(0, installCount())
+
+        acquired(provider(script, offline = true)).handle.close()
+        assertFalse(Files.exists(lockFile))
+        assertEquals(0, installCount())
+    }
+
+    @Test
+    fun `offline consumption refuses a pin that disagrees and writes nothing`() {
+        val script = writeInstaller()
+        placeTree("probe", "sha256:present")
+        Files.writeString(lockFile, lockJson(lockEntryJson("probe", "linux-x64", "sha256:pinned")))
+        val before = Files.readString(lockFile)
+
+        assertInstanceOf<ToolRefusal.ContentMismatch>(refused(provider(script, offline = true)))
+
+        assertEquals(before, Files.readString(lockFile))
+        assertEquals(0, installCount())
+    }
+
+    @Test
+    fun `an installation manifested for another platform is refused instead of pinned`() {
+        val script = writeInstaller()
+        acquired(provider(script)).handle.close()
+        Files.delete(lockFile)
+
+        val foreign = provider(script, catalogue(platform = ToolPlatform("macos-arm64")), platform = ToolPlatform("macos-arm64"))
+        val reason = assertInstanceOf<ToolAcquisition.Refused>(foreign.acquire(requirement())).reason
+
+        val incompatible = assertInstanceOf<ToolRefusal.IncompatiblePlatform>(reason)
+        assertEquals("linux-x64", incompatible.required)
+        assertEquals("macos-arm64", incompatible.actual)
+        assertFalse(Files.exists(lockFile), "foreign-platform content must not be pinned under this platform")
+        assertEquals(1, installCount())
+    }
+
+    @Test
+    fun `content locked only for another platform is not pinned under this platform`() {
+        val script = writeInstaller()
+        placeTree("probe", "sha256:shared")
+        Files.writeString(lockFile, lockJson(lockEntryJson("probe", "macos-arm64", "sha256:shared")))
+
+        val reason = refused(provider(script))
+
+        val incompatible = assertInstanceOf<ToolRefusal.IncompatiblePlatform>(reason)
+        assertEquals("macos-arm64", incompatible.required)
+        assertEquals("linux-x64", incompatible.actual)
+        assertEquals(listOf("probe"), loadedLockNames())
+        val lock = assertInstanceOf<LockLoad.Loaded>(ToolCatalogueFile.loadLock(lockFile)).lock
+        assertEquals(ToolPlatform("macos-arm64"), lock.entries.single().platform)
+        assertEquals(0, installCount())
+    }
+
+    @Test
+    fun `a lock that cannot be excluded refuses the heal and keeps the previous lock`() {
+        val script = writeInstaller()
+        placeTree("probe", "sha256:present")
+        Files.writeString(lockFile, lockJson(lockEntryJson("other", "linux-x64", "sha256:other")))
+        val before = Files.readString(lockFile)
+        Files.createDirectories(lockFile.resolveSibling(lockFile.fileName.toString() + ".lock"))
+
+        assertInstanceOf<ToolRefusal.InstallationFailed>(refused(provider(script)))
+
+        assertEquals(before, Files.readString(lockFile))
+        assertEquals(listOf("other"), loadedLockNames())
+        assertEquals(0, installCount())
     }
 }

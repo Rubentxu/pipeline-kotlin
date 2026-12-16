@@ -8,10 +8,13 @@ import dev.rubentxu.pipeline.v2.domain.tool.ToolLockEntry
 import dev.rubentxu.pipeline.v2.domain.tool.ToolPlatform
 import dev.rubentxu.pipeline.v2.domain.tool.ToolRecipe
 import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.channels.OverlappingFileLockException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -27,7 +30,11 @@ import kotlinx.serialization.json.jsonPrimitive
 // material read element by element into the domain types, whose own guards
 // reject what the catalogue promises: a malformed file answers as a failed
 // load naming the field, never as a catalogue nobody approved. The lock is
-// written atomically, so a reader never observes half a receipt.
+// written atomically, so a reader never observes half a receipt. Recording
+// an entry goes further: the current lock is reread and merged under a
+// brief inter-process exclusion, because two installations that each
+// rewrite the whole file from the picture they loaded earlier would lose
+// whichever entry the other recorded in between.
 
 internal sealed interface CatalogueLoad {
     data class Loaded(val catalogue: ToolCatalogue, val limits: ToolInstallLimits) : CatalogueLoad
@@ -37,6 +44,22 @@ internal sealed interface CatalogueLoad {
 internal sealed interface LockLoad {
     data class Loaded(val lock: ToolLock) : LockLoad
     data class Failed(val detail: String) : LockLoad
+}
+
+/** What recording one entry under exclusion found in the current lock. */
+internal sealed interface LockMerge {
+
+    /** The entry was absent and is now recorded beside every entry that stood. */
+    data class Written(val lock: ToolLock) : LockMerge
+
+    /** The same entry already stood under its key; recording it again changes nothing. */
+    data object AlreadyPresent : LockMerge
+
+    /** A different entry already stands under the key; it was kept, not replaced. */
+    data class Conflict(val existing: ToolLockEntry) : LockMerge
+
+    /** The lock could not be locked, read or written; the previous lock stands whole. */
+    data class Failed(val detail: String) : LockMerge
 }
 
 internal object ToolCatalogueFile {
@@ -134,6 +157,88 @@ internal object ToolCatalogueFile {
             Files.deleteIfExists(temporary)
         }
     }
+
+    /**
+     * Records [entry] in the lock at [path] against the lock as it stands now.
+     *
+     * The reread, the comparison and the write happen under one brief
+     * exclusion between processes — an exclusive lock on the sibling file
+     * `<lock>.lock`, taken with retries for a bounded time — so an entry
+     * another writer recorded while this one was installing or reading is
+     * still there to be kept. Independent keys merge: the answer carries
+     * every previous entry plus the new one. The same key with a different
+     * entry is a [LockMerge.Conflict] and replaces nothing, because two
+     * receipts for one key cannot both be the verified truth and choosing
+     * silently would rewrite the one that stood. The identical entry is
+     * [LockMerge.AlreadyPresent], so a repeated recording is idempotent.
+     *
+     * The exclusion never covers an installation, only this reread and
+     * write. A lock that cannot be locked, read or written answers
+     * [LockMerge.Failed] and the previous lock stands whole, because the
+     * write itself is the atomic one above.
+     */
+    fun mergeLockEntry(path: Path, entry: ToolLockEntry): LockMerge {
+        val parent = path.toAbsolutePath().parent
+        val sidecar = parent.resolve(path.fileName.toString() + ".lock")
+        val channel = try {
+            Files.createDirectories(parent)
+            FileChannel.open(sidecar, StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+        } catch (error: IOException) {
+            return LockMerge.Failed(error.message ?: "the tool lock could not be opened for exclusion")
+        }
+        return channel.use { opened ->
+            val lock = acquireExclusion(opened)
+                ?: return LockMerge.Failed("the tool lock could not be excluded within the allowed time")
+            try {
+                mergeUnderExclusion(path, entry)
+            } finally {
+                lock.release()
+            }
+        }
+    }
+
+    private fun mergeUnderExclusion(path: Path, entry: ToolLockEntry): LockMerge {
+        val current = when (val loaded = loadLock(path)) {
+            is LockLoad.Loaded -> loaded.lock
+            is LockLoad.Failed -> return LockMerge.Failed(loaded.detail)
+        }
+        val existing = current.find(entry.name, entry.version, entry.platform)
+        if (existing == entry) return LockMerge.AlreadyPresent
+        if (existing != null) return LockMerge.Conflict(existing)
+        val merged = current.withEntry(entry)
+        return try {
+            writeLock(path, merged)
+            LockMerge.Written(merged)
+        } catch (error: IOException) {
+            LockMerge.Failed(error.message ?: "the tool lock could not be written")
+        }
+    }
+
+    // A held exclusion answers by refusing tryLock, and a second channel of
+    // this same process answers with OverlappingFileLockException: both are
+    // "held by someone else", so both retry until the bounded wait expires.
+    private fun acquireExclusion(channel: FileChannel): java.nio.channels.FileLock? {
+        val deadline = System.nanoTime() + LOCK_EXCLUSION_TIMEOUT_NANOS
+        while (true) {
+            try {
+                channel.tryLock()?.let { return it }
+            } catch (error: OverlappingFileLockException) {
+                // Held through another channel of this process; retry as below.
+            } catch (error: IOException) {
+                return null
+            }
+            if (System.nanoTime() >= deadline) return null
+            try {
+                Thread.sleep(LOCK_EXCLUSION_RETRY_MILLIS)
+            } catch (error: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return null
+            }
+        }
+    }
+
+    private const val LOCK_EXCLUSION_TIMEOUT_NANOS: Long = 10_000_000_000L
+    private const val LOCK_EXCLUSION_RETRY_MILLIS: Long = 10L
 
     private fun recipe(entry: JsonObject): ToolRecipe = ToolRecipe(
         name = entry.requiredText("name"),

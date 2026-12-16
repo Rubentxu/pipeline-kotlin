@@ -315,6 +315,20 @@ data class ServiceProviderAck(
 )
 
 /**
+ * The renewal of the budget of one tool acquisition that a poll asked for.
+ *
+ * The ask lives on: [budgetMillis] remain of the current slice before it expires, and
+ * [totalBudgetMillis] remain until it can no longer be renewed. Both are relative to the
+ * moment of the answer, so no clock has to agree with the service's. A renewal that finds
+ * the budget spent is refused, never answered with a number that does not exist.
+ */
+data class ServiceAcquireRenewal(
+    val sessionId: String,
+    val budgetMillis: Long,
+    val totalBudgetMillis: Long,
+)
+
+/**
  * What a poll of a credential provider session found.
  *
  * Either nothing was asked while the service held the poll ([Idle]) or a run is waiting for ONE
@@ -357,9 +371,17 @@ sealed interface ServiceToolPoll {
      * The [requestId] is what the answer names and it can be answered ONCE. The
      * [correlationId] names the run that is waiting, so the controller can show its operator
      * which execution the tool is for. The [attempt] is the ordinal of the acquisition within
-     * that run —each execution of the scope, retries included, is a new attempt— and the
-     * [idempotencyKey] is the label the run repeats when it asks again after a lost answer:
+     * that run —each execution of the scope, retries included, is a new acquisition with a new
+     * ordinal— and [acquisitionOrdinal] is that same number under the name that says what it
+     * counts: it is never the attempt of an execution.
+     *
+     * The [idempotencyKey] is the label the run repeats when it asks again after a lost answer:
      * the same key is the same ask, and it is never handed out twice.
+     *
+     * [budgetMillis] is the relative time the ask has left of its current slice and
+     * [totalBudgetMillis] the relative time until it can no longer be renewed, as the service
+     * communicated them in the poll that handed this ask over. Either is null when the service
+     * communicated none, and neither is part of what this ask is: a copy does not carry them.
      */
     data class Acquire(
         val requestId: String,
@@ -367,7 +389,50 @@ sealed interface ServiceToolPoll {
         val attempt: Long,
         val idempotencyKey: String,
         val requirement: dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement,
-    ) : ServiceToolPoll
+    ) : ServiceToolPoll {
+
+        /**
+         * The ordinal of this acquisition within [correlationId], under its own name.
+         *
+         * The same number [attempt] has always carried, kept beside it so a reader does not
+         * have to learn that the older word names an acquisition and not an execution.
+         */
+        val acquisitionOrdinal: Long get() = attempt
+
+        /**
+         * The relative time this ask has left of its current slice, or null when the service
+         * communicated none.
+         *
+         * It is not a constructor property because consumers compiled against the poll without
+         * a budget construct and copy this type with the five facts it always had; those
+         * descriptors stay, and the budget arrives beside them.
+         */
+        var budgetMillis: Long? = null
+            internal set
+
+        /** The relative time until this ask can no longer be renewed, or null as [budgetMillis]. */
+        var totalBudgetMillis: Long? = null
+            internal set
+
+        /**
+         * An acquisition with the budget a poll communicated.
+         *
+         * The five facts of identity are the ones of the primary constructor; the budget is
+         * communication about them, not another fact of identity.
+         */
+        constructor(
+            requestId: String,
+            correlationId: String,
+            attempt: Long,
+            idempotencyKey: String,
+            requirement: dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement,
+            budgetMillis: Long?,
+            totalBudgetMillis: Long?,
+        ) : this(requestId, correlationId, attempt, idempotencyKey, requirement) {
+            this.budgetMillis = budgetMillis
+            this.totalBudgetMillis = totalBudgetMillis
+        }
+    }
 
     /**
      * A run released the acquisition [idempotencyKey] of the tool [name] version [version].

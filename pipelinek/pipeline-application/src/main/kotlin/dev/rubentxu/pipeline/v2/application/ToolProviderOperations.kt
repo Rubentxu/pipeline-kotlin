@@ -13,7 +13,7 @@ import kotlinx.serialization.json.buildJsonObject
  *
  * ## What this owns
  *
- * The meaning of `tool.provider.register`, `.poll`, `.answer` and `.close`: which answer each
+ * The meaning of `tool.provider.register`, `.poll`, `.answer`, `.renew` and `.close`: which answer each
  * one produces and which refusal. The state lives in [ToolProviderSessions]; this class only
  * translates between the wire and that registry.
  *
@@ -59,7 +59,10 @@ internal class ToolProviderOperations(
                         put("state", JsonPrimitive(ServiceOperations.POLL_ASKED))
                         put("requestId", JsonPrimitive(outcome.requestId))
                         put("correlationId", JsonPrimitive(outcome.correlationId))
-                        put("attempt", JsonPrimitive(outcome.attempt))
+                        put("attempt", JsonPrimitive(outcome.acquisitionOrdinal))
+                        put("acquisitionOrdinal", JsonPrimitive(outcome.acquisitionOrdinal))
+                        put("budgetMillis", JsonPrimitive(outcome.budgetMillis))
+                        put("totalBudgetMillis", JsonPrimitive(outcome.totalBudgetMillis))
                         put("idempotencyKey", JsonPrimitive(outcome.idempotencyKey))
                         put(
                             "requirement",
@@ -105,6 +108,23 @@ internal class ToolProviderOperations(
                 ),
                 ServiceOperations.OUTCOME_ANSWERED,
             )
+        }
+
+    /** The answer to a RENEWAL of the budget of an acquisition a poll asked for. */
+    fun renew(request: ServiceRequest.ToolRenew, credentialDigest: String?): ServiceResponse =
+        withSessions(credentialDigest) { registry, owner ->
+            when (val outcome = registry.renew(owner, request.sessionId, request.requestId, request.extendMillis)) {
+                is ToolRenewOutcome.Renewed -> answered(
+                    buildJsonObject {
+                        put("sessionId", JsonPrimitive(request.sessionId))
+                        put("outcome", JsonPrimitive(OUTCOME_RENEWED))
+                        put("budgetMillis", JsonPrimitive(outcome.budgetMillis))
+                        put("totalBudgetMillis", JsonPrimitive(outcome.totalBudgetMillis))
+                    },
+                )
+
+                is ToolRenewOutcome.Refused -> refused(outcome.reason, outcome.detail)
+            }
         }
 
     /** The answer to the CLOSE of a tool provider session. */
@@ -166,5 +186,8 @@ internal class ToolProviderOperations(
 
         /** The state word of a poll that found a release of a held acquisition. */
         const val POLL_RELEASED: String = "released"
+
+        /** The outcome word of an acquisition whose budget was renewed. */
+        const val OUTCOME_RENEWED: String = "renewed"
     }
 }

@@ -149,7 +149,8 @@ internal fun kindOf(request: ServiceRequest): ServiceRequestKind = when (request
     is ServiceRequest.ProviderRegister, is ServiceRequest.ProviderPoll, is ServiceRequest.ProviderAnswer,
     is ServiceRequest.ProviderClose, is ServiceRequest.CredentialRegister, is ServiceRequest.CredentialPoll,
     is ServiceRequest.CredentialAnswer, is ServiceRequest.CredentialClose, is ServiceRequest.ToolRegister,
-    is ServiceRequest.ToolPoll, is ServiceRequest.ToolAnswer, is ServiceRequest.ToolClose,
+    is ServiceRequest.ToolPoll, is ServiceRequest.ToolAnswer, is ServiceRequest.ToolRenew,
+    is ServiceRequest.ToolClose,
     -> ServiceRequestKind.Query
 }
 
@@ -165,7 +166,8 @@ internal fun runOf(request: ServiceRequest): String? = when (request) {
     is ServiceRequest.ProviderPoll, is ServiceRequest.ProviderAnswer, is ServiceRequest.ProviderClose,
     is ServiceRequest.CredentialRegister, is ServiceRequest.CredentialPoll,
     is ServiceRequest.CredentialAnswer, is ServiceRequest.CredentialClose, is ServiceRequest.ToolRegister,
-    is ServiceRequest.ToolPoll, is ServiceRequest.ToolAnswer, is ServiceRequest.ToolClose,
+    is ServiceRequest.ToolPoll, is ServiceRequest.ToolAnswer, is ServiceRequest.ToolRenew,
+    is ServiceRequest.ToolClose,
     -> null
 }
 

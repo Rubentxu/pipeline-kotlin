@@ -19,6 +19,21 @@ public final class dev/rubentxu/pipeline/v2/service/FrameOrdinalToken {
 	public final fun getPREFIX ()Ljava/lang/String;
 }
 
+public final class dev/rubentxu/pipeline/v2/service/ServiceAcquireRenewal {
+	public fun <init> (Ljava/lang/String;JJ)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun copy (Ljava/lang/String;JJ)Ldev/rubentxu/pipeline/v2/service/ServiceAcquireRenewal;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/service/ServiceAcquireRenewal;Ljava/lang/String;JJILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/service/ServiceAcquireRenewal;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBudgetMillis ()J
+	public final fun getSessionId ()Ljava/lang/String;
+	public final fun getTotalBudgetMillis ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class dev/rubentxu/pipeline/v2/service/ServiceAnswer {
 }
 
@@ -370,6 +385,7 @@ public final class dev/rubentxu/pipeline/v2/service/ServiceProtocol {
 	public static final field MAX_LINE_BYTES I
 	public static final field MAX_PROVIDER_FIELD_LENGTH I
 	public static final field MAX_PROVIDER_POLL_WAIT_MILLIS J
+	public static final field MAX_PROVIDER_RENEW_MILLIS J
 	public static final field MAX_RUN_ID_LENGTH I
 	public static final field MAX_SCRIPT_NAME_LENGTH I
 	public static final field MAX_STASH_IMPORTS I
@@ -1211,6 +1227,23 @@ public final class dev/rubentxu/pipeline/v2/service/ServiceRequest$ToolRegister 
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class dev/rubentxu/pipeline/v2/service/ServiceRequest$ToolRenew : dev/rubentxu/pipeline/v2/service/ServiceRequest {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()J
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)Ldev/rubentxu/pipeline/v2/service/ServiceRequest$ToolRenew;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/service/ServiceRequest$ToolRenew;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/service/ServiceRequest$ToolRenew;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getExtendMillis ()J
+	public final fun getRequestId ()Ljava/lang/String;
+	public fun getSchema ()Ljava/lang/String;
+	public final fun getSessionId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class dev/rubentxu/pipeline/v2/service/ServiceRequest$Version : dev/rubentxu/pipeline/v2/service/ServiceRequest {
 	public fun <init> (Ljava/lang/String;)V
 	public final fun component1 ()Ljava/lang/String;
@@ -1513,6 +1546,7 @@ public abstract interface class dev/rubentxu/pipeline/v2/service/ServiceToolPoll
 
 public final class dev/rubentxu/pipeline/v2/service/ServiceToolPoll$Acquire : dev/rubentxu/pipeline/v2/service/ServiceToolPoll {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/Long;Ljava/lang/Long;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()J
@@ -1521,11 +1555,14 @@ public final class dev/rubentxu/pipeline/v2/service/ServiceToolPoll$Acquire : de
 	public final fun copy (Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;)Ldev/rubentxu/pipeline/v2/service/ServiceToolPoll$Acquire;
 	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/service/ServiceToolPoll$Acquire;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/service/ServiceToolPoll$Acquire;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAcquisitionOrdinal ()J
 	public final fun getAttempt ()J
+	public final fun getBudgetMillis ()Ljava/lang/Long;
 	public final fun getCorrelationId ()Ljava/lang/String;
 	public final fun getIdempotencyKey ()Ljava/lang/String;
 	public final fun getRequestId ()Ljava/lang/String;
 	public final fun getRequirement ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public final fun getTotalBudgetMillis ()Ljava/lang/Long;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -1560,6 +1597,8 @@ public final class dev/rubentxu/pipeline/v2/service/ServiceToolProviderClientKt 
 	public static final fun grantTool (Ldev/rubentxu/pipeline/v2/service/ServiceClient;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/tool/ToolMaterialization;)Ldev/rubentxu/pipeline/v2/service/ServiceAnswer;
 	public static final fun pollToolProvider (Ldev/rubentxu/pipeline/v2/service/ServiceClient;Ljava/lang/String;J)Ldev/rubentxu/pipeline/v2/service/ServiceAnswer;
 	public static final fun registerToolProvider (Ldev/rubentxu/pipeline/v2/service/ServiceClient;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/service/ServiceAnswer;
+	public static final fun renewToolAcquire (Ldev/rubentxu/pipeline/v2/service/ServiceClient;Ljava/lang/String;Ljava/lang/String;J)Ldev/rubentxu/pipeline/v2/service/ServiceAnswer;
+	public static synthetic fun renewToolAcquire$default (Ldev/rubentxu/pipeline/v2/service/ServiceClient;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/service/ServiceAnswer;
 }
 
 public final class dev/rubentxu/pipeline/v2/service/ServiceVersion {

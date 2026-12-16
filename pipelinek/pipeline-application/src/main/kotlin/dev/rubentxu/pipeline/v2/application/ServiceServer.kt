@@ -655,7 +655,7 @@ internal class ServiceServer(
             is ServiceRequest.CredentialPoll, is ServiceRequest.CredentialAnswer,
             is ServiceRequest.CredentialClose, is ServiceRequest.ToolRegister,
             is ServiceRequest.ToolPoll, is ServiceRequest.ToolAnswer,
-            is ServiceRequest.ToolClose,
+            is ServiceRequest.ToolRenew, is ServiceRequest.ToolClose,
             -> authorizations.decideStart(decoded.credential)
             is ServiceRequest.RunConfigurationQuery ->
                 authorizations.decide(decoded.credential, request.runId)

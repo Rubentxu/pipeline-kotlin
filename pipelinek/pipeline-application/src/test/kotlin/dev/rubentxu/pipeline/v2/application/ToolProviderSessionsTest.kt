@@ -73,11 +73,11 @@ class ToolProviderSessionsTest {
         owner: String = OWNER,
         provider: String = PROVIDER,
         execution: String = EXECUTION,
-        attempt: Long = 1L,
+        acquisitionOrdinal: Long = 1L,
         key: String = "key-1",
         requirement: ToolRequirement = requirement(),
     ): CompletableFuture<ToolResolution> = CompletableFuture.supplyAsync {
-        sessions.acquire(owner, provider, execution, attempt, key, requirement)
+        sessions.acquire(owner, provider, execution, acquisitionOrdinal, key, requirement)
     }
 
     private fun asked(sessionId: String, owner: String = OWNER): ToolPollOutcome.Acquire {
@@ -97,7 +97,7 @@ class ToolProviderSessionsTest {
 
         val asked = asked(registered.sessionId)
         assertEquals(EXECUTION, asked.correlationId)
-        assertEquals(1L, asked.attempt)
+        assertEquals(1L, asked.acquisitionOrdinal)
         assertEquals("key-1", asked.idempotencyKey)
         assertEquals(requirement(), asked.requirement)
 
@@ -197,7 +197,7 @@ class ToolProviderSessionsTest {
     }
 
     @Test
-    fun `an ask nobody answers times out and a late answer is refused as unknown`() {
+    fun `an ask nobody answers times out and a late answer is refused as expired`() {
         // A lease longer than the ask deadline, as a polling controller keeps it: the ask
         // times out while its session is still alive to be answered late.
         val local = ToolProviderSessions(
@@ -229,9 +229,25 @@ class ToolProviderSessionsTest {
         )
         val late = local.answer(OWNER, registered.sessionId, askedRequest, true, "rev-7", descriptor(), null)
         assertEquals(
-            "request-unknown",
+            "request-expired",
             assertInstanceOf(ProviderSessionOutcome.Refused::class.java, late).reason,
-            "an answer after the deadline decides nothing",
+            "an answer after the deadline decides nothing, and says it expired",
+        )
+        assertEquals(
+            "request-expired",
+            assertInstanceOf(
+                ToolRenewOutcome.Refused::class.java,
+                local.renew(OWNER, registered.sessionId, askedRequest, 20_000L),
+            ).reason,
+            "an expired ask cannot be renewed back to life",
+        )
+        assertEquals(
+            "request-unknown",
+            assertInstanceOf(
+                ToolRenewOutcome.Refused::class.java,
+                local.renew(OWNER, registered.sessionId, "request-never-existed", 20_000L),
+            ).reason,
+            "an id that never existed earns the unknown word, not the expired one",
         )
     }
 
@@ -320,7 +336,7 @@ class ToolProviderSessionsTest {
         val heldAsked = asked(registered.sessionId)
         sessions.answer(OWNER, registered.sessionId, heldAsked.requestId, true, "rev-7", descriptor(), null)
         held.get(10, TimeUnit.SECONDS)
-        val waiting = asking(attempt = 2L, key = "key-waiting")
+        val waiting = asking(acquisitionOrdinal = 2L, key = "key-waiting")
         asked(registered.sessionId)
 
         sessions.releaseRun(OWNER, EXECUTION)
@@ -379,6 +395,179 @@ class ToolProviderSessionsTest {
         )
         now += ToolProviderLimits().maxPollMillis + 1L
         assertEquals(ToolPollOutcome.Idle, first.get(10, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `a poll communicates the relative budget that remains of the slice and of the whole ask`() {
+        val registered = registered()
+        val future = asking(key = "key-budget")
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (sessions.pendingAsks() == 0 && System.nanoTime() < deadline) {
+            Thread.sleep(5L)
+        }
+        assertEquals(1, sessions.pendingAsks())
+
+        now += 5_000L
+        val asked = assertInstanceOf(ToolPollOutcome.Acquire::class.java, sessions.poll(OWNER, registered.sessionId, 0L))
+
+        assertEquals(15_000L, asked.budgetMillis, "five seconds of the first slice are already spent")
+        assertEquals(
+            ToolProviderLimits().maxAskMillis - 5_000L,
+            asked.totalBudgetMillis,
+            "the whole ask keeps the rest of its bound",
+        )
+        assertEquals(1L, asked.acquisitionOrdinal)
+
+        sessions.answer(OWNER, registered.sessionId, asked.requestId, false, null, null, ServiceToolDenial.NotInstalled)
+        future.get(10, TimeUnit.SECONDS)
+    }
+
+    @Test
+    fun `a provider renewing its slice answers long after the first slice would have expired`() {
+        val local = ToolProviderSessions(
+            clock = { now },
+            limits = ToolProviderLimits(leaseMillis = 600_000L, askDeadlineMillis = 20_000L),
+        )
+        val registered = assertInstanceOf(
+            ProviderRegistrationOutcome.Registered::class.java,
+            local.register(OWNER, PROVIDER),
+        )
+        val future = CompletableFuture.supplyAsync {
+            local.acquire(OWNER, PROVIDER, EXECUTION, 1L, "key-slow-install", requirement())
+        }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        var asked: ToolPollOutcome.Acquire? = null
+        while (asked == null && System.nanoTime() < deadline) {
+            val outcome = local.poll(OWNER, registered.sessionId, 0L)
+            if (outcome is ToolPollOutcome.Acquire) asked = outcome else Thread.sleep(5L)
+        }
+        val askedRequest = checkNotNull(asked).requestId
+
+        var elapsed = 0L
+        while (elapsed < 300_000L) {
+            now += 15_000L
+            elapsed += 15_000L
+            val renewed = assertInstanceOf(
+                ToolRenewOutcome.Renewed::class.java,
+                local.renew(OWNER, registered.sessionId, askedRequest, 20_000L),
+                "the renewal at ${elapsed}ms of virtual time",
+            )
+            assertEquals(20_000L, renewed.budgetMillis)
+            assertEquals(ToolProviderLimits().maxAskMillis - elapsed, renewed.totalBudgetMillis)
+        }
+
+        val outcome = local.answer(OWNER, registered.sessionId, askedRequest, true, "rev-7", descriptor(), null)
+        assertInstanceOf(ProviderSessionOutcome.Accepted::class.java, outcome)
+        assertInstanceOf(ToolResolution.Granted::class.java, future.get(10, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `renewals are bounded by the deadline of the run and then refused as spent`() {
+        val local = ToolProviderSessions(
+            clock = { now },
+            limits = ToolProviderLimits(leaseMillis = 60_000L, askDeadlineMillis = 20_000L),
+        )
+        val registered = assertInstanceOf(
+            ProviderRegistrationOutcome.Registered::class.java,
+            local.register(OWNER, PROVIDER),
+        )
+        val runDeadline = now + 50_000L
+        val future = CompletableFuture.supplyAsync {
+            local.acquire(OWNER, PROVIDER, EXECUTION, 1L, "key-run-bound", requirement(), runDeadline)
+        }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        var asked: ToolPollOutcome.Acquire? = null
+        while (asked == null && System.nanoTime() < deadline) {
+            val outcome = local.poll(OWNER, registered.sessionId, 0L)
+            if (outcome is ToolPollOutcome.Acquire) asked = outcome else Thread.sleep(5L)
+        }
+        val askedRequest = checkNotNull(asked)
+        assertEquals(50_000L, askedRequest.totalBudgetMillis, "the run bounds the whole ask from the first poll")
+
+        now += 15_000L
+        var renewed = assertInstanceOf(
+            ToolRenewOutcome.Renewed::class.java,
+            local.renew(OWNER, registered.sessionId, askedRequest.requestId, 20_000L),
+        )
+        assertEquals(20_000L, renewed.budgetMillis)
+        assertEquals(35_000L, renewed.totalBudgetMillis)
+
+        now += 15_000L
+        renewed = assertInstanceOf(
+            ToolRenewOutcome.Renewed::class.java,
+            local.renew(OWNER, registered.sessionId, askedRequest.requestId, 20_000L),
+        )
+        assertEquals(20_000L, renewed.budgetMillis)
+        assertEquals(20_000L, renewed.totalBudgetMillis, "the renewed slice ends exactly at the deadline of the run")
+
+        now += 15_000L
+        assertEquals(
+            "acquire-budget-exhausted",
+            assertInstanceOf(
+                ToolRenewOutcome.Refused::class.java,
+                local.renew(OWNER, registered.sessionId, askedRequest.requestId, 20_000L),
+            ).reason,
+            "no renewal grants time past the run",
+        )
+
+        now += 6_000L
+        val resolution = assertInstanceOf(ToolResolution.Refused::class.java, future.get(10, TimeUnit.SECONDS))
+        assertEquals(ToolRefusal.Unavailable("provider-timeout"), resolution.refusal)
+    }
+
+    @Test
+    fun `a renewal after the run ended is refused as unknown and the ask fails as run ended`() {
+        val registered = registered()
+        val future = asking(key = "key-cancelled")
+        val asked = asked(registered.sessionId)
+
+        sessions.releaseRun(OWNER, EXECUTION)
+
+        val resolution = assertInstanceOf(ToolResolution.Refused::class.java, future.get(10, TimeUnit.SECONDS))
+        assertEquals(ToolRefusal.Unavailable("run-ended"), resolution.refusal)
+        assertEquals(
+            "request-unknown",
+            assertInstanceOf(
+                ToolRenewOutcome.Refused::class.java,
+                sessions.renew(OWNER, registered.sessionId, asked.requestId, 20_000L),
+            ).reason,
+            "a cancelled ask did not expire, so it is not refused as expired",
+        )
+    }
+
+    @Test
+    fun `two acquisitions of one run carry ordinals one and two under one correlation`() {
+        val registered = registered()
+        val first = asking(key = "key-first")
+        val firstAsked = asked(registered.sessionId)
+        sessions.answer(
+            OWNER, registered.sessionId, firstAsked.requestId, false, null, null, ServiceToolDenial.NotInstalled,
+        )
+        first.get(10, TimeUnit.SECONDS)
+
+        val second = asking(acquisitionOrdinal = 2L, key = "key-second")
+        val secondAsked = asked(registered.sessionId)
+
+        assertEquals(EXECUTION, firstAsked.correlationId)
+        assertEquals(EXECUTION, secondAsked.correlationId)
+        assertEquals(1L, firstAsked.acquisitionOrdinal)
+        assertEquals(
+            2L,
+            secondAsked.acquisitionOrdinal,
+            "the ordinal counts acquisitions of the run, so it moves while the execution does not",
+        )
+
+        sessions.answer(OWNER, registered.sessionId, secondAsked.requestId, true, "rev-7", descriptor(), null)
+        assertInstanceOf(ToolResolution.Granted::class.java, second.get(10, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `a longest ask shorter than one slice is refused`() {
+        val failure = runCatching {
+            ToolProviderLimits(askDeadlineMillis = 20_000L, maxAskMillis = 10_000L)
+        }
+
+        assertTrue(failure.exceptionOrNull() is IllegalArgumentException)
     }
 
     private companion object {

@@ -18,16 +18,24 @@ internal sealed interface ToolPollOutcome {
     /**
      * A run asks for the tool [requirement]; the provider answers with [requestId].
      *
-     * It names the run ([correlationId]) and the acquisition ordinal ([attempt]) so the
-     * controller can show its operator which execution is asking, and it carries the
-     * [idempotencyKey] the run repeats when it asks again after a lost answer.
+     * It names the run ([correlationId]) and the ordinal of this acquisition within that run
+     * ([acquisitionOrdinal]) so the controller can show its operator which execution is asking,
+     * and it carries the [idempotencyKey] the run repeats when it asks again after a lost answer.
+     * The ordinal counts acquisitions, not executions: a run that acquires twice carries 1 and
+     * then 2 under the same correlation.
+     *
+     * [budgetMillis] is the time left of the current slice before the ask expires, and
+     * [totalBudgetMillis] the time left until the ask can no longer be renewed. Both are
+     * relative to the moment of this poll, so no clock has to agree with this service's.
      */
     data class Acquire(
         val requestId: String,
         val correlationId: String,
-        val attempt: Long,
+        val acquisitionOrdinal: Long,
         val idempotencyKey: String,
         val requirement: ToolRequirement,
+        val budgetMillis: Long,
+        val totalBudgetMillis: Long,
     ) : ToolPollOutcome
 
     /** A run released the acquisition [idempotencyKey] of the tool [name] version [version]. */
@@ -43,6 +51,16 @@ internal sealed interface ToolPollOutcome {
 
     /** The poll was refused: the session is not one this owner holds. */
     data class Refused(val reason: String, val detail: String) : ToolPollOutcome
+}
+
+/** What renewing the budget of a tool acquisition came to. */
+internal sealed interface ToolRenewOutcome {
+
+    /** The ask lives on: [budgetMillis] remain of the slice, [totalBudgetMillis] of the whole ask. */
+    data class Renewed(val budgetMillis: Long, val totalBudgetMillis: Long) : ToolRenewOutcome
+
+    /** The ask was not renewed, for the named reason: it is unknown, spent or already expired. */
+    data class Refused(val reason: String, val detail: String) : ToolRenewOutcome
 }
 
 /** What asking a connected provider for a tool release came to. */
@@ -63,10 +81,13 @@ internal sealed interface ToolResolution {
 internal interface ToolAsker {
     /**
      * Asks the provider [provider] that [owner] registered for a release satisfying
-     * [requirement], on behalf of the run [execution] at acquisition ordinal [attempt].
+     * [requirement], on behalf of the run [execution] at acquisition ordinal [acquisitionOrdinal].
      *
      * [idempotencyKey] makes a repeated ask the same ask: it returns the outcome the first ask
      * already decided, without handing the question to the provider a second time.
+     *
+     * [runDeadlineAtMillis] bounds every renewal of this ask when the caller knows the deadline
+     * of the run; null leaves the bound to the limits of the sessions alone.
      *
      * Blocks the caller until the provider answers, the session is gone or the deadline of the
      * limits passes. It never throws and it never falls back to another provider.
@@ -75,9 +96,10 @@ internal interface ToolAsker {
         owner: String,
         provider: String,
         execution: String,
-        attempt: Long,
+        acquisitionOrdinal: Long,
         idempotencyKey: String,
         requirement: ToolRequirement,
+        runDeadlineAtMillis: Long? = null,
     ): ToolResolution
 
     /** Releases the acquisition [idempotencyKey] of the run [execution] under [provider]. */
@@ -100,6 +122,12 @@ internal interface ToolAsker {
  * before it answers, and shorter than any deadline a run sets for itself: the run must hear the
  * refusal from here before it gives up waiting.
  *
+ * An ask deadline is one slice, not the life of an ask: a provider that is still working renews
+ * the slice instead of racing it. `maxAskMillis` bounds the whole life of one ask across every
+ * renewal, and the deadline of the run bounds it tighter when the caller knows it. Fifteen
+ * minutes leaves room for an installation that takes minutes while a provider that went quiet
+ * mid-installation still stops being waited on.
+ *
  * `maxSessions` is 4 for the same reason the other providers keep 4: every session may keep one
  * poll waiting and a waiting poll holds a thread of the pool that answers every other question.
  */
@@ -110,6 +138,7 @@ internal data class ToolProviderLimits(
     val maxSessions: Int = 4,
     val maxPendingPerSession: Int = 4,
     val maxAcquisitionsPerSession: Int = 16,
+    val maxAskMillis: Long = 900_000L,
 ) {
     init {
         require(maxPollMillis > 0L) { "the longest poll must be positive" }
@@ -118,6 +147,7 @@ internal data class ToolProviderLimits(
         require(maxSessions > 0) { "at least one session must be allowed" }
         require(maxPendingPerSession > 0) { "at least one pending ask must be allowed per session" }
         require(maxAcquisitionsPerSession > 0) { "at least one held acquisition must be allowed" }
+        require(maxAskMillis >= askDeadlineMillis) { "the longest ask must hold at least one slice" }
     }
 }
 
@@ -153,6 +183,13 @@ internal data class ToolProviderLimits(
  *  - A release is queued to the session the acquisition was asked of, and an ask of a run that
  *    ended fails instead of waiting for a controller nobody is watching. A stale answer —
  *    after the deadline, after the release, from another session— is refused as unknown.
+ *  - An ask that expires unrenewed fails its run as `provider-timeout`, and remembering its
+ *    request id for a while lets a late answer or renewal be refused as `request-expired`
+ *    instead of the same word an id that never existed earns.
+ *  - A provider that is still working renews the slice of its ask. A renewal never grants more
+ *    than one slice and never passes the bound of the whole ask, which the deadline of the run
+ *    may tighten; the poll that hands the ask over and every renewal answer with the relative
+ *    budget that remains, so the provider decides with the same numbers the service enforces.
  *
  * Time comes from the injected [clock]; waiting threads wake in short slices and compare it.
  */
@@ -183,18 +220,31 @@ internal class ToolProviderSessions(
         val pendingByKey = LinkedHashMap<String, Pending>()
         val completedByKey = LinkedHashMap<String, Completed>()
 
+        /** Request ids that expired unrenewed, oldest first, so a late answer is told apart. */
+        val expiredRequestIds = LinkedHashSet<String>()
+
         /** Whether a poll of this session is inside its wait. */
         var polling = false
+
+        /** Remembers [requestId] as expired, forgetting the oldest memory past the bound. */
+        fun noteExpired(requestId: String) {
+            expiredRequestIds.add(requestId)
+            while (expiredRequestIds.size > MAX_EXPIRED_REMEMBERED) {
+                expiredRequestIds.remove(expiredRequestIds.first())
+            }
+        }
     }
 
     private class Pending(
         val id: String,
         val session: Session,
         val execution: String,
-        val attempt: Long,
+        val acquisitionOrdinal: Long,
         val idempotencyKey: String,
         val requirement: ToolRequirement,
-        val deadline: Long,
+        /** The moment the current slice ends; a renewal moves it, never past [overallDeadlineMillis]. */
+        var deadline: Long,
+        val overallDeadlineMillis: Long,
     ) {
         var asked = false
         var outcome: ToolResolution? = null
@@ -262,12 +312,15 @@ internal class ToolProviderSessions(
                     when (val next = session.queued.removeFirstOrNull()) {
                         is QueueItem.AcquireItem -> {
                             next.pending.asked = true
+                            val at = clock()
                             return ToolPollOutcome.Acquire(
                                 next.pending.id,
                                 next.pending.execution,
-                                next.pending.attempt,
+                                next.pending.acquisitionOrdinal,
                                 next.pending.idempotencyKey,
                                 next.pending.requirement,
+                                (next.pending.deadline - at).coerceAtLeast(0L),
+                                (next.pending.overallDeadlineMillis - at).coerceAtLeast(0L),
                             )
                         }
 
@@ -311,7 +364,16 @@ internal class ToolProviderSessions(
             session.lastSeen = clock()
             val pending = pendingById[requestId]
             if (pending == null || pending.session !== session || !pending.asked) {
-                return ProviderSessionOutcome.Refused("request-unknown", "no request of this session waits for that answer")
+                return if (pending == null && requestId in session.expiredRequestIds) {
+                    // An expired ask is told apart from one that never existed: the provider
+                    // installed in good faith and must hear that its answer arrived too late.
+                    ProviderSessionOutcome.Refused(
+                        "request-expired",
+                        "the request expired before it was answered; a new ask is needed",
+                    )
+                } else {
+                    ProviderSessionOutcome.Refused("request-unknown", "no request of this session waits for that answer")
+                }
             }
             if (!granted) {
                 val refusal = denialRefusal(pending.requirement, denial)
@@ -332,6 +394,55 @@ internal class ToolProviderSessions(
         }
     }
 
+    /**
+     * Renews the budget of the request [requestId] by up to [extendMillis], capped to one slice.
+     *
+     * A renewal is granted only to a request this session was handed and has not answered, and
+     * it never moves the deadline past the bound of the whole ask: the tighter of the run
+     * deadline the ask was opened with and the longest ask of the limits. At that bound a
+     * renewal is refused as spent instead of granting time that does not exist.
+     */
+    fun renew(owner: String, sessionId: String, requestId: String, extendMillis: Long): ToolRenewOutcome {
+        lock.withLock {
+            sweep()
+            val session = ownedSession(owner, sessionId)
+                ?: return ToolRenewOutcome.Refused(
+                    "provider-session-unknown",
+                    "no such session for this credential",
+                )
+            session.lastSeen = clock()
+            val pending = pendingById[requestId]
+            if (pending == null || pending.session !== session || !pending.asked) {
+                return if (pending == null && requestId in session.expiredRequestIds) {
+                    ToolRenewOutcome.Refused(
+                        "request-expired",
+                        "the request already expired; it cannot be renewed",
+                    )
+                } else {
+                    ToolRenewOutcome.Refused("request-unknown", "no request of this session waits for a renewal")
+                }
+            }
+            val slice = if (extendMillis > 0L) {
+                minOf(extendMillis, limits.askDeadlineMillis)
+            } else {
+                limits.askDeadlineMillis
+            }
+            val now = clock()
+            val renewedUntil = minOf(now + slice, pending.overallDeadlineMillis)
+            if (renewedUntil <= pending.deadline) {
+                return ToolRenewOutcome.Refused(
+                    "acquire-budget-exhausted",
+                    "the time available for this acquisition is spent",
+                )
+            }
+            pending.deadline = renewedUntil
+            return ToolRenewOutcome.Renewed(
+                renewedUntil - now,
+                pending.overallDeadlineMillis - now,
+            )
+        }
+    }
+
     /** Closes the session; every ask waiting on it fails as gone. */
     fun close(owner: String, sessionId: String): ProviderSessionOutcome {
         lock.withLock {
@@ -347,9 +458,10 @@ internal class ToolProviderSessions(
         owner: String,
         provider: String,
         execution: String,
-        attempt: Long,
+        acquisitionOrdinal: Long,
         idempotencyKey: String,
         requirement: ToolRequirement,
+        runDeadlineAtMillis: Long?,
     ): ToolResolution {
         lock.withLock {
             sweep()
@@ -374,14 +486,21 @@ internal class ToolProviderSessions(
             ) {
                 return ToolResolution.Refused(ToolRefusal.Unavailable("provider-busy"))
             }
+            val now = clock()
+            // The bound of the whole ask is the tighter of the run deadline and the longest ask.
+            val overallDeadline = minOf(runDeadlineAtMillis ?: Long.MAX_VALUE, now + limits.maxAskMillis)
+            if (overallDeadline <= now) {
+                return ToolResolution.Refused(ToolRefusal.Unavailable("acquire-budget-exhausted"))
+            }
             val pending = Pending(
                 UUID.randomUUID().toString(),
                 session,
                 execution,
-                attempt,
+                acquisitionOrdinal,
                 idempotencyKey,
                 requirement,
-                clock() + limits.askDeadlineMillis,
+                minOf(now + limits.askDeadlineMillis, overallDeadline),
+                overallDeadline,
             )
             pendingById[pending.id] = pending
             session.pendingByKey[idempotencyKey] = pending
@@ -499,8 +618,9 @@ internal class ToolProviderSessions(
     private fun ownedSession(owner: String, sessionId: String): Session? =
         sessionsById[sessionId]?.takeIf { it.owner == owner }
 
-    private fun complete(pending: Pending, outcome: ToolResolution) {
+    private fun complete(pending: Pending, outcome: ToolResolution, expired: Boolean = false) {
         if (pending.outcome != null) return
+        if (expired) pending.session.noteExpired(pending.id)
         pending.outcome = outcome
         pendingById.remove(pending.id)
         pending.session.pendingByKey.remove(pending.idempotencyKey)
@@ -533,7 +653,7 @@ internal class ToolProviderSessions(
             drop(session)
         }
         for (pending in pendingById.values.filter { now >= it.deadline }) {
-            complete(pending, ToolResolution.Refused(ToolRefusal.Unavailable("provider-timeout")))
+            complete(pending, ToolResolution.Refused(ToolRefusal.Unavailable("provider-timeout")), expired = true)
         }
     }
 
@@ -628,5 +748,8 @@ internal class ToolProviderSessions(
     private companion object {
         const val SLICE_MILLIS = 25L
         const val MAX_REVISION_LENGTH = 64
+
+        /** How many expired request ids a session remembers so a late answer is told apart. */
+        const val MAX_EXPIRED_REMEMBERED = 16
     }
 }

@@ -96,7 +96,7 @@ internal class RunToolBroker(
     }
 
     private fun acquire(request: ToolBrokerWire.Request.Acquire): String =
-        when (val resolution = port.acquire(request.requirement, request.idempotencyKey, request.attempt)) {
+        when (val resolution = port.acquire(request.requirement, request.idempotencyKey, request.acquisitionOrdinal)) {
             is ToolResolution.Granted -> ToolBrokerWire.encodeGranted(resolution.revision, resolution.materialization)
             is ToolResolution.Refused -> ToolBrokerWire.encodeRefused(resolution.refusal)
         }

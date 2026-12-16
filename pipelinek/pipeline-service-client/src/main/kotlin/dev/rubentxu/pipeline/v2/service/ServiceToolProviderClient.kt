@@ -59,25 +59,58 @@ fun ServiceClient.registerToolProvider(provider: String): ServiceAnswer<ServiceP
  * The service caps the wait with its own limit, and the call renews the lease of the session.
  * A client that polls less often than the lease lets the session lapse, and a run that was
  * waiting for it is refused the tool: there is no fallback to the local installations.
+ *
+ * An acquisition the service hands over may carry the relative budget of the ask: the time
+ * left of its slice and the time until it can no longer be renewed. A service that
+ * communicates none hands the ask over exactly as it always did, and the acquisition then
+ * carries no budget: renewing it is impossible and its silent deadline still applies.
  */
 fun ServiceClient.pollToolProvider(sessionId: String, waitMillis: Long): ServiceAnswer<ServiceToolPoll> =
     narrowAnswer(ask(ServiceRequest.ToolPoll(schema, sessionId, waitMillis))) { result ->
         when (result.toolText("state")) {
             "idle" -> ServiceAnswer.Answered(ServiceToolPoll.Idle)
-            "asked" -> ServiceAnswer.Answered(
-                ServiceToolPoll.Acquire(
-                    requestId = result.toolText("requestId")
-                        ?: return@narrowAnswer ServiceAnswer.Unreadable("no requestId"),
-                    correlationId = result.toolText("correlationId")
-                        ?: return@narrowAnswer ServiceAnswer.Unreadable("no correlationId"),
-                    attempt = result.toolLong("attempt")
-                        ?: return@narrowAnswer ServiceAnswer.Unreadable("no attempt"),
-                    idempotencyKey = result.toolText("idempotencyKey")
-                        ?: return@narrowAnswer ServiceAnswer.Unreadable("no idempotencyKey"),
-                    requirement = toolRequirementOf(result["requirement"] as? JsonObject)
-                        ?: return@narrowAnswer ServiceAnswer.Unreadable("no requirement"),
-                ),
-            )
+            "asked" -> {
+                val attempt = result.toolLong("attempt")
+                    ?: return@narrowAnswer ServiceAnswer.Unreadable("no attempt")
+                // The ordinal travels under its own name beside the older word; a line that
+                // names two numbers names one ask, so a disagreement is unreadable.
+                val ordinal = if ("acquisitionOrdinal" in result) {
+                    result.toolCount("acquisitionOrdinal")
+                        ?: return@narrowAnswer ServiceAnswer.Unreadable("no acquisitionOrdinal")
+                } else {
+                    attempt
+                }
+                if (ordinal != attempt) {
+                    return@narrowAnswer ServiceAnswer.Unreadable("acquisitionOrdinal disagrees with attempt")
+                }
+                val budgetMillis = if ("budgetMillis" in result) {
+                    result.toolCount("budgetMillis")?.takeIf { it >= 0L }
+                        ?: return@narrowAnswer ServiceAnswer.Unreadable("no budgetMillis")
+                } else {
+                    null
+                }
+                val totalBudgetMillis = if ("totalBudgetMillis" in result) {
+                    result.toolCount("totalBudgetMillis")?.takeIf { it >= 0L }
+                        ?: return@narrowAnswer ServiceAnswer.Unreadable("no totalBudgetMillis")
+                } else {
+                    null
+                }
+                ServiceAnswer.Answered(
+                    ServiceToolPoll.Acquire(
+                        requestId = result.toolText("requestId")
+                            ?: return@narrowAnswer ServiceAnswer.Unreadable("no requestId"),
+                        correlationId = result.toolText("correlationId")
+                            ?: return@narrowAnswer ServiceAnswer.Unreadable("no correlationId"),
+                        attempt = attempt,
+                        idempotencyKey = result.toolText("idempotencyKey")
+                            ?: return@narrowAnswer ServiceAnswer.Unreadable("no idempotencyKey"),
+                        requirement = toolRequirementOf(result["requirement"] as? JsonObject)
+                            ?: return@narrowAnswer ServiceAnswer.Unreadable("no requirement"),
+                        budgetMillis = budgetMillis,
+                        totalBudgetMillis = totalBudgetMillis,
+                    ),
+                )
+            }
             "released" -> ServiceAnswer.Answered(
                 ServiceToolPoll.Release(
                     idempotencyKey = result.toolText("idempotencyKey")
@@ -161,6 +194,60 @@ fun ServiceClient.denyTool(
     )
 
 /**
+ * Renews the budget of the acquisition [requestId] of the session [sessionId] by up to
+ * [extendMillis].
+ *
+ * A provider that is still working —installing, typically— renews instead of racing the
+ * slice the poll communicated. Zero asks for the slice the service grants by default. The
+ * answer carries the relative budget that remains; a service caps the slice to its own limit
+ * and to the bound of the whole ask, which the deadline of the run may tighten, and refuses a
+ * renewal that finds the budget spent instead of granting time that does not exist.
+ *
+ * ## What is refused
+ *
+ * A request that already expired or was already answered is refused by name, told apart from
+ * one that never existed. A service that does not serve renewals refuses the operation as
+ * unknown, and this client names that combination instead: the budget has no support there,
+ * and a client that needs the time for a long installation must learn it before it starts
+ * working, not when its answer arrives after a deadline nobody communicated.
+ */
+fun ServiceClient.renewToolAcquire(
+    sessionId: String,
+    requestId: String,
+    extendMillis: Long = 0L,
+): ServiceAnswer<ServiceAcquireRenewal> {
+    if (extendMillis < 0L) {
+        return ServiceAnswer.Unreadable("extendMillis is negative")
+    }
+    val answer = narrowAnswer(
+        ask(ServiceRequest.ToolRenew(schema, sessionId, requestId, extendMillis)),
+    ) { result ->
+        val echoed = result.toolText("sessionId")
+            ?: return@narrowAnswer ServiceAnswer.Unreadable("no sessionId")
+        if (result.toolText("outcome") != "renewed") {
+            return@narrowAnswer ServiceAnswer.Unreadable("no outcome")
+        }
+        val budgetMillis = result.toolCount("budgetMillis")?.takeIf { it >= 0L }
+            ?: return@narrowAnswer ServiceAnswer.Unreadable("no budgetMillis")
+        val totalBudgetMillis = result.toolCount("totalBudgetMillis")?.takeIf { it >= 0L }
+            ?: return@narrowAnswer ServiceAnswer.Unreadable("no totalBudgetMillis")
+        ServiceAnswer.Answered(ServiceAcquireRenewal(echoed, budgetMillis, totalBudgetMillis))
+    }
+    // An unknown operation is the whole answer a service without renewals can give; naming the
+    // missing support is more useful than forwarding the generic word.
+    return if (answer is ServiceAnswer.Refused && answer.refusal == ServiceRefusal.UnknownOp) {
+        ServiceAnswer.Refused(
+            ServiceRefusal.ToolProviderRefused(
+                "acquire-budget-not-supported",
+                "this service does not serve tool acquire renewals",
+            ),
+        )
+    } else {
+        answer
+    }
+}
+
+/**
  * Closes the tool session [sessionId] instead of letting its lease lapse.
  *
  * A run that is waiting for the session is refused the tool at once, with the reason that
@@ -207,3 +294,7 @@ private fun JsonObject.toolNumber(key: String): Long? = toolText(key)?.toLongOrN
 /** The long [key] holds, or null when it does not hold one. */
 private fun JsonObject.toolLong(key: String): Long? =
     this[key]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+
+/** The count [key] holds as a number, or null when it holds anything else. */
+private fun JsonObject.toolCount(key: String): Long? =
+    (this[key] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toLongOrNull()

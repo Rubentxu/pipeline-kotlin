@@ -44,7 +44,31 @@ class ToolBrokerWireTest {
         assertEquals(TOKEN, acquire.token)
         assertEquals("ask-1", acquire.idempotencyKey)
         assertEquals(3L, acquire.attempt)
+        assertEquals(3L, acquire.acquisitionOrdinal, "the ordinal under its own name")
         assertEquals(requirement(), acquire.requirement)
+        assertTrue(line.contains("\"acquisitionOrdinal\":3"), line)
+    }
+
+    @Test
+    fun `an acquire line written before the ordinal had its own name is read as it was written`() {
+        val line = """{"schema":"${ToolBrokerWire.SCHEMA}","token":"$TOKEN","op":"acquire",""" +
+            """"idempotencyKey":"ask-1","attempt":3,"requirement":{"name":"probe","version":"1","digest":"sha256:probe-1"}}"""
+
+        val reading = ToolBrokerWire.decodeRequest(line)
+
+        val read = assertInstanceOf(ToolBrokerWire.RequestReading.Read::class.java, reading)
+        val acquire = assertInstanceOf(ToolBrokerWire.Request.Acquire::class.java, read.request)
+        assertEquals(3L, acquire.attempt)
+        assertEquals(3L, acquire.acquisitionOrdinal)
+    }
+
+    @Test
+    fun `an acquire line whose two ordinal words disagree is not a request`() {
+        val line = """{"schema":"${ToolBrokerWire.SCHEMA}","token":"$TOKEN","op":"acquire",""" +
+            """"idempotencyKey":"ask-1","attempt":3,"acquisitionOrdinal":4,""" +
+            """"requirement":{"name":"probe","version":"1","digest":"sha256:probe-1"}}"""
+
+        assertEquals(ToolBrokerWire.RequestReading.Unreadable, ToolBrokerWire.decodeRequest(line))
     }
 
     @Test

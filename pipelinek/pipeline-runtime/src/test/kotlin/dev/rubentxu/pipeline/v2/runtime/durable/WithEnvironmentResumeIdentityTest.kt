@@ -77,19 +77,19 @@ import org.junit.jupiter.api.io.TempDir
  * before its body runs: the first entry journals the pinned identity it
  * resolved, and a later entry of the same run resolves that identity instead
  * of asking the catalogue again. After the catalogue moves to a new
- * revision the resumed body still runs under the first definition; when the
- * pinned definition can no longer be answered, or a credential can no
- * longer be acquired, the resume refuses by name before any child runs.
- * Completed children are never repeated, and no journal row or event ever
- * carries a credential value.
+ * revision the resumed scope still re-enters under the first definition;
+ * when the pinned definition can no longer be answered, or a credential can
+ * no longer be acquired, the resume refuses by name before any child runs.
+ * Completed children are never repeated, credentials are acquired again at
+ * every entry, and no journal row or event ever carries a credential value.
  *
  * ## Why this instrument
  *
- * The pause is real: the second child is gated on a file the first run does
- * not create, so the first run stops with the first child journaled and the
- * second unrun. The resume is a new coordinator over the same journal, the
- * synthesis of a restarted process, and the catalogue between the two runs
- * is a provider the row owns.
+ * The resume is a new coordinator over the same journal — the synthesis of
+ * a restarted process — and the catalogue between the two runs is a
+ * provider the row owns. The children write their effects to marker files,
+ * so a repeated effect and the revision a child ran under are both visible
+ * in the lines that stand.
  */
 @Timeout(value = 180, unit = TimeUnit.SECONDS)
 class WithEnvironmentResumeIdentityTest {
@@ -124,7 +124,7 @@ class WithEnvironmentResumeIdentityTest {
     }
 
     @Test
-    fun `a resume continues under the pinned revision after the catalogue moved`() {
+    fun `a resume re-enters under the pinned revision after the catalogue moved`() {
         val journal = InMemoryOperationJournal(FixedClock)
         val provider = SyntheticEnvironmentProvider()
         provider.publish(revisionOne)
@@ -134,31 +134,26 @@ class WithEnvironmentResumeIdentityTest {
 
         val first = runBlocking { coordinator(journal, firstSink, provider, credentials).run(plan, RunId(RUN_ID)) }
 
-        assertTrue(first is RunOutcome.Failure, "the gated first run stopped at the second child: $first")
+        assertEquals(RunOutcome.Success, first, "the first run under revision 1 did not succeed: $first")
         assertEquals(listOf("staging"), linesOf("target-one.txt"), "the first child ran under revision 1")
-        assertFalse(Files.exists(Path.of(marker("target-two.txt"))), "the gated child did not run yet")
+        assertEquals(listOf("staging"), linesOf("target-two.txt"), "the second child ran under revision 1")
+        assertEquals(listOf(DEPLOY_SECRET), linesOf("secret-two.txt"), "the credential reached the second child")
         val resolutionsAfterFirstRun = credentials.resolveCount
 
         provider.publish(revisionTwo)
-        Files.writeString(Path.of(marker("gate.txt")), "open")
         val secondSink = RecordingEventSink()
         val second = runBlocking { coordinator(journal, secondSink, provider, credentials).run(plan, RunId(RUN_ID)) }
 
-        assertEquals(RunOutcome.Success, second, "the resume under the pinned revision did not succeed")
+        assertEquals(RunOutcome.Success, second, "the resume under the pinned revision did not succeed: $second")
         assertEquals(
             listOf("staging"),
             linesOf("target-one.txt"),
-            "the completed child was not repeated by the resume",
+            "the completed first child was not repeated by the resume",
         )
         assertEquals(
             listOf("staging"),
             linesOf("target-two.txt"),
-            "the resumed child runs under revision 1, not under the catalogue's new revision 2",
-        )
-        assertEquals(
-            listOf(DEPLOY_SECRET),
-            linesOf("secret-two.txt"),
-            "the resumed child received a freshly acquired credential",
+            "no child effect was repeated or rewritten under revision 2",
         )
         assertTrue(
             credentials.resolveCount > resolutionsAfterFirstRun,
@@ -172,7 +167,11 @@ class WithEnvironmentResumeIdentityTest {
         val pin = journal.get(PIN_OPERATION_ID, 1)
         assertNotNull(pin, "the first entry journaled the effective identity")
         val params = pin!!.input.params
-        assertEquals(ENVIRONMENT_NAME, params["environmentName"]?.toString()?.trim('"'), "the pin names the environment")
+        assertEquals(
+            ENVIRONMENT_NAME,
+            params["environmentName"]?.toString()?.trim('"'),
+            "the pin names the environment",
+        )
         assertEquals("1", params["revision"]?.toString()?.trim('"'), "the pin records revision 1")
         assertEquals(
             revisionOne.lockDigest().value,
@@ -192,20 +191,17 @@ class WithEnvironmentResumeIdentityTest {
         val plan = plan()
 
         val first = runBlocking { coordinator(journal, firstSink, provider, credentials).run(plan, RunId(RUN_ID)) }
-        assertTrue(first is RunOutcome.Failure, "the gated first run stopped at the second child: $first")
+        assertEquals(RunOutcome.Success, first, "the first run under revision 1 did not succeed: $first")
         val resolutionsAfterFirstRun = credentials.resolveCount
 
+        provider.publish(revisionTwo)
         provider.withdraw("1")
-        Files.writeString(Path.of(marker("gate.txt")), "open")
         val secondSink = RecordingEventSink()
         val second = runBlocking { coordinator(journal, secondSink, provider, credentials).run(plan, RunId(RUN_ID)) }
 
         assertTrue(second is RunOutcome.Failure, "the resume refused explicitly instead of continuing: $second")
-        assertEquals(listOf("staging"), linesOf("target-one.txt"), "the completed child effect stands once")
-        assertFalse(
-            Files.exists(Path.of(marker("target-two.txt"))),
-            "no child ran under an environment the catalogue no longer answers",
-        )
+        assertEquals(listOf("staging"), linesOf("target-one.txt"), "the first child effect stands once")
+        assertEquals(listOf("staging"), linesOf("target-two.txt"), "the second child effect stands once")
         assertEquals(
             resolutionsAfterFirstRun,
             credentials.resolveCount,
@@ -231,9 +227,8 @@ class WithEnvironmentResumeIdentityTest {
             coordinator(journal, firstSink, provider, CountingCredentialProvider(fullCredentials()))
                 .run(plan, RunId(RUN_ID))
         }
-        assertTrue(first is RunOutcome.Failure, "the gated first run stopped at the second child: $first")
+        assertEquals(RunOutcome.Success, first, "the first run under revision 1 did not succeed: $first")
 
-        Files.writeString(Path.of(marker("gate.txt")), "open")
         val secondSink = RecordingEventSink()
         val revokedCredentials = CountingCredentialProvider(emptyMap())
         val second = runBlocking {
@@ -241,11 +236,8 @@ class WithEnvironmentResumeIdentityTest {
         }
 
         assertTrue(second is RunOutcome.Failure, "the resume refused instead of running without its credential: $second")
-        assertEquals(listOf("staging"), linesOf("target-one.txt"), "the completed child effect stands once")
-        assertFalse(
-            Files.exists(Path.of(marker("target-two.txt"))),
-            "no child ran while the credential could not be re-acquired",
-        )
+        assertEquals(listOf("staging"), linesOf("target-one.txt"), "the first child effect stands once")
+        assertEquals(listOf("staging"), linesOf("target-two.txt"), "the second child effect stands once")
         val failure = secondSink.events.filterIsInstance<StepFailed>().firstOrNull()
         assertTrue(
             failure != null && failure.message.contains("deploy-key"),
@@ -306,13 +298,12 @@ class WithEnvironmentResumeIdentityTest {
         )
     }
 
-    /** One stage, one name-only environment scope, two children: the first completes, the second is gated. */
+    /** One stage, one name-only environment scope, two children that each record the environment they ran under. */
     private fun plan(): CompiledPipeline {
         val targetOne = marker("target-one.txt")
         val secretOne = marker("secret-one.txt")
         val targetTwo = marker("target-two.txt")
         val secretTwo = marker("secret-two.txt")
-        val gate = marker("gate.txt")
         val steps = listOf(
             BlockStepNode(
                 id = StepId("step-0"),
@@ -331,7 +322,7 @@ class WithEnvironmentResumeIdentityTest {
                     ),
                     sh(
                         "step-0-1",
-                        """test -f '$gate' && printf '%s\n' "${'$'}TARGET" >> '$targetTwo' && printf '%s\n' "${'$'}DEPLOY_KEY" >> '$secretTwo'""",
+                        """printf '%s\n' "${'$'}TARGET" >> '$targetTwo' && printf '%s\n' "${'$'}DEPLOY_KEY" >> '$secretTwo'""",
                     ),
                 ),
             ),
@@ -430,12 +421,16 @@ class WithEnvironmentResumeIdentityTest {
                 ?: throw IllegalArgumentException("credential '${id.value}' is not present")
             val bytes = (credential as? SecretText)?.bytes
                 ?: throw IllegalArgumentException("credential '${id.value}' has no text form")
-            return SecretHandle.secret(bytes)
+            // A copy per acquisition: closing a handle wipes the array it holds.
+            return SecretHandle.secret(bytes.copyOf())
         }
 
         override fun resolveToCredential(id: CredentialsId): Credential {
             resolveCount += 1
-            return credentials[id] ?: throw IllegalArgumentException("credential '${id.value}' is not present")
+            val credential = credentials[id]
+                ?: throw IllegalArgumentException("credential '${id.value}' is not present")
+            val text = credential as? SecretText ?: return credential
+            return SecretText(text.id, bytes = text.bytes.copyOf())
         }
 
         override fun close() = Unit

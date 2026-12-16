@@ -53,7 +53,7 @@ internal class BodyDispatch(
     // ADMISION: the lease of the credentials is decided by its owner, and the body dispatch only
     // observes whether it was admitted. The port itself is not the dispatch's business.
     private val leaseAdmission: CredentialLeaseAdmission,
-    private val journal: OperationJournal,
+    journal: OperationJournal,
     private val eventSink: EventSink,
     private val clock: Clock,
     private val idGenerator: IdGenerator,
@@ -536,24 +536,12 @@ internal class BodyDispatch(
         spanScope: SpanScope,
         reentry: BodyChildDispatcher,
     ): StepOutcome {
-        // A resumed entry resolves the identity the first entry journaled, never the declared
-        // reference again: the catalogue may have moved, and the run must not move with it.
         val pinOperationId = environmentPinOperationId(runId, stageIndex, stepIndex, parentBodyPath)
         val recordedPin = invocationRecord.read(pinOperationId)
-        val effectiveReference = if (recordedPin == null) {
-            reference
-        } else {
-            pinnedReferenceOf(recordedPin, reference.name)
-                ?: return refuseEnvironmentActivation(
-                    block,
-                    runId,
-                    stageIndex,
-                    stepIndex,
-                    dev.rubentxu.pipeline.v2.domain.environment.EnvironmentRefusal.InvalidDefinition(
-                        "the journaled environment identity of '${reference.name}' cannot be read, " +
-                            "so this run cannot continue under a known environment",
-                    ),
-                )
+        val effectiveReference = when (val entry = environmentEntryHead(recordedPin, reference)) {
+            is EnvironmentEntryHead.Resolved -> entry.effectiveReference
+            is EnvironmentEntryHead.Unreadable ->
+                return refuseEnvironmentActivation(block, runId, stageIndex, stepIndex, entry.refusal)
         }
         val definition = when (val resolution = environmentProvider.resolve(effectiveReference)) {
             is dev.rubentxu.pipeline.v2.domain.environment.EnvironmentResolution.Resolved ->
@@ -570,12 +558,8 @@ internal class BodyDispatch(
             is dev.rubentxu.pipeline.v2.domain.environment.EnvironmentComposition.Refused ->
                 return refuseEnvironmentActivation(block, runId, stageIndex, stepIndex, preflight.reason)
         }
-        if (recordedPin == null) {
-            // The pin lands before any acquisition, so a crash after it resumes under the same
-            // identity and a crash before it ran no effect under any identity yet.
-            recordEnvironmentPin(pinOperationId, block, runId, definition.pinnedReference())?.let { refusal ->
-                return refuseEnvironmentActivation(block, runId, stageIndex, stepIndex, refusal)
-            }
+        ensureEnvironmentPin(recordedPin, pinOperationId, block, runId, definition)?.let { refusal ->
+            return refuseEnvironmentActivation(block, runId, stageIndex, stepIndex, refusal)
         }
         val handles = mutableListOf<dev.rubentxu.pipeline.v2.domain.tool.ToolHandle>()
         try {
@@ -737,6 +721,58 @@ internal class BodyDispatch(
         parentBodyPath: List<BlockSegment>,
     ): String = OpId(runId.value, stageIndex, stepIndex, bodyPath = parentBodyPath).format() +
         ENVIRONMENT_PIN_SUFFIX
+
+    /** The head of one environment entry: the reference it resolves under, or why it cannot. */
+    private sealed interface EnvironmentEntryHead {
+        data class Resolved(
+            val effectiveReference: dev.rubentxu.pipeline.v2.domain.environment.EnvironmentReference,
+        ) : EnvironmentEntryHead
+
+        data class Unreadable(
+            val refusal: dev.rubentxu.pipeline.v2.domain.environment.EnvironmentRefusal,
+        ) : EnvironmentEntryHead
+    }
+
+    /**
+     * The reference this entry resolves under.
+     *
+     * A resumed entry resolves the identity the first entry journaled, never the declared
+     * reference again: the catalogue may have moved, and the run must not move with it.
+     */
+    private fun environmentEntryHead(
+        recordedPin: DurableOperation?,
+        reference: dev.rubentxu.pipeline.v2.domain.environment.EnvironmentReference,
+    ): EnvironmentEntryHead =
+        if (recordedPin == null) {
+            EnvironmentEntryHead.Resolved(effectiveReference = reference)
+        } else {
+            pinnedReferenceOf(recordedPin, reference.name)?.let { EnvironmentEntryHead.Resolved(it) }
+                ?: EnvironmentEntryHead.Unreadable(
+                    dev.rubentxu.pipeline.v2.domain.environment.EnvironmentRefusal.InvalidDefinition(
+                        "the journaled environment identity of '${reference.name}' cannot be read, " +
+                            "so this run cannot continue under a known environment",
+                    ),
+                )
+        }
+
+    /**
+     * Journals the pin when this is the first entry, before anything is acquired.
+     *
+     * A crash after the row resumes under the same identity; a crash before it ran no effect
+     * under any identity yet.
+     */
+    private fun ensureEnvironmentPin(
+        recordedPin: DurableOperation?,
+        pinOperationId: String,
+        block: BlockStepNode,
+        runId: RunId,
+        definition: dev.rubentxu.pipeline.v2.domain.environment.ReusableEnvironment,
+    ): dev.rubentxu.pipeline.v2.domain.environment.EnvironmentRefusal? =
+        if (recordedPin != null) {
+            null
+        } else {
+            recordEnvironmentPin(pinOperationId, block, runId, definition.pinnedReference())
+        }
 
     /** The pinned reference a journal row records, or null when the row records none for [expectedName]. */
     private fun pinnedReferenceOf(

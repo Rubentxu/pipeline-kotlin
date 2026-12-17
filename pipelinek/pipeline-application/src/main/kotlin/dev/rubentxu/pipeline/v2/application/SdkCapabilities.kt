@@ -61,8 +61,8 @@ import dev.rubentxu.pipeline.v2.runtime.materialization.WORKSPACE_FILE_MATERIALI
  * | `stash.generation.read.v1`    | EXPERIMENTAL | `v0.103.0`    |
  * | `stash.import.v1`             | EXPERIMENTAL | `v0.103.0`    |
  * | `tools.provider.v1`           | EXPERIMENTAL | `v0.105.0`    |
- * | `tools.provider.withoutcredentials.v1` | EXPERIMENTAL | `v0.108.0` |
- * | `tools.provider.acquirebudget.v1` | EXPERIMENTAL | `v0.108.0` |
+ * | `tools.provider.withoutcredentials.v1` | EXPERIMENTAL | `v0.109.0` |
+ * | `tools.provider.acquirebudget.v1` | EXPERIMENTAL | `v0.109.0` |
  *
  * The table used to live in a second file, inside the module that implements
  * the runtime ports, and that file claimed to be the canonical one. It was a
@@ -419,7 +419,7 @@ object SdkCapabilities {
             // nobody will use. EXPERIMENTAL because the shape may still change.
             id = "tools.provider.withoutcredentials.v1",
             status = CapabilityStatus.EXPERIMENTAL,
-            firstPublished = "v0.108.0",
+            firstPublished = "v0.109.0",
         ),
         CapabilityEntry(
             // The budget of a tool acquisition: a poll answers with the relative time an ask
@@ -432,7 +432,7 @@ object SdkCapabilities {
             // it. EXPERIMENTAL because the shape may still change.
             id = "tools.provider.acquirebudget.v1",
             status = CapabilityStatus.EXPERIMENTAL,
-            firstPublished = "v0.108.0",
+            firstPublished = "v0.109.0",
         ),
     )
 

@@ -2566,6 +2566,31 @@
         "dev/rubentxu/pipeline/v2/service/ServiceRequest$StartRun#copy$default(Ldev/rubentxu/pipeline/v2/service/ServiceRequest$StartRun;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;Ljava/util/List;Ldev/rubentxu/pipeline/v2/service/ServiceProviderReference;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/service/ServiceRequest$StartRun;"
       ],
       "evidence": "THE WINDOW IS MEASURED, NOT ASSUMED: `git show <tag>:pipelinek/pipeline-service-client/api/pipeline-service-client.api` of every published release v0.96.0, v0.97.0, v0.98.0, v0.99.0, v0.99.1, v0.100.0, v0.101.0, v0.101.1 and v0.102.0 declares the old startRun$default of ServiceClient and the old copy$default of ServiceRequest$StartRun (no earlier final release does); the dump of this tree (commit 165fc8b997ce05e992384139c522382e5fdd1a66) declares the new arity only. THE COMPARATOR NAMED THE BREAKS: `:pipeline-release:publishedApiCompatibility` over the published SDK and distribution of v0.102.0 (digests verified against that release's SHA256SUMS) and the SDK of the 0.103.0 tree, with a ledger that does not carry this entry, prints `pipeline-service-client: INCOMPATIBLE - 6 break(s)` with the six keys of this entry and ends with `FATAL - 9 unauthorized break(s)` (exit 1); with both entries the same comparison exits 0."
+    },
+    {
+      "module": "pipeline-tooling",
+      "sha": "450dd58204a2d656bef961804a5b46a822b0aa83",
+      "surface": "dev.rubentxu.pipeline.v2.tooling.InstalledToolReader, dev.rubentxu.pipeline.v2.tooling.MiseToolProvider and MiseToolProvider$Companion",
+      "change": "Both classes are made `internal` and leave the published API dump of pipeline-tooling; the one public entry becomes the new `ToolingInstaller` facade (`ToolingInstaller.create(ToolingOptions)`), added by the same commit. Nothing else in the module is removed: the provider and the reader still ship in the jar and still run, they are no longer published declarations.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "DELIBERATE, IN THAT COMMIT: 450dd5820 (`feat(tooling): offer the installer through one versioned facade`) makes `InstalledToolReader` and `MiseToolProvider` internal and adds `ToolingInstaller` as the one public entry. The class docs state it in so many words: construction goes through `ToolingInstaller.create`, the one public entry; the classes stay internal so no Kotlin consumer compiles against them directly, while internal visibility keeps the reflective load by a sealed worker working.",
+        "WHAT A CONSUMER COMPILED AGAINST 0.108.0 HITS: the three declarations this entry names are no longer published, so an artifact that linked `InstalledToolReader`, `MiseToolProvider` or its Companion against 0.108.0 does not find them in 0.109.0. A consumer that rebuilds against 0.109.0 names `ToolingInstaller.create(...)` instead, which is the typed entry the facade exists to be.",
+        "INTERNAL, NOT DELETED: both classes remain in the shipped `pipeline-tooling` jar and remain the implementations behind the facade; only their published status is removed. The break is of the published surface, not of the behaviour behind it.",
+        "EXPERIMENTAL permits it under a recorded decision: `pipeline-tooling` is classified EXPERIMENTAL in `pipelinek/contract/published-contract-maturity.json`, and EXPERIMENTAL allows breaking under a recorded decision with a stated boundary, which this entry is. A STABLE or PUBLISHED module could not carry this entry.",
+        "WHAT THIS ENTRY DOES NOT AUTHORISE: the removal of any other member of pipeline-tooling, including any member of the new `ToolingInstaller` facade; a change of meaning of `ToolingInstaller.create` or of `ToolProvider`; or these removals for any version this entry does not name."
+      ],
+      "removal_boundary": "InstalledToolReader, MiseToolProvider and MiseToolProvider$Companion are not coming back as published declarations; ToolingInstaller is the contract from 0.109.0 onward. This entry approves only these three removals and only for the versions it names.",
+      "supersedes": null,
+      "applies_to_versions": [
+        "0.108.0"
+      ],
+      "authorized_removals": [
+        "dev/rubentxu/pipeline/v2/tooling/InstalledToolReader",
+        "dev/rubentxu/pipeline/v2/tooling/MiseToolProvider",
+        "dev/rubentxu/pipeline/v2/tooling/MiseToolProvider$Companion"
+      ],
+      "evidence": "THE COMPARATOR NAMED THE BREAKS: `:pipeline-release:publishedApiCompatibility` over the published SDK and distribution of v0.108.0 (pipelinek-0.108.0.sdk.zip sha256:ae6d4a2ebf68709c8af6a7561aee98089af0ea642d0d5df7a5b2e3904a538ff4 and pipelinek-0.108.0.zip sha256:3c2fbcad663653f7ba1a3c2f30401e3c6aec91bce7dc32435a843d9a660a577f, both verified against that release's SHA256SUMS on 2026-12-17) against the candidate SDK of 0.109.0 (pipelinek-0.109.0.sdk.zip sha256:a6674740c86e9f2c60ca57dfa3f6955a80e7088928ade52441021faea3e44dc0), with a ledger that did not carry this entry, prints `pipeline-tooling: INCOMPATIBLE - 3 break(s) with no approval in the exception ledger` with the three keys of this entry and ends `FATAL - 3 unauthorized break(s)` (exit 1). `git show 450dd5820` changes both declarations to internal and removes exactly these declarations from pipelinek/pipeline-tooling/api/pipeline-tooling.api, next to the added ToolingInstaller facade."
     }
   ]
 }

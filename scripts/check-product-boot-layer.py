@@ -483,13 +483,6 @@ TEST_SOURCE_MARKERS = (
 # there that the bytes are certified by their digest. These rows are the
 # tree's own, and the tree's own gate does not call them.
 DECLARED_BOOT_CHECKS = {
-    "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/DurableResumeInputsIntegrationTest.kt": (
-        "the rows that start the CLI's own entry twice over the same durable "
-        "store and control root, and check that a resumed run rebuilds the "
-        "plan from the values it was started with and that a resume that "
-        "delivers other values is refused by name. They start the entry "
-        "point of the product in a child JVM, so the gate does not call them"
-    ),
     "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/IdeInitBootIntegrationTest.kt": (
         "the rows that start the INSTALLED launcher to write the project of "
         "'ide init' and then a Gradle build of that project against the "
@@ -520,15 +513,19 @@ DECLARED_BOOT_CHECKS = {
 
 # The signals that a row BOOTS THE TREE'S OWN PRODUCT.
 #
-# The tree's product is started in two ways, and both are doors of the
-# production code: the composition of the service that the product itself
-# builds, and the supervisor of the runs with the port that launches a real
-# child. A row that opens one of those doors boots the product of THIS tree.
+# The tree's product is started in three ways, and all of them are doors of
+# the production code: the composition of the service that the product itself
+# builds, the supervisor of the runs with the port that launches a real
+# child, and the CLI's own entry point launched in a child JVM through that
+# port with the classpath of the tree. A row that opens one of those doors
+# boots the product of THIS tree.
 #
 # The second door is TWO signals and not one, because the port that launches
 # a real child is also used by the tests of that port itself, and a row that
 # opens the port is not the same as a row that boots the product: the first
-# tests a port, the second starts a run of the service.
+# tests a port, the second starts a run of the service. The third door pairs
+# the port with the entry point of the product for the same reason: a row
+# that only opens the port boots nothing it can name.
 #
 # These are names of the tree's own production API, and the guard says what
 # happens when they change: a rename empties the census AND makes every
@@ -539,6 +536,7 @@ DECLARED_BOOT_CHECKS = {
 TREE_BOOT_SIGNALS = (
     ("composeServiceToServe",),
     ("ServiceRunSupervisor", "ProcessDurableTaskRuntime"),
+    ("ProcessDurableTaskRuntime", "MainKt"),
 )
 
 # The rows that boot the TREE'S OWN product, with the reason each one is here.
@@ -553,6 +551,17 @@ TREE_BOOT_SIGNALS = (
 # published artefact and the harness's rows never run against the tree's
 # source, so neither half certifies what the other half certifies.
 DECLARED_TREE_BOOT_CHECKS = {
+    "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/DurableResumeInputsIntegrationTest.kt": (
+        "the rows that start the CLI's own entry twice over the same durable "
+        "store and control root, and check that a resumed run rebuilds the "
+        "plan from the values it was started with and that a resume that "
+        "delivers other values is refused by name"
+    ),
+    "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/CloseOnTailWindowRedactionIntegrationTest.kt": (
+        "the rows that start the CLI's own entry over a shared store and check "
+        "that a channel which closes on a pending piece of the secret "
+        "publishes it through the matcher"
+    ),
     "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/ServiceStartIntegrationTest.kt": (
         "the rows that start a run through the service and check that the run "
         "EXISTS: the child took its lease, minted its own id and printed the "
@@ -779,10 +788,12 @@ def carries_the_tag(path: Path) -> bool:
 def boots_the_tree_product(name: str, path: Path) -> bool:
     """Whether the file boots the product of THIS tree.
 
-    The tree's product is started in two ways, and both are doors of the
+    The tree's product is started in three ways, and all are doors of the
     production code: the composition of the service that the product itself
-    builds, and the supervisor of the runs with the port that launches a real
-    child. A row that opens one of those doors boots the tree's product.
+    builds, the supervisor of the runs with the port that launches a real
+    child, and the CLI's own entry point launched in a child JVM through that
+    port with the classpath of the tree. A row that opens one of those doors
+    boots the tree's product.
 
     These rows certify the TREE, and the gate certifies the tree, so the gate
     calls them. They are declared, and the declaration is what says that the

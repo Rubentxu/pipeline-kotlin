@@ -1,10 +1,19 @@
 package dev.rubentxu.pipeline.v2.application
 
+import dev.rubentxu.pipeline.v2.domain.RunId
+import dev.rubentxu.pipeline.v2.domain.durable.Clock
+import dev.rubentxu.pipeline.v2.domain.durable.ExecutionOutputSink
+import dev.rubentxu.pipeline.v2.domain.durable.OutputChunk
+import dev.rubentxu.pipeline.v2.domain.durable.TaskExecutionRequest
+import dev.rubentxu.pipeline.v2.domain.durable.TaskSpec
+import dev.rubentxu.pipeline.v2.domain.durable.TaskStream
 import dev.rubentxu.pipeline.v2.events.DomainEvent
 import dev.rubentxu.pipeline.v2.events.StageStarted
 import dev.rubentxu.pipeline.v2.events.durable.EventStoreAdmission
 import dev.rubentxu.pipeline.v2.events.durable.EventStorePurpose
 import dev.rubentxu.pipeline.v2.events.durable.admitEventStore
+import dev.rubentxu.pipeline.v2.sdk.runtime.durable.task.ProcessDurableTaskRuntime
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -12,12 +21,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 /**
@@ -49,7 +59,6 @@ import java.util.concurrent.TimeUnit
  * How long a child takes, and the words around the events: the fact is which stages the
  * resumed invocation announces and whether a refused resume touched the journal at all.
  */
-@Tag("boot-check")
 @Timeout(value = 600, unit = TimeUnit.SECONDS)
 class DurableResumeInputsIntegrationTest {
 
@@ -62,10 +71,17 @@ class DurableResumeInputsIntegrationTest {
     /** The control root both invocations share. */
     private lateinit var control: Path
 
+    /** Where the task port keeps the record of each child it launches. */
+    private lateinit var supervisions: Path
+
+    /** How many CLI children this row has launched: each needs an op of its own. */
+    private var invocations: Int = 0
+
     @BeforeEach
     fun material() {
         db = root.resolve("store.db")
         control = Files.createDirectories(root.resolve("control"))
+        supervisions = Files.createDirectories(root.resolve("supervisions"))
     }
 
     @Test
@@ -174,24 +190,31 @@ class DurableResumeInputsIntegrationTest {
         return runCli(arguments)
     }
 
-    /** Runs the CLI in a child JVM of its own and returns its exit code and its output. */
+    /**
+     * Runs the CLI in a child JVM of its own through the product's durable task port, and
+     * returns its exit code and everything it printed.
+     */
     private fun runCli(arguments: List<String>): Finished {
-        val log = Files.createTempFile(root, "cli-", ".log")
         val argv = listOf(
             Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             "-cp",
             System.getProperty("java.class.path"),
             MAIN_CLASS,
         ) + arguments
-        val process = ProcessBuilder(argv)
-            .redirectErrorStream(true)
-            .redirectOutput(log.toFile())
-            .start()
-        assertTrue(
-            process.waitFor(CLI_DEADLINE_SECONDS, TimeUnit.SECONDS),
-            "the CLI child did not finish",
+        val invocation = "cli-${++invocations}"
+        val captured = CapturedOutput()
+        val request = TaskExecutionRequest(
+            task = TaskSpec.ExecTask(argv),
+            runId = RunId(invocation),
+            opId = invocation,
+            timeoutMs = CLI_DEADLINE_SECONDS * 1000L,
+            workspaceRoot = Path.of(arguments.last()).parent?.toString(),
         )
-        return Finished(process.exitValue(), Files.readString(log))
+        val result = runBlocking {
+            ProcessDurableTaskRuntime(supervisions, clock).execute(request, captured)
+        }
+        assertFalse(result.timedOut, "the CLI child did not finish")
+        return Finished(result.exitCode, captured.text())
     }
 
     /** The run id of the launch receipt the CLI printed. */
@@ -219,6 +242,31 @@ class DurableResumeInputsIntegrationTest {
     /** The names of the stages an invocation announced, in order. */
     private fun stagesOf(events: List<DomainEvent>): List<String> =
         events.filterIsInstance<StageStarted>().map { it.stageName }
+
+    /**
+     * What a child printed on either stream.
+     *
+     * Stdout comes first because the launch receipt is written there; a refusal speaks on
+     * stderr, and both are read as the one text an operator would see.
+     */
+    private class CapturedOutput : ExecutionOutputSink {
+        private val stdout = ByteArrayOutputStream()
+        private val stderr = ByteArrayOutputStream()
+
+        override suspend fun append(chunk: OutputChunk) {
+            val target = if (chunk.stream == TaskStream.STDERR) stderr else stdout
+            synchronized(target) { target.write(chunk.data) }
+        }
+
+        /** The two streams, stdout first. */
+        fun text(): String =
+            String(stdout.toByteArray(), Charsets.UTF_8) + String(stderr.toByteArray(), Charsets.UTF_8)
+    }
+
+    /** The clock this lane stamps its material with: it does not move. */
+    private object clock : Clock {
+        override fun now(): Instant = Instant.EPOCH
+    }
 
     /** What the CLI child answered: its exit code and what it printed. */
     private data class Finished(val exit: Int, val output: String)

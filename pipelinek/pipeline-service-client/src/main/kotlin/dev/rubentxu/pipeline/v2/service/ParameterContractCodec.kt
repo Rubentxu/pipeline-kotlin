@@ -53,9 +53,10 @@ object ParameterContractCodec {
      * shape says whole is therefore byte-for-byte the declaration it used to be.
      *
      * The two fields this build adds travel with it: `required` as a JSON boolean and
-     * `description` as a JSON text. A client of the first version ignores the fields it does
-     * not know on the wire; a manifest that carries them is a manifest of this build, because
-     * the manifest is a closed shape.
+     * `description` as a JSON text, and the declarative constraints travel as a
+     * `constraints` object only when the declaration declares any. A client of the first
+     * version ignores the fields it does not know on the wire; a manifest that carries them is
+     * a manifest of this build, because the manifest is a closed shape.
      */
     internal fun encode(contract: List<ParameterSpec>): JsonArray =
         JsonArray(contract.map { spec ->
@@ -70,6 +71,9 @@ object ParameterContractCodec {
                     put("required", JsonPrimitive(spec.required))
                 }
                 spec.description?.let { put("description", JsonPrimitive(it)) }
+                if (!spec.constraints.isEmpty) {
+                    put("constraints", ParameterConstraintsWire.encode(spec.constraints))
+                }
             }
         })
 
@@ -92,13 +96,15 @@ object ParameterContractCodec {
      * starts with a digit and the absence is a dash, so an absent default and an empty one are
      * not the same text, and `["a,b"]` and `["a", "b"]` are not the same choices.
      *
-     * The obligation and the description travel after the choices, prefixed by `!`, and ONLY
-     * when they say something the first version of the digest could not: a `r`/`o` says the
-     * obligation when it differs from the rule the first version derived (declaring no default
-     * required the value), a `-` says it does not, and the description is `-` when the
-     * declaration carries none and `<field description>` when it does. A declaration the first
-     * version could state keeps the text — and therefore the digest — it had, so the manifests
-     * that were approved carry a digest this build still names them with.
+     * The obligation, the description and the constraints travel after the choices, prefixed
+     * by `!`, and ONLY when they say something the first version of the digest could not: a
+     * `r`/`o` says the obligation when it differs from the rule the first version derived
+     * (declaring no default required the value), a `-` says it does not, the description is
+     * `-` when the declaration carries none and `<field description>` when it does, and the
+     * constraints are `c` followed by the length-prefixed canonical text of the constraints
+     * when they are declared. A declaration the first version could state keeps the text — and
+     * therefore the digest — it had, so the manifests that were approved carry a digest this
+     * build still names them with.
      *
      * The service names a described contract with this digest, and a client recomputes it to
      * know that the contract it received is the one the digest names.
@@ -117,7 +123,7 @@ object ParameterContractCodec {
             text.append(spec.choices.size).append(';')
             spec.choices.forEach { field(it) }
             val derivedRequired = spec.defaultValue == ParameterDefault.Absent
-            if (spec.required != derivedRequired || spec.description != null) {
+            if (spec.required != derivedRequired || spec.description != null || !spec.constraints.isEmpty) {
                 text.append('!')
                 if (spec.required != derivedRequired) {
                     text.append(if (spec.required) 'r' else 'o')
@@ -126,6 +132,10 @@ object ParameterContractCodec {
                 }
                 val description = spec.description
                 if (description == null) text.append('-') else field(description)
+                if (!spec.constraints.isEmpty) {
+                    text.append('c')
+                    field(spec.constraints.canonicalText())
+                }
             }
         }
         val digest = java.security.MessageDigest.getInstance("SHA-256")
@@ -143,9 +153,12 @@ object ParameterContractCodec {
      * ## What the shape admits
      *
      * The fields a declaration has always carried — `name`, `type`, `choices` and
-     * `defaultValue` — and the fields this build adds: `required` and `description`. A field
-     * the shape does not name is not a field a declaration carries, so the whole declaration is
-     * refused here instead of being read with the field ignored.
+     * `defaultValue` — and the fields this build adds: `required`, `description` and
+     * `constraints`. The `constraints` object is closed too: its fields are `pattern`,
+     * `minLength`, `maxLength`, `minimum`, `maximum`, `enum` and `format`, and the numbers
+     * are JSON numbers rather than quoted texts. A field the shape does not name is not a field
+     * a declaration carries, so the whole declaration is refused here instead of being read
+     * with the field ignored.
      *
      * [requireTextPrimitives] selects the strict reading the approved manifest uses: a field
      * that carries a text has to be a JSON string. The wire reading is looser, because its
@@ -189,6 +202,7 @@ object ParameterContractCodec {
             descriptionElement == null || descriptionElement is JsonNull -> null
             else -> textField(descriptionElement, requireTextPrimitives) ?: return null
         }
+        val constraints = ParameterConstraintsWire.decode(entry["constraints"], requireTextPrimitives) ?: return null
         return ParameterSpec(
             name = name,
             type = type,
@@ -196,12 +210,13 @@ object ParameterContractCodec {
             choices = choices,
             required = required,
             description = description,
+            constraints = constraints,
         )
     }
 
     /** The fields a declaration travels with, and no others. */
     private val DECLARATION_FIELDS: Set<String> =
-        setOf("name", "type", "defaultValue", "choices", "required", "description")
+        setOf("name", "type", "defaultValue", "choices", "required", "description", "constraints")
 
     /**
      * The name of the boolean type on the wire.

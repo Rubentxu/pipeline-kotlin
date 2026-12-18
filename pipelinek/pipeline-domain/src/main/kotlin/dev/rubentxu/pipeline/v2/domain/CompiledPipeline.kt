@@ -189,6 +189,13 @@ sealed interface StageOption {
  * are EMPTY for a parameter whose type is not closed. The domain does not
  * read them either: it carries the declaration, and whoever validates a
  * value against it is the one that knows what the type means.
+ *
+ * The [constraints] are the declarative rules a text value has to satisfy:
+ * a bounded regular expression, a length range, an integer range, a closed
+ * set and a named format, carried as data. The domain carries them and does
+ * not interpret them; the validator of the parameter channel judges whether
+ * they are legal, whether they fit the declared type and whether a value or
+ * a default satisfies them.
  */
 @Serializable
 data class ParameterSpec(
@@ -198,6 +205,7 @@ data class ParameterSpec(
     val choices: List<String> = emptyList(),
     val required: Boolean = true,
     val description: String? = null,
+    val constraints: ParameterConstraints = ParameterConstraints.NONE,
 ) {
     init {
         require(name.isNotBlank()) { "ParameterSpec.name must not be blank" }

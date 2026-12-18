@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.dsl
 
+import dev.rubentxu.pipeline.v2.domain.BoundedRegex
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -14,7 +15,11 @@ import kotlinx.serialization.json.buildJsonObject
  * ## What this is
  *
  * A JSON Schema 2020-12 document that says which parameters a pipeline accepts, what type
- * each one has, which of them are required and what a caller may send for a closed set.
+ * each one has, which of them are required, what a caller may send for a closed set and the
+ * declarative constraints a value has to satisfy (`pattern`, `minLength`, `maxLength`,
+ * `minimum`, `maximum`, `enum` and `format`). The `pattern` the document carries is anchored
+ * because JSON Schema matches a pattern anywhere in the value while the engine matches it in
+ * full.
  *
  * ## Why it is a REPRESENTATION and not another authority
  *
@@ -120,6 +125,13 @@ object ParameterDescription {
         if (accepted.isNotEmpty()) {
             put("enum", JsonArray(accepted.map { JsonPrimitive(it) }))
         }
+        val constraints = spec.constraints
+        constraints.pattern?.let { put("pattern", JsonPrimitive(BoundedRegex.anchored(it))) }
+        constraints.minLength?.let { put("minLength", JsonPrimitive(it)) }
+        constraints.maxLength?.let { put("maxLength", JsonPrimitive(it)) }
+        constraints.minimum?.let { put("minimum", JsonPrimitive(it)) }
+        constraints.maximum?.let { put("maximum", JsonPrimitive(it)) }
+        constraints.format?.let { put("format", JsonPrimitive(it.wireName)) }
         spec.defaultValue.textOrNull()?.let { put("default", JsonPrimitive(it)) }
     }
 
@@ -130,7 +142,7 @@ object ParameterDescription {
         when (spec.type) {
             RunInputs.TYPE_BOOLEAN -> listOf("true", "false")
             RunInputs.TYPE_CHOICE -> spec.choices
-            else -> emptyList()
+            else -> spec.constraints.allowedValues.orEmpty()
         }
 
     /**

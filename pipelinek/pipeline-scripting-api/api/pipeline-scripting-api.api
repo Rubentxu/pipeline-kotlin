@@ -89,6 +89,17 @@ public final class dev/rubentxu/pipeline/v2/dsl/ParallelScope {
 	public final fun build ()Ljava/util/List;
 }
 
+public final class dev/rubentxu/pipeline/v2/dsl/ParameterConstraintsScope {
+	public fun <init> ()V
+	public final fun allowed ([Ljava/lang/String;)V
+	public final fun format (Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;)V
+	public final fun length (Ljava/lang/Integer;Ljava/lang/Integer;)V
+	public static synthetic fun length$default (Ldev/rubentxu/pipeline/v2/dsl/ParameterConstraintsScope;Ljava/lang/Integer;Ljava/lang/Integer;ILjava/lang/Object;)V
+	public final fun pattern (Ljava/lang/String;)V
+	public final fun range (Ljava/lang/Long;Ljava/lang/Long;)V
+	public static synthetic fun range$default (Ldev/rubentxu/pipeline/v2/dsl/ParameterConstraintsScope;Ljava/lang/Long;Ljava/lang/Long;ILjava/lang/Object;)V
+}
+
 public final class dev/rubentxu/pipeline/v2/dsl/ParameterDescription {
 	public static final field DIALECT Ljava/lang/String;
 	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/dsl/ParameterDescription;
@@ -107,12 +118,16 @@ public final class dev/rubentxu/pipeline/v2/dsl/ParametersScope {
 	public final fun build ()Ljava/util/List;
 	public final fun choice (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)V
 	public final fun choice (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ZLjava/lang/String;)V
+	public final fun choice (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ZLjava/lang/String;Lkotlin/jvm/functions/Function1;)V
 	public static synthetic fun choice$default (Ldev/rubentxu/pipeline/v2/dsl/ParametersScope;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;ILjava/lang/Object;)V
 	public static synthetic fun choice$default (Ldev/rubentxu/pipeline/v2/dsl/ParametersScope;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ZLjava/lang/String;ILjava/lang/Object;)V
+	public static synthetic fun choice$default (Ldev/rubentxu/pipeline/v2/dsl/ParametersScope;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ZLjava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
 	public final fun string (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)V
 	public final fun string (Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)V
+	public final fun string (Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;Lkotlin/jvm/functions/Function1;)V
 	public static synthetic fun string$default (Ldev/rubentxu/pipeline/v2/dsl/ParametersScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;ILjava/lang/Object;)V
 	public static synthetic fun string$default (Ldev/rubentxu/pipeline/v2/dsl/ParametersScope;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;ILjava/lang/Object;)V
+	public static synthetic fun string$default (Ldev/rubentxu/pipeline/v2/dsl/ParametersScope;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
 }
 
 public final class dev/rubentxu/pipeline/v2/dsl/PipelineDslKt {
@@ -268,6 +283,23 @@ public abstract interface class dev/rubentxu/pipeline/v2/dsl/RunInputsRefusal {
 	public abstract fun getReason ()Ljava/lang/String;
 }
 
+public final class dev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheConstraintIsNotLegal : dev/rubentxu/pipeline/v2/dsl/RunInputsRefusal {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheConstraintIsNotLegal;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheConstraintIsNotLegal;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheConstraintIsNotLegal;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getConstraint ()Ljava/lang/String;
+	public fun getDetail ()Ljava/lang/String;
+	public final fun getParameter ()Ljava/lang/String;
+	public fun getReason ()Ljava/lang/String;
+	public final fun getWhy ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class dev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheDeclarationIsNotLegal : dev/rubentxu/pipeline/v2/dsl/RunInputsRefusal {
 	public fun <init> (Ljava/lang/String;)V
 	public final fun component1 ()Ljava/lang/String;
@@ -277,6 +309,23 @@ public final class dev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheDeclarationI
 	public fun getDetail ()Ljava/lang/String;
 	public fun getReason ()Ljava/lang/String;
 	public final fun getWhy ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheDefaultBreaksAConstraint : dev/rubentxu/pipeline/v2/dsl/RunInputsRefusal {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheDefaultBreaksAConstraint;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheDefaultBreaksAConstraint;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheDefaultBreaksAConstraint;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getConstraint ()Ljava/lang/String;
+	public fun getDetail ()Ljava/lang/String;
+	public final fun getExpected ()Ljava/lang/String;
+	public final fun getParameter ()Ljava/lang/String;
+	public fun getReason ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -327,6 +376,23 @@ public final class dev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheParameterIsU
 	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheParameterIsUnknown;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheParameterIsUnknown;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getDetail ()Ljava/lang/String;
+	public final fun getParameter ()Ljava/lang/String;
+	public fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheValueBreaksAConstraint : dev/rubentxu/pipeline/v2/dsl/RunInputsRefusal {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheValueBreaksAConstraint;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheValueBreaksAConstraint;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheValueBreaksAConstraint;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getConstraint ()Ljava/lang/String;
+	public fun getDetail ()Ljava/lang/String;
+	public final fun getExpected ()Ljava/lang/String;
 	public final fun getParameter ()Ljava/lang/String;
 	public fun getReason ()Ljava/lang/String;
 	public fun hashCode ()I

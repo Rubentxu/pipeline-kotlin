@@ -376,6 +376,33 @@ class ParametersScope {
     }
 
     /**
+     * A text parameter whose value also obeys the constraints [constraints] declares.
+     *
+     * The block is only another spelling of the constraints the declaration carries: the rules
+     * are data, and the validator of the parameter channel judges whether they are legal for
+     * the type and whether a value or the default satisfies them. The rest of the declaration
+     * is the one [string] documents.
+     */
+    fun string(
+        name: String,
+        defaultValue: String? = null,
+        required: Boolean = defaultValue == null,
+        description: String? = null,
+        constraints: ParameterConstraintsScope.() -> Unit,
+    ) {
+        val scope = ParameterConstraintsScope()
+        scope.constraints()
+        declare(
+            name = name,
+            type = RunInputs.TYPE_STRING,
+            defaultValue = textOrAbsent(defaultValue),
+            required = required,
+            description = description,
+            constraints = scope.build(),
+        )
+    }
+
+    /**
      * The ALIAS of [string] that keeps the historical spelling of the value by default.
      *
      * It exists so a script that writes `default = ` still compiles, and it says so: the
@@ -488,6 +515,35 @@ class ParametersScope {
     }
 
     /**
+     * A choice parameter whose value also obeys the constraints [constraints] declares.
+     *
+     * The closed set stays in [values]; the block may add a pattern, a length or a format the
+     * chosen text has to satisfy. A closed set or a range inside the block is refused by the
+     * validator, because the choice already is a closed set and is not a numeric text. The rest
+     * of the declaration is the one [choice] documents.
+     */
+    fun choice(
+        name: String,
+        values: List<String>,
+        defaultValue: String? = null,
+        required: Boolean = defaultValue == null,
+        description: String? = null,
+        constraints: ParameterConstraintsScope.() -> Unit,
+    ) {
+        val scope = ParameterConstraintsScope()
+        scope.constraints()
+        declare(
+            name = name,
+            type = RunInputs.TYPE_CHOICE,
+            defaultValue = textOrAbsent(defaultValue),
+            required = required,
+            description = description,
+            choices = values.toList(),
+            constraints = scope.build(),
+        )
+    }
+
+    /**
      * The ALIAS of [choice] that keeps the historical spelling of the value by default.
      *
      * It exists so a script that writes `default = ` still compiles, and it says so: the
@@ -531,6 +587,8 @@ class ParametersScope {
         required: Boolean,
         description: String?,
         choices: List<String>? = null,
+        constraints: dev.rubentxu.pipeline.v2.domain.ParameterConstraints =
+            dev.rubentxu.pipeline.v2.domain.ParameterConstraints.NONE,
     ) {
         specs.add(
             dev.rubentxu.pipeline.v2.domain.ParameterSpec(
@@ -540,6 +598,7 @@ class ParametersScope {
                 choices = choices.orEmpty(),
                 required = required,
                 description = description,
+                constraints = constraints,
             ),
         )
     }

@@ -2,6 +2,7 @@
   "schema": "pipelinek.parameter-constraint-fixtures/1",
   "dialect": "pipelinek-bounded-regex/1",
   "fullMatch": true,
+  "unicodeFlag": true,
   "limits": {
     "maxPatternLength": 256,
     "maxRepetition": 100
@@ -67,12 +68,45 @@
       "valid": true,
       "accept": [
         "x",
-        "é"
+        "é",
+        "😀"
       ],
       "reject": [
         "",
         "\n",
-        "\r"
+        "\r",
+        "\u2028",
+        "\u2029"
+      ]
+    },
+    {
+      "pattern": "\\s",
+      "valid": true,
+      "accept": [
+        " ",
+        "\t",
+        "\u00a0",
+        "\u2028",
+        "\ufeff"
+      ],
+      "reject": [
+        "",
+        "x",
+        "\u200b",
+        "\u0085"
+      ]
+    },
+    {
+      "pattern": "\\S",
+      "valid": true,
+      "accept": [
+        "x",
+        "😀"
+      ],
+      "reject": [
+        " ",
+        "\u00a0",
+        "\u2028"
       ]
     },
     {
@@ -126,32 +160,48 @@
       "pattern": "\\w+\\s\\d+",
       "valid": true,
       "accept": [
-        "id 42"
+        "id 42",
+        "id\u00a042"
       ],
       "reject": [
         "id42",
-        "id  42"
+        "id  42",
+        "id\u200b42",
+        "id\u008542"
       ]
     },
     {
       "pattern": "\\S+",
       "valid": true,
       "accept": [
-        "x"
+        "x",
+        "😀"
       ],
       "reject": [
         "x y",
-        "x\t"
+        "x\t",
+        "x\u00a0",
+        "x\u2028"
       ]
     },
     {
-      "pattern": "a\\.b\\-c",
+      "pattern": "a\\.b-c",
       "valid": true,
       "accept": [
         "a.b-c"
       ],
       "reject": [
         "axb-c"
+      ]
+    },
+    {
+      "pattern": "[\\-a]+",
+      "valid": true,
+      "accept": [
+        "-a"
+      ],
+      "reject": [
+        "b"
       ]
     },
     {
@@ -242,6 +292,10 @@
     },
     {
       "pattern": "a{",
+      "valid": false
+    },
+    {
+      "pattern": "a\\.b\\-c",
       "valid": false
     }
   ],

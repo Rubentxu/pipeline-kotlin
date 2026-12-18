@@ -12,17 +12,20 @@ package dev.rubentxu.pipeline.v2.domain
  *
  * ## The dialect
  *
- * - Literals, `.` (any Unicode code point except U+000A and U+000D), alternation `|` and
- *   capturing groups `(...)`.
+ * - Literals, `.` (any Unicode code point except the four line terminators U+000A, U+000D,
+ *   U+2028 and U+2029), alternation `|` and capturing groups `(...)`.
  * - Quantifiers `*`, `+`, `?`, `{m}`, `{m,}` and `{m,n}`, greedy only. Every bound is at
  *   most [MAX_REPETITION].
  * - Character classes `[...]` and `[^...]` with literal code points, ranges `a-z`, and the
- *   shorthand classes `\d \D \w \W \s \S`; the ASCII sets are `\d` = the ten digits, `\w` =
- *   ASCII letters, ASCII digits and the underscore, and `\s` = U+0009..U+000D and U+0020. Inside a class a negated shorthand
- *   is refused; write the negation on the class. A hyphen is a range separator unless it is
- *   the first or the last item or is escaped as `\-`; `]` and `[` are escaped.
- * - Escapes `\n`, `\r`, `\t` and the escaped metacharacters `\\ \/ \( \) \[ \] \{ \}
- *   \. \+ \* \? \| \^ \$ \-`.
+ *   shorthand classes `\d \D \w \W \s \S`; the ASCII sets are `\d` = the ten digits and
+ *   `\w` = ASCII letters, ASCII digits and the underscore, and `\s` is the ECMAScript
+ *   white-space set (U+0009..U+000D, U+0020, U+00A0, U+1680, U+2000..U+200A, U+2028, U+2029,
+ *   U+202F, U+205F, U+3000 and U+FEFF). Inside a class a negated shorthand is refused; write
+ *   the negation on the class. A hyphen is a range separator unless it is the first or the
+ *   last item or is escaped as `\-`; `]` and `[` are escaped.
+ * - Escapes `\n`, `\r`, `\t`, the escaped metacharacters `\\ \/ \( \) \[ \] \{ \} \. \+ \*
+ *   \? \| \^ \$`, and `\-` only inside a character class (outside a class a hyphen is a
+ *   literal and the escape is refused).
  * - A leading `^` and a trailing `$` are accepted and redundant under full-match semantics;
  *   anchors anywhere else are refused.
  * - A pattern is at most [MAX_PATTERN_LENGTH] Unicode code points and its compiled expression
@@ -36,9 +39,13 @@ package dev.rubentxu.pipeline.v2.domain
  *
  * ## Parity with other runtimes
  *
- * The repository publishes the fixture file `pipelinek/contract/parameter-constraint-fixtures.json`:
- * each entry names a pattern, whether it is inside the dialect and the values it accepts and
- * refuses. A client that implements the grammar stated here reproduces those answers.
+ * Every accepted pattern is also a valid ECMAScript regular expression when evaluated with the
+ * Unicode flag (`u`), and matches the same values there as the code-point semantics stated
+ * here: the fixture declares `unicodeFlag: true` and a client reproduces its rows with that
+ * flag. The repository publishes the fixture file
+ * `pipelinek/contract/parameter-constraint-fixtures.json`: each entry names a pattern, whether
+ * it is inside the dialect and the values it accepts and refuses. A client that implements
+ * the grammar stated here reproduces those answers.
  */
 object BoundedRegex {
 
@@ -74,8 +81,9 @@ object BoundedRegex {
      *
      * The dialect matches in full while JSON Schema's `pattern` is a search, so the answer
      * anchors the expression with `^(?:...)$` around [pattern] with its redundant outer anchors
-     * removed. A consumer evaluating it with its own regular expression gets full-match
-     * semantics.
+     * removed. It is an ECMAScript regular expression meant to be evaluated with the Unicode flag
+     * (`u`): with that flag its character classes, `.` and `\s` match the code-point semantics
+     * stated here, and the anchors make it a full match there too.
      *
      * @throws IllegalArgumentException when [pattern] is outside the dialect.
      */
@@ -133,7 +141,6 @@ private object RegexDialect {
 }
 
 private sealed interface RegexNode
-private data object EmptyNode : RegexNode
 private data class LiteralNode(val codePoint: Int) : RegexNode
 private data class ClassNode(val set: CharSet) : RegexNode
 private data class SequenceNode(val parts: List<RegexNode>) : RegexNode
@@ -157,10 +164,24 @@ private class CharSet(val ranges: List<IntRange>, val negated: Boolean) {
 
 private val DIGIT_SET = CharSet(listOf(48..57), negated = false)
 private val WORD_SET = CharSet(listOf(48..57, 65..90, 95..95, 97..122), negated = false)
-private val SPACE_SET = CharSet(listOf(9..13, 32..32), negated = false)
-private val DOT_SET = CharSet(listOf(10..10, 13..13), negated = true)
+private val SPACE_SET = CharSet(
+    listOf(
+        9..13,
+        32..32,
+        0xA0..0xA0,
+        0x1680..0x1680,
+        0x2000..0x200A,
+        0x2028..0x2029,
+        0x202F..0x202F,
+        0x205F..0x205F,
+        0x3000..0x3000,
+        0xFEFF..0xFEFF,
+    ),
+    negated = false,
+)
+private val DOT_SET = CharSet(listOf(10..10, 13..13, 0x2028..0x2028, 0x2029..0x2029), negated = true)
 private const val MAX_STATES = 2048
-private const val ESCAPABLE = "\\/()[]{}.+*?|^$-"
+private const val ESCAPABLE = "\\/()[]{}.+*?|^$"
 
 private class RegexParser(private val source: String) {
     private var pos: Int = 0
@@ -273,7 +294,7 @@ private class RegexParser(private val source: String) {
             '['.code -> parseClass()
             '.'.code -> ClassNode(DOT_SET)
             '\\'.code -> {
-                val item = parseEscape()
+                val item = parseEscape(inClass = false)
                 when (item) {
                     is LiteralItem -> LiteralNode(item.codePoint)
                     is SetItem -> ClassNode(item.set)
@@ -302,7 +323,7 @@ private class RegexParser(private val source: String) {
         return inner
     }
 
-    private fun parseEscape(): ClassItem {
+    private fun parseEscape(inClass: Boolean): ClassItem {
         if (!hasMore()) fail("a backslash at the end of the pattern is not an escape")
         val cp = takeCodePoint()
         return when (cp) {
@@ -315,6 +336,12 @@ private class RegexParser(private val source: String) {
             'n'.code -> LiteralItem(10)
             'r'.code -> LiteralItem(13)
             't'.code -> LiteralItem(9)
+            '-'.code -> {
+                if (!inClass) {
+                    fail("the escape '\\-' is accepted only inside a character class; a hyphen outside a class is matched literally")
+                }
+                LiteralItem(45)
+            }
             else -> {
                 if (cp > 127 || ESCAPABLE.indexOf(cp.toChar()) < 0) {
                     fail("the escape '\\" + String(Character.toChars(cp)) + "' is outside the dialect")
@@ -387,7 +414,7 @@ private class RegexParser(private val source: String) {
     private fun parseClassItem(): ClassItem {
         val cp = takeCodePoint()
         return when (cp) {
-            '\\'.code -> parseEscape()
+            '\\'.code -> parseEscape(inClass = true)
             '['.code -> fail("a character class cannot contain another class; escape '[' to match it literally")
             '-'.code -> fail("an unescaped hyphen separates a range; put it first or last in the class or escape it as '\\-'")
             ']'.code -> fail("a character class ended where an item was expected")
@@ -434,7 +461,6 @@ private class NfaCompiler {
     }
 
     private fun compileNode(node: RegexNode): Fragment = when (node) {
-        EmptyNode -> epsilonFragment()
         is LiteralNode -> symbolFragment(CharSet(listOf(node.codePoint..node.codePoint), negated = false))
         is ClassNode -> symbolFragment(node.set)
         is SequenceNode -> sequenceFragment(node.parts)

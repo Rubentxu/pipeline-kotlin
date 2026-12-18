@@ -1,6 +1,7 @@
 package dev.rubentxu.pipeline.v2.dsl
 
 import dev.rubentxu.pipeline.v2.domain.BoundedRegex
+import dev.rubentxu.pipeline.v2.domain.ParameterConstraints
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -16,10 +17,14 @@ import kotlinx.serialization.json.buildJsonObject
  *
  * A JSON Schema 2020-12 document that says which parameters a pipeline accepts, what type
  * each one has, which of them are required, what a caller may send for a closed set and the
- * declarative constraints a value has to satisfy (`pattern`, `minLength`, `maxLength`,
- * `minimum`, `maximum`, `enum` and `format`). The `pattern` the document carries is anchored
- * because JSON Schema matches a pattern anywhere in the value while the engine matches it in
- * full.
+ * declarative constraints a value has to satisfy. The standard vocabulary is used only where a
+ * standard keyword means what this product enforces: `enum`, `minLength`, `maxLength`,
+ * `default`, and `pattern` (anchored, because JSON Schema matches a pattern anywhere in the
+ * value while the engine matches it in full, and written as an ECMAScript expression evaluated
+ * with the Unicode flag). The numeric range and the format travel under the product keyword
+ * `x-pipelinek-constraints`, because the standard `minimum`, `maximum` and `format` do not
+ * enforce over a text value: JSON Schema ignores a numeric bound on a text, and reads `format`
+ * as an annotation unless the `format-assertion` vocabulary is enabled.
  *
  * ## Why it is a REPRESENTATION and not another authority
  *
@@ -52,6 +57,16 @@ object ParameterDescription {
      * rules it is written against without having to ask.
      */
     const val DIALECT: String = "https://json-schema.org/draft/2020-12/schema"
+
+    /**
+     * The keyword that carries the constraints the standard vocabulary does not enforce over a
+     * text value: the numeric range and the format.
+     *
+     * The name follows the vendor extension convention (`x-`), so a standard reader treats the
+     * value as an annotation it ignores instead of applying a rule this product never meant it
+     * to apply.
+     */
+    private const val DECLARED_CONSTRAINTS: String = "x-pipelinek-constraints"
 
     /**
      * The description of [declaration].
@@ -129,10 +144,33 @@ object ParameterDescription {
         constraints.pattern?.let { put("pattern", JsonPrimitive(BoundedRegex.anchored(it))) }
         constraints.minLength?.let { put("minLength", JsonPrimitive(it)) }
         constraints.maxLength?.let { put("maxLength", JsonPrimitive(it)) }
-        constraints.minimum?.let { put("minimum", JsonPrimitive(it)) }
-        constraints.maximum?.let { put("maximum", JsonPrimitive(it)) }
-        constraints.format?.let { put("format", JsonPrimitive(it.wireName)) }
+        declaredConstraintsOf(constraints)?.let { put(DECLARED_CONSTRAINTS, it) }
         spec.defaultValue.textOrNull()?.let { put("default", JsonPrimitive(it)) }
+    }
+
+    /**
+     * The constraints the document carries under `x-pipelinek-constraints`, or null when the
+     * declaration declares none of them.
+     *
+     * ## Why a product keyword and not the standard names
+     *
+     * Because the standard keywords mean something else than this declaration says: `minimum`
+     * and `maximum` constrain a JSON number and a JSON Schema validator ignores them on a
+     * text, and `format` is an annotation unless a consumer enables the `format-assertion`
+     * vocabulary. Written at the top level they would describe a rule no standard validator
+     * applies while the declaration applies it to the text. The three constraints therefore
+     * travel together under a vendor keyword, which a standard reader ignores and a reader of
+     * this product reads as what it is.
+     */
+    private fun declaredConstraintsOf(constraints: ParameterConstraints): JsonObject? {
+        if (constraints.minimum == null && constraints.maximum == null && constraints.format == null) {
+            return null
+        }
+        return buildJsonObject {
+            constraints.minimum?.let { put("minimum", JsonPrimitive(it)) }
+            constraints.maximum?.let { put("maximum", JsonPrimitive(it)) }
+            constraints.format?.let { put("format", JsonPrimitive(it.wireName)) }
+        }
     }
 
     /**

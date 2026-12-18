@@ -352,9 +352,13 @@ class ParameterConstraintsTest {
         assertEquals("^(?:[a-z][a-z0-9-]*)\$", service.string("pattern"))
         assertEquals(3, service.number("minLength"))
         assertEquals(20, service.number("maxLength"))
-        assertEquals(0, service.number("minimum"))
-        assertEquals(99, service.number("maximum"))
-        assertEquals("email", service.string("format"))
+        assertNull(service["minimum"], "a JSON Schema numeric bound on a text is ignored")
+        assertNull(service["maximum"], "a JSON Schema numeric bound on a text is ignored")
+        assertNull(service["format"], "a JSON Schema format is an annotation unless asserted")
+        val declared = service["x-pipelinek-constraints"] as JsonObject
+        assertEquals(0, declared.number("minimum"))
+        assertEquals(99, declared.number("maximum"))
+        assertEquals("email", declared.string("format"))
         assertEquals(listOf("api", "web"), strings(service["enum"]))
         assertEquals("api", service.string("default"))
 
@@ -362,6 +366,7 @@ class ParameterConstraintsTest {
         assertEquals(listOf("fast", "safe"), strings(mode["enum"]))
         assertEquals(4, mode.number("maxLength"))
         assertNull(mode["minLength"])
+        assertNull(mode["x-pipelinek-constraints"])
 
         val plain = properties["plain"] as JsonObject
         assertEquals(setOf("type"), plain.keys)

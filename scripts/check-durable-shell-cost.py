@@ -111,8 +111,8 @@ CENSUS: dict[tuple[str, str, str], list[tuple[str, str]]] = {
     (f"{SDK}/ShellProcessLauncher.kt", "launch", "create"): [
         (PURPOSE_CHILD, "the execution's own child: the wrapper, and the handle the launch keeps IS the wrapper"),
     ],
-    (f"{SDK}/ShellProcessLauncher.kt", "terminateStartedChild", "create"): [
-        (PURPOSE_SIGNAL, "the KILL to the session of a child a failed launch started and will not return: the launch owns the child until it hands it over, so ending it when the preparation fails after the start is the launch's own teardown, not a probe"),
+    (f"{SDK}/ShellProcessTermination.kt", "awaitGone", "wait"): [
+        (PURPOSE_CADENCE, "the termination authority re-reads whether each candidate is still the same live process until none is left or the bounded deadline passes"),
     ],
     (f"{SDK}/ProcessRendezvousHost.kt", "materialiseFifos", "create"): [
         (PURPOSE_PROTOCOL, "the protocol's own FIFOs: named files of the durable format"),
@@ -128,20 +128,6 @@ CENSUS: dict[tuple[str, str, str], list[tuple[str, str]]] = {
     ],
     (f"{SDK}/ShellWatchdog.kt", "settle", "wait"): [
         (PURPOSE_CADENCE, "the latch is re-read until the watch publishes it"),
-    ],
-    (f"{SDK}/ShellWatchdog.kt", "killWithCookieScan", "wait"): [
-        (PURPOSE_GRACE, "the window the TERM is given before the escalation replaces it"),
-    ],
-    (f"{SDK}/ShellWatchdog.kt", "terminateSession", "create"): [
-        (PURPOSE_SIGNAL, "the TERM to the session"),
-        (PURPOSE_SIGNAL, "the KILL that replaces the TERM when the signal cannot be delivered"),
-    ],
-    (f"{SDK}/ShellWatchdog.kt", "escalateToKill", "create"): [
-        (PURPOSE_SIGNAL, "the KILL to the session, when the grace did not suffice"),
-        (PURPOSE_QUESTION, "whether the session is still there, asked on the expired path to decide whether a sweep is needed"),
-    ],
-    (f"{SDK}/ShellWatchdog.kt", "escalateToKill", "wait"): [
-        (PURPOSE_CADENCE, "the tree is re-read until it is gone or the escalation's own deadline passes"),
     ],
     (f"{SDK}/ShellResultPoll.kt", "await", "wait"): [
         (PURPOSE_CADENCE, "the wrapper's state is re-read until it ends the wait"),

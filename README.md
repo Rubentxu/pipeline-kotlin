@@ -467,7 +467,7 @@ core.sh
   deprecation   (none)
 ```
 
-The payload schema is the one the step's codec declares: 33 of the 35 core steps declare an input schema —only `core.agent` and `core.when` declare none— and nine entries declare a schema of the output, the eight of `core-utils` and `http.request`. A step that declares no schema publishes none, and its card says `(none)`.
+The payload schema is the one the step's codec declares: 34 of the 36 core steps declare an input schema —only `core.agent` and `core.when` declare none— and nine entries declare a schema of the output, the eight of `core-utils` and `http.request`. A step that declares no schema publishes none, and its card says `(none)`.
 
 The table of equivalences with Jenkins is NOT written here, and that is the point: it lives in the catalogue, which is built from the code —every step declares its equivalent and its divergence in the descriptor that describes it, and the catalogue reads them. A table written in a document is a second authority for a fact the code already owns, and it drifts the first time a step is added. This README names the verbs that read it (`pipelinek steps` for the index, `pipelinek describe` for the card of one entry, `pipelinek migrate` for what it offers for a step of Jenkins) and the document that carries it; the readable table is generated from that same code for the web.
 
@@ -972,12 +972,12 @@ Four more plugins ship in the distribution as working examples of the contract: 
 
 ### Extended ecosystem
 
-These projects are built around PipelineK. Each one declares the SDK it was built against — a project pinned to an older SDK does not load with the current release. This tree declares product version **0.104.0**, and the Studio pin below is **not aligned** with that line: Studio is a preview that still runs against its own pinned SDK, so nothing here claims Studio supports the current release.
+These projects are built around PipelineK. Each one declares the SDK it was built against — a project pinned to an older SDK does not load with the current release. This tree declares product version **0.109.0**, and the Studio pin below is **not aligned** with that line: Studio is a preview that still runs against its own pinned SDK, so nothing here claims Studio supports the current release.
 
 | Project | What it is | Maturity | Declared SDK |
 |---|---|---|---|
 | pipelinek-fabric | Distributed control plane: workers, podman and Kubernetes providers. *Repository not public yet* | Preview | Pinned to 0.62.0 |
-| [pipelinek-studio](https://github.com/Rubentxu/pipelinek-studio) | Web UI, MCP stdio server and VS Code extension over a real PipelineK process | Preview | Pinned to 0.48.0-rc1 (preview; not aligned with 0.104.0) |
+| [pipelinek-studio](https://github.com/Rubentxu/pipelinek-studio) | Web UI, MCP stdio server and VS Code extension over a real PipelineK process | Preview | Pinned to 0.48.0-rc1 (preview; not aligned with 0.109.0) |
 | [pipelinek-policy](https://github.com/Rubentxu/pipelinek-policy) | Policy checks as a plugin (`policy.check`) | Preview | Declares `[0.47.0, 0.49.0)` |
 | [pipelinek-assurance](https://github.com/Rubentxu/pipelinek-assurance) | Assurance checks as a plugin | In development | Declares `[0.48.0, 0.52.0)`; its handler cannot execute live yet |
 | [pipelinek-saga](https://github.com/Rubentxu/pipelinek-saga) | Saga contract for compensations | In development | Declares no range yet |

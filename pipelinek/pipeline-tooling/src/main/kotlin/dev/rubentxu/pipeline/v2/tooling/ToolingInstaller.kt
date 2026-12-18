@@ -190,9 +190,6 @@ object ToolingInstaller {
      * disabled. The answer is a domain provider either way, so a caller
      * holding it cannot tell — and does not need to tell — which
      * implementation stands behind it.
-     *
-     * @throws IllegalArgumentException when the options contradict their
-     *   mode; the message names the field and the mode that owns it.
      */
     fun create(options: ToolingOptions): ToolProvider = when (options.mode) {
         ToolingMode.READ_ONLY -> InstalledToolReader(options.root)

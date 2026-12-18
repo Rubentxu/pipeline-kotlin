@@ -24,7 +24,7 @@ import kotlinx.serialization.json.jsonPrimitive
  * ## What a session is
  *
  * A lease the service holds for as long as the client keeps polling it, like the session of
- * [registerCredentialProvider]. The releases stay with the client: a run that is started with
+ * [ServiceClient.registerCredentialProvider]. The releases stay with the client: a run that is started with
  * `toolProvider = provider` asks the session for a release at the moment a `withTools` scope
  * needs one, and the client answers with the descriptor of a release already installed on
  * the machine the run executes on, or denies the ask. The service transports the descriptor;

@@ -1689,7 +1689,7 @@ internal class ServiceRunSupervisor(
         if (delivered.isEmpty()) return SnapshotOutcome.None
         val path = supervisionDir.resolve(RUN_INPUTS_NAME)
         return try {
-            writeRunInputs(path, delivered)
+            writeRunInputsSnapshot(path, delivered)
             SnapshotOutcome.Written(path)
         } catch (failure: Exception) {
             liveRuns.decrementAndGet()
@@ -1701,43 +1701,6 @@ internal class ServiceRunSupervisor(
             )
             if (key != null) registry.fail(key, refusal)
             SnapshotOutcome.Refused(refusal)
-        }
-    }
-
-    /**
-     * Writes the snapshot of [parameters] at [path].
-     *
-     * ## What the file holds
-     *
-     * The schema of the document and the values that were DELIVERED. The defaults are not
-     * written: the child knows the declaration of the script, and it applies the defaults
-     * of THAT declaration when it checks the values.
-     */
-    private fun writeRunInputs(path: Path, delivered: Map<String, String>) {
-        val directory = checkNotNull(path.parent) { "the snapshot has no directory" }
-        val document = runInputsDocument(delivered)
-        val temporary = Files.createTempFile(directory, RUN_INPUTS_NAME, ".tmp")
-        try {
-            Files.setPosixFilePermissions(
-                temporary,
-                setOf(
-                    java.nio.file.attribute.PosixFilePermission.OWNER_READ,
-                    java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
-                ),
-            )
-            Files.writeString(temporary, document.toString())
-            try {
-                Files.move(
-                    temporary,
-                    path,
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
-            }
-        } finally {
-            Files.deleteIfExists(temporary)
         }
     }
 

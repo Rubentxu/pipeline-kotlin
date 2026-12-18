@@ -81,6 +81,7 @@ internal fun compileDurableScript(
     pluginJars: List<String>,
     telemetry: PipelineTelemetry,
     cache: CompiledScriptCache = CompiledScriptCache.fromEnvironment(),
+    deliveredParameters: Map<String, String> = emptyMap(),
 ): DurableScript {
     val sourceId = ScriptedSourceId(scriptPath.fileName.toString())
     val form = ScriptedFrontendForm.select(ScriptedSource(sourceId, scriptContent))
@@ -93,6 +94,7 @@ internal fun compileDurableScript(
             pluginJars = pluginJars,
             telemetry = telemetry,
             cache = cache,
+            deliveredParameters = deliveredParameters,
         )
         ScriptedFrontendForm.Form.GENERATOR_LEVEL -> compileGeneratorLevelScript(
             eventStore = eventStore,
@@ -118,6 +120,7 @@ private fun compileEagerScript(
     pluginJars: List<String>,
     telemetry: PipelineTelemetry,
     cache: CompiledScriptCache,
+    deliveredParameters: Map<String, String>,
 ): DurableScript {
     val compilation = compileScriptForRun(
         eventStore = eventStore,
@@ -126,6 +129,7 @@ private fun compileEagerScript(
         pluginJars = pluginJars,
         telemetry = telemetry,
         cache = cache,
+        deliveredParameters = deliveredParameters,
     )
     val pipeline = compilation.pipelineSpec?.let { spec ->
         compileOrRefuse(

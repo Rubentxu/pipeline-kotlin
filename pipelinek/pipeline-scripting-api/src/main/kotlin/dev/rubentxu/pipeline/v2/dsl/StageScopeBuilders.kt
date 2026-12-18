@@ -252,6 +252,32 @@ open class StageScopeCore(
     internal var openingBlock: String? = null
 
     /**
+     * The read of the delivered values of the run, as the stage was handed it.
+     *
+     * The stage does not resolve a value by itself: the reader is the one the pipeline
+     * built over its own declaration and the map the run was given, so the stage and the
+     * pipeline cannot answer differently about one parameter. A stage built without a
+     * pipeline behind it carries the empty reader, and a read through it names the
+     * parameter it could not find.
+     */
+    internal var parameterReader: ParameterReader = ParameterReader.EMPTY
+
+    /**
+     * The typed value of the parameter [name], read while the plan is built.
+     *
+     * It answers the same value [PipelineScope.paramValue] answers, and it is the spelling
+     * a stage body uses to decide which steps it declares or which text it hands a step.
+     * The value is read while the plan is built, so it travels inside the plan and it is
+     * not read again when the step runs.
+     *
+     * @param name the name of the parameter, as the declaration spells it
+     * @throws IllegalArgumentException when [name] is not declared, when its effective value
+     *   does not fit the declared type, or when the declaration names a type this product
+     *   does not know
+     */
+    fun paramValue(name: String): ParameterValue = parameterReader.value(name)
+
+    /**
      * The scope a block of steps opens, with the NAME of the block.
      *
      * The scope carries the name, and with it the fact that the block has no
@@ -272,12 +298,14 @@ open class StageScopeCore(
             it.carrierRegistry = carrierRegistry
             it.inheritedEnvironment = visibleEnvironment()
             it.openingBlock = blockName
+            it.parameterReader = parameterReader
         }
 
     protected fun nestedScope(): StageScope =
         StageScope(stageName, runtimeConfig).also {
             it.carrierRegistry = carrierRegistry
             it.inheritedEnvironment = visibleEnvironment()
+            it.parameterReader = parameterReader
         }
 
     fun echo(text: String) {

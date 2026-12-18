@@ -7,6 +7,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 
 /**
  * Reads the snapshot of the PARAMETERS of a run.
@@ -118,6 +119,50 @@ internal object RunInputsReader {
     /** The text [key] holds, or null when it holds none. */
     private fun JsonObject.text(key: String): String? =
         (this[key] as? JsonPrimitive)?.contentOrNull
+}
+
+/**
+ * Writes the snapshot of the delivered [delivered] values at [path].
+ *
+ * ## What the file holds
+ *
+ * The schema of the document and the values that were DELIVERED. The defaults are not written:
+ * the reader knows the declaration of the script, and it applies the defaults of THAT
+ * declaration when it checks the values.
+ *
+ * ## Why it is written the way the registry writes its own
+ *
+ * Because a file that is created and only THEN chmod'ed has a window in which it exists with
+ * the mode of the umask and with the content inside. The recipe is the one the product already
+ * uses: a temporary file created with the mode it will keep, the content written into it, and
+ * an ATOMIC move into place. The file is therefore never visible under any other mode.
+ */
+internal fun writeRunInputsSnapshot(path: Path, delivered: Map<String, String>) {
+    val directory = checkNotNull(path.parent) { "the snapshot has no directory" }
+    val document = runInputsDocument(delivered)
+    val temporary = Files.createTempFile(directory, "${path.fileName}.", ".tmp")
+    try {
+        Files.setPosixFilePermissions(
+            temporary,
+            setOf(
+                java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+            ),
+        )
+        Files.writeString(temporary, document.toString())
+        try {
+            Files.move(
+                temporary,
+                path,
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
+        }
+    } finally {
+        Files.deleteIfExists(temporary)
+    }
 }
 
 /**

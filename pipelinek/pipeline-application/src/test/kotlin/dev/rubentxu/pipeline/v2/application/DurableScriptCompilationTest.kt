@@ -1,5 +1,7 @@
 package dev.rubentxu.pipeline.v2.application
 
+import dev.rubentxu.pipeline.v2.dsl.StageSpec
+import dev.rubentxu.pipeline.v2.dsl.StepSpec
 import dev.rubentxu.pipeline.v2.events.CompilationFinished
 import dev.rubentxu.pipeline.v2.events.CompilationStarted
 import dev.rubentxu.pipeline.v2.events.DomainEvent
@@ -266,6 +268,105 @@ class DurableScriptCompilationTest {
         )
     }
 
+    /**
+     * The plan reads the values the run was GIVEN while it is built, and a reused compilation is
+     * evaluated with the values of the run that reuses it.
+     *
+     * ## The guarantee
+     *
+     * The values reach the evaluation as the script's implicit receiver and do not travel in
+     * the compiled artifact: a cached compilation carries the CALL and not the values, so the
+     * second run — served by the stored artifact — builds its plan from ITS own values. That is
+     * what makes a replay of the same invocation reproduce the same plan, and what makes two
+     * runs of one script in one process build different plans without either reading the
+     * process.
+     *
+     * ## What the rows pin
+     *
+     * The first run's plan carries the text it delivered and declares the stage its boolean
+     * parameter gates; the second run, over the SAME cached artifact, carries its own text and
+     * does not declare the stage; and a third run with the second run's values builds the same
+     * plan as the second.
+     */
+    @Test
+    fun `the plan is built from the values the run was given and a reused compilation reads the new run's values`() {
+        val cache = JarCompiledScriptCache(cacheDir())
+        val script = writeScript("plan-read.pipeline.kts", PLAN_READ_SOURCE)
+        val source = Files.readString(script)
+
+        val first = compileDurableScript(
+            eventStore = RecordingSink(),
+            runId = RUN_ID,
+            scriptPath = script,
+            scriptContent = source,
+            pluginJars = emptyList(),
+            telemetry = NoopPipelineTelemetry,
+            cache = cache,
+            deliveredParameters = mapOf("target" to "prod", "deploy" to "true"),
+        )
+        val firstPlan = required(first.compilation.pipelineSpec, "the eager form produced no plan")
+        assertEquals(
+            listOf("base", "deploy"),
+            firstPlan.stages.map { it.name },
+            "the plan of the first run was not built from the values it delivered",
+        )
+        assertEquals(
+            "echo plan-read-prod",
+            shellOf(firstPlan.stages.first()),
+            "the step of the first plan does not carry the text the run delivered",
+        )
+
+        val warm = RecordingSink()
+        val second = compileDurableScript(
+            eventStore = warm,
+            runId = RUN_ID,
+            scriptPath = script,
+            scriptContent = source,
+            pluginJars = emptyList(),
+            telemetry = NoopPipelineTelemetry,
+            cache = cache,
+            deliveredParameters = mapOf("target" to "qa", "deploy" to "false"),
+        )
+        assertEquals(
+            ScriptOrigin.REUSED,
+            warm.started().single().origin,
+            "the second run was not served by the stored artifact",
+        )
+        val secondPlan = required(second.compilation.pipelineSpec, "the reused compilation produced no plan")
+        assertEquals(
+            listOf("base"),
+            secondPlan.stages.map { it.name },
+            "the reused compilation did not read the values of the run that reused it",
+        )
+        assertEquals(
+            "echo plan-read-qa",
+            shellOf(secondPlan.stages.first()),
+            "the step of the second plan does not carry the text the second run delivered",
+        )
+
+        val replay = compileDurableScript(
+            eventStore = RecordingSink(),
+            runId = RUN_ID,
+            scriptPath = script,
+            scriptContent = source,
+            pluginJars = emptyList(),
+            telemetry = NoopPipelineTelemetry,
+            cache = cache,
+            deliveredParameters = mapOf("target" to "qa", "deploy" to "false"),
+        )
+        assertEquals(
+            secondPlan,
+            required(replay.compilation.pipelineSpec, "the replay produced no plan"),
+            "the same script and the same delivered values did not build the same plan",
+        )
+    }
+
+    private fun shellOf(stage: StageSpec): String =
+        required(
+            stage.steps.filterIsInstance<StepSpec.Shell>().firstOrNull(),
+            "the stage declared no shell step",
+        ).command
+
     private fun cacheDir(): Path = workDir.resolve("compiled")
 
     private fun storedArtifacts(): List<Path> {
@@ -306,5 +407,33 @@ class DurableScriptCompilationTest {
         /** The eager DSL: the source builds the spec while the script runs. */
         const val EAGER_SOURCE =
             "pipeline {\n    stages {\n        stage(\"eager\") {\n            echo(\"hello\")\n        }\n    }\n}\n"
+
+        /**
+         * An eager pipeline whose plan READS the values the run was given: one stage carries a
+         * text parameter into its command, and a second stage is declared only when a boolean
+         * parameter is true in the run that builds the plan.
+         */
+        val PLAN_READ_SOURCE = """
+            pipeline {
+                parameters {
+                    string("target", defaultValue = "staging")
+                    boolean("deploy", defaultValue = false)
+                }
+                stages {
+                    stage("base") {
+                        val target = when (val value = paramValue("target")) {
+                            is ParameterValue.Text -> value.value
+                            else -> "none"
+                        }
+                        sh("echo plan-read-" + target)
+                    }
+                    if (paramValue("deploy") == ParameterValue.Flag(true)) {
+                        stage("deploy") {
+                            echo("deploying")
+                        }
+                    }
+                }
+            }
+        """.trimIndent()
     }
 }

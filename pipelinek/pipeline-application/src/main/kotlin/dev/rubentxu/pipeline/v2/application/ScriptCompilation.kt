@@ -100,6 +100,13 @@ internal data class ScriptCompilation(
  * ending. The product does not turn the author's exception into a failure
  * kind here — it rethrows it so the author reads their own message — so
  * claiming a class would be a claim the product did not make.
+ *
+ * ## The values the run was given
+ *
+ * The [deliveredParameters] are the values this run was given, and the script builds its plan
+ * from them while it is evaluated: the host provides them as the script's implicit receiver.
+ * They travel in the run's own invocation and in no process-wide state, so the same script
+ * compiled for two runs gives each run the plan ITS values describe.
  */
 internal fun compileScriptForRun(
     eventStore: EventSink,
@@ -108,8 +115,14 @@ internal fun compileScriptForRun(
     pluginJars: List<String>,
     telemetry: PipelineTelemetry,
     cache: CompiledScriptCache = CompiledScriptCache.fromEnvironment(),
+    deliveredParameters: Map<String, String> = emptyMap(),
 ): ScriptCompilation = measureCompilation(runId, telemetry) {
-    val host = Kotlin24ScriptingHost(eventStore, runId, cache)
+    val host = Kotlin24ScriptingHost(
+        eventSink = eventStore,
+        runId = runId,
+        cache = cache,
+        deliveredParameters = deliveredParameters,
+    )
     val dslClasspath = computeScriptClasspath(pluginJars)
     val definition = ScriptDefinition.file(scriptPath, classpath = dslClasspath)
     compileEagerDefinition(host, definition)

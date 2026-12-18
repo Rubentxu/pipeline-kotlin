@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.release
 
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -38,8 +39,15 @@ class PublishedContractLedgerFileTest {
      * test reads each named tag's rendered `.api` — the same rendering the compatibility gate
      * compares — and asks its surface whether it carries the key.
      *
-     * A removal whose named versions have no observable tag or no `.api` dump is not judged:
-     * the history cannot answer for it, and a guess would not be a measurement.
+     * An entry that authorizes removals has to name the versions whose history answers for
+     * them: an entry that names no version, a removal none of the versions it names carried,
+     * or a module the compatibility gate compares whose named versions publish no observable
+     * `.api` dump is a failure and not a skip. A guess would not be a measurement, and a
+     * removal the history cannot answer for is not a measured removal. A version is observable
+     * through its own tag or, when its train closed without one, through the candidate tags of
+     * that same version. The one exemption is a module that publishes no `.api` dump at all:
+     * the gate compares no surface there, and the entry records vocabulary rather than dump
+     * keys.
      */
     @Test
     fun `every authorized removal existed in at least one published version it names`() {
@@ -81,31 +89,120 @@ class PublishedContractLedgerFileTest {
             return surfaces[key]
         }
 
-        val failures = ArrayList<String>()
-        var judged = 0
-        for (entry in ledger.entries) {
+        val modulesWithDump = ledger.entries.map { it.module }.distinct()
+            .filter { module -> Files.isRegularFile(repository.resolve("pipelinek/$module/api/$module.api")) }
+            .toSet()
+        val violations = removalViolations(ledger.entries, tags, modulesWithDump) { tag, module ->
+            surfaceOf(tag, module)
+        }
+
+        assertTrue(
+            violations.isEmpty(),
+            "authorized removals the published history does not account for:\n" + violations.joinToString("\n"),
+        )
+    }
+
+    @Test
+    fun `the guard fails an entry that authorizes a removal without a version its history can observe`() {
+        val removal = "dev/example/Foo#bar()V"
+        val surface = PublishedApiSurfaceReader.read(
+            "public final class dev/example/Foo {\n\tpublic final fun bar ()V\n}\n",
+        )
+        val tags = setOf("v1.0.0", "v1.1.0-rc1")
+        val surfaces = mapOf("v1.0.0" to surface, "v1.1.0-rc1" to surface)
+
+        val noVersion = ledgerEntry(versions = emptyList(), removals = listOf(removal))
+        val unobservableVersion = ledgerEntry(versions = listOf("9.9.9"), removals = listOf(removal))
+        val missingRemoval = ledgerEntry(versions = listOf("1.0.0"), removals = listOf("dev/example/Foo#gone()V"))
+        val carriedRemoval = ledgerEntry(versions = listOf("1.0.0"), removals = listOf(removal))
+        val candidateTagged = ledgerEntry(versions = listOf("1.1.0"), removals = listOf(removal))
+        val uncomparedModule = ledgerEntry(
+            module = "pipeline-application",
+            versions = listOf("1.0.0"),
+            removals = listOf("isolated"),
+        )
+
+        val violations = removalViolations(
+            listOf(noVersion, unobservableVersion, missingRemoval, carriedRemoval, candidateTagged, uncomparedModule),
+            tags,
+            setOf("pipeline-domain"),
+        ) { tag, _ -> surfaces[tag] }
+
+        assertEquals(3, violations.size, "the guard judged the synthetic entries as: $violations")
+        assertTrue(violations[0].contains("names no published version"), violations[0])
+        assertTrue(violations[1].contains("observable .api dump"), violations[1])
+        assertTrue(violations[2].contains("no published version it names carries it"), violations[2])
+    }
+
+    /**
+     * One sentence per authorized removal [entries] cannot account for in the published
+     * history [tags].
+     *
+     * [surfaceOf] answers the surface a tag published for a module, or null when that tag
+     * publishes no `.api` dump for it; [modulesWithDump] names the modules whose surface the
+     * compatibility gate compares.
+     */
+    private fun removalViolations(
+        entries: List<PublishedContractExceptionEntry>,
+        tags: Set<String>,
+        modulesWithDump: Set<String>,
+        surfaceOf: (tag: String, module: String) -> PublishedApiSurface?,
+    ): List<String> {
+        val violations = ArrayList<String>()
+        for (entry in entries) {
+            if (entry.authorizedRemovals.isEmpty()) continue
+            if (entry.appliesToVersions.isEmpty()) {
+                violations += "${entry.module} ${entry.sha.take(12)} authorizes " +
+                    "${entry.authorizedRemovals.size} removal(s) and names no published version"
+                continue
+            }
+            if (entry.module !in modulesWithDump) continue
+            val observable = entry.appliesToVersions
+                .flatMap { version -> observableTagsOf(version, tags) }
+                .mapNotNull { tag -> surfaceOf(tag, entry.module)?.let { surface -> tag to surface } }
             for (removal in entry.authorizedRemovals) {
-                val observable = entry.appliesToVersions
-                    .asSequence()
-                    .map { version -> "v" + version }
-                    .filter { tag -> tag in tags }
-                    .mapNotNull { tag -> surfaceOf(tag, entry.module)?.let { surface -> tag to surface } }
-                    .toList()
-                if (observable.isEmpty()) continue
-                judged += 1
-                if (observable.none { (_, surface) -> surfaceCarries(surface, removal) }) {
-                    failures += "${entry.module} ${entry.sha.take(12)} names '$removal' for " +
+                if (observable.isEmpty()) {
+                    violations += "${entry.module} ${entry.sha.take(12)} names '$removal' for " +
+                        "${entry.appliesToVersions}, and none of those versions has an observable .api dump"
+                } else if (observable.none { (_, surface) -> surfaceCarries(surface, removal) }) {
+                    violations += "${entry.module} ${entry.sha.take(12)} names '$removal' for " +
                         "${entry.appliesToVersions}, and no published version it names carries it"
                 }
             }
         }
-
-        assumeTrue(judged > 0, "no published surface is observable in this clone")
-        assertTrue(
-            failures.isEmpty(),
-            "authorized removals no named published version carries:\n" + failures.joinToString("\n"),
-        )
+        return violations
     }
+
+    /**
+     * The tags that make [version] observable in this clone.
+     *
+     * A version is tagged with its own name when its train closed, and with a candidate
+     * suffix while the train stayed open; either is the history of that version, and the
+     * versions an entry names are measured against what those tags published.
+     */
+    private fun observableTagsOf(version: String, tags: Set<String>): List<String> {
+        val exact = "v$version"
+        if (exact in tags) return listOf(exact)
+        return tags.filter { tag -> tag.startsWith("$exact-") }.sorted()
+    }
+
+    /** An entry of the ledger for the synthetic rows of the guard. */
+    private fun ledgerEntry(
+        module: String = "pipeline-domain",
+        versions: List<String> = listOf("1.0.0"),
+        removals: List<String> = emptyList(),
+    ) = PublishedContractExceptionEntry(
+        module = module,
+        sha = "0123456789abcdef0123456789abcdef01234567",
+        surface = "one declaration of $module",
+        change = "the declaration was withdrawn",
+        permittingMaturity = "EXPERIMENTAL",
+        reasoning = listOf("the row exercises the guard"),
+        removalBoundary = "the named versions",
+        appliesToVersions = versions,
+        authorizedRemovals = removals,
+        evidence = "measured for the guard",
+    )
 
     /** The root of the repository, read from the path of its ledger. */
     private fun repositoryRoot(): Path = ledgerPath().toAbsolutePath().parent.parent.parent

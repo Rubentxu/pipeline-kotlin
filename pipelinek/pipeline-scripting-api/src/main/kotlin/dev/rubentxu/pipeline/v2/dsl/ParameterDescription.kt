@@ -214,10 +214,38 @@ object ParameterDescription {
      * The prefixes the product owns, as a regular expression.
      *
      * It is built from the validator's own prefixes, read and not copied, for the same reason
-     * the shape of a name is.
+     * the shape of a name is. Each prefix is escaped for the declared dialect: an ECMAScript
+     * expression read with the Unicode flag refuses an escape before a character that is not
+     * a syntax character, so the escape is the one that dialect reads and not a quoting form
+     * of another flavour.
      */
     private val RESERVED_PATTERN: String =
         RunInputs.RESERVED_PREFIXES.joinToString("|", prefix = "^(", postfix = ")") {
-            Regex.escape(it)
+            escapeForPattern(it)
         }
+
+    /** The characters an unescaped pattern of the declared dialect reads as operators. */
+    private const val PATTERN_SYNTAX: String = "\\^$.|?*+()[]{}/"
+
+    /**
+     * [text] as the literal body of a pattern in the declared dialect.
+     *
+     * Every syntax character is escaped one by one and every line terminator is written as
+     * its escape sequence; any other character stands for itself. Quoting the whole text
+     * with a pair of delimiters is not an option: that quoting form belongs to another regex
+     * flavour, and this dialect reads the escape of a letter as an error when the Unicode
+     * flag is on.
+     */
+    private fun escapeForPattern(text: String): String = buildString {
+        for (character in text) {
+            when {
+                character in PATTERN_SYNTAX -> append('\\').append(character)
+                character == '\n' -> append("\\n")
+                character == '\r' -> append("\\r")
+                character == '\u2028' -> append("\\u2028")
+                character == '\u2029' -> append("\\u2029")
+                else -> append(character)
+            }
+        }
+    }
 }

@@ -372,24 +372,30 @@ class RunInputs private constructor(
          *
          * ## Why the extension exists
          *
-         * Because the first encoding carried the default as its text and lost two facts the
-         * declaration states: the empty text was the same text as declaring none, and the
-         * obligation and the description were not written at all. Those facts are appended
-         * only when they say something the first encoding could not, so a request named by
-         * the first encoding keeps the text — and therefore the fingerprint — it had.
+         * Because the first encoding wrote neither the obligation nor the description of a
+         * declaration. Those facts are appended only when they say something the first
+         * encoding could not, so a request named by the first encoding keeps the text — and
+         * therefore the fingerprint — it had.
+         *
+         * ## Why the empty text carries no mark
+         *
+         * Because the first encoding wrote the empty default and the absent one with the same
+         * bytes, and a mark for the empty text would rename every request already recorded
+         * against a declaration with an empty default: a repetition of it after an upgrade
+         * would be answered as a conflict instead of with the run it named. The fingerprint is
+         * of the REQUEST and keeps the conflation the first encoding had; the identity of the
+         * DECLARATION — the digest the wire names a contract with — is what tells the empty
+         * text from the absence.
          *
          * ## What each mark is
          *
-         * `e` says the parameter declares the EMPTY text, which the first encoding could not
-         * tell apart from declaring none; `r` and `o` say the parameter is required or optional
-         * when that differs from the rule the first encoding derived (no default required the
-         * value); `d` is the length of the description and the description itself, so a
-         * description cannot imitate another mark.
+         * `r` and `o` say the parameter is required or optional when that differs from the
+         * rule the first encoding derived (no default required the value); `d` is the length
+         * of the description and the description itself, so a description cannot imitate
+         * another mark.
          */
         private fun extensionsOf(spec: ParameterSpec): String = buildString {
-            val default = spec.defaultValue
-            if (default is ParameterDefault.Text && default.value.isEmpty()) append('e')
-            val derived = default == ParameterDefault.Absent
+            val derived = spec.defaultValue == ParameterDefault.Absent
             if (spec.required != derived) append(if (spec.required) 'r' else 'o')
             spec.description?.let { description ->
                 append('d').append(description.length.toString()).append(':').append(description)

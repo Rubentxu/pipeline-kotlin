@@ -370,8 +370,7 @@ class RunInputsTest {
     }
 
     @Test
-    fun `the canonical text tells the declared absence from the empty text`() {
-        val absent = listOf(ParameterSpec(name = "target", type = RunInputs.TYPE_STRING, required = false))
+    fun `the canonical text of a legacy empty default keeps the bytes of the first encoding`() {
         val empty = listOf(
             ParameterSpec(
                 name = "target",
@@ -381,10 +380,20 @@ class RunInputsTest {
             ),
         )
 
-        assertNotEquals(
-            RunInputs.canonicalText(absent, emptyMap()),
-            RunInputs.canonicalText(empty, emptyMap()),
+        // The bytes the first encoding wrote for this declaration: a repetition recorded
+        // before the typed default existed has to be the same request after it.
+        assertEquals("6:target=6:string=0:=0:=-1:", RunInputs.canonicalText(empty, emptyMap()))
+        assertEquals(
+            "6:target=6:string=0:=0:=0:",
+            RunInputs.canonicalText(empty, mapOf("target" to "")),
         )
+    }
+
+    @Test
+    fun `the canonical text of a legacy absent default keeps the bytes of the first encoding`() {
+        val absent = listOf(ParameterSpec(name = "target", type = RunInputs.TYPE_STRING))
+
+        assertEquals("6:target=6:string=0:=0:=-1:", RunInputs.canonicalText(absent, emptyMap()))
     }
 
     @Test

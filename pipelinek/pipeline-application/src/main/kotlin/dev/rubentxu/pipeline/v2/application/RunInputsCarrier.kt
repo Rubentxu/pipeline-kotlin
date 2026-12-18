@@ -84,6 +84,11 @@ internal object RunInputsCarrier {
      * The values a reused run is built from, or the refusal that names the parameters the
      * invocation delivers differently.
      *
+     * An invocation that delivers NO value takes the values the run was started with: `--resume`
+     * is spelled without parameters, and that is the resume that rebuilds the recorded plan. An
+     * invocation that delivers values has to deliver the run's own: any name it adds, removes or
+     * gives another value is refused by name, and the refusal never echoes a value.
+     *
      * @param runId the identity of the run, named by the refusal
      * @param recorded the values the run was started with, or null when it carries no record
      * @param invocation the values the invocation delivers
@@ -95,6 +100,7 @@ internal object RunInputsCarrier {
         invocation: Map<String, String>,
     ): Map<String, String> {
         val known = recorded ?: emptyMap()
+        if (invocation.isEmpty()) return known
         val changed = (known.keys + invocation.keys)
             .filter { known[it] != invocation[it] }
             .sorted()
@@ -105,12 +111,10 @@ internal object RunInputsCarrier {
         } else {
             "the run $runId was started with other parameters: this invocation changes $names"
         }
-        throw CommandRefused(
-            CliExit.InvalidArgument(
-                message = "$what. A run that keeps its identity keeps the parameters it was " +
-                    "started with; --rerun starts a run with the values of this invocation.",
-            ),
-        )
+        val message = "$what. A run that keeps its identity keeps the parameters it was " +
+            "started with; --rerun starts a run with the values of this invocation."
+        System.err.println("Error: $message")
+        throw CommandRefused(CliExit.InvalidArgument(message = message))
     }
 
     /**

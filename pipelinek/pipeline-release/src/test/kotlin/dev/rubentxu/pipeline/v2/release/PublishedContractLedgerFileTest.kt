@@ -45,9 +45,10 @@ class PublishedContractLedgerFileTest {
      * `.api` dump is a failure and not a skip. A guess would not be a measurement, and a
      * removal the history cannot answer for is not a measured removal. A version is observable
      * through its own tag or, when its train closed without one, through the candidate tags of
-     * that same version. The one exemption is a module that publishes no `.api` dump at all:
-     * the gate compares no surface there, and the entry records vocabulary rather than dump
-     * keys.
+     * that same version. A module that publishes no `.api` dump is exempt only when it is named
+     * in [MODULES_WITHOUT_BASELINE]: the gate compares no surface there, and the entry records
+     * vocabulary rather than dump keys. An entry whose module is neither a published surface
+     * nor named in that list is a failure.
      */
     @Test
     fun `every authorized removal existed in at least one published version it names`() {
@@ -92,9 +93,12 @@ class PublishedContractLedgerFileTest {
         val modulesWithDump = ledger.entries.map { it.module }.distinct()
             .filter { module -> Files.isRegularFile(repository.resolve("pipelinek/$module/api/$module.api")) }
             .toSet()
-        val violations = removalViolations(ledger.entries, tags, modulesWithDump) { tag, module ->
-            surfaceOf(tag, module)
-        }
+        val violations = removalViolations(
+            ledger.entries,
+            tags,
+            modulesWithDump,
+            MODULES_WITHOUT_BASELINE,
+        ) { tag, module -> surfaceOf(tag, module) }
 
         assertTrue(
             violations.isEmpty(),
@@ -121,17 +125,32 @@ class PublishedContractLedgerFileTest {
             versions = listOf("1.0.0"),
             removals = listOf("isolated"),
         )
+        val unknownModule = ledgerEntry(
+            module = "pipeline-nonexistent",
+            versions = listOf("1.0.0"),
+            removals = listOf("dev/example/Gone"),
+        )
 
         val violations = removalViolations(
-            listOf(noVersion, unobservableVersion, missingRemoval, carriedRemoval, candidateTagged, uncomparedModule),
+            listOf(
+                noVersion,
+                unobservableVersion,
+                missingRemoval,
+                carriedRemoval,
+                candidateTagged,
+                uncomparedModule,
+                unknownModule,
+            ),
             tags,
             setOf("pipeline-domain"),
+            MODULES_WITHOUT_BASELINE,
         ) { tag, _ -> surfaces[tag] }
 
-        assertEquals(3, violations.size, "the guard judged the synthetic entries as: $violations")
+        assertEquals(4, violations.size, "the guard judged the synthetic entries as: $violations")
         assertTrue(violations[0].contains("names no published version"), violations[0])
         assertTrue(violations[1].contains("observable .api dump"), violations[1])
         assertTrue(violations[2].contains("no published version it names carries it"), violations[2])
+        assertTrue(violations[3].contains("publishes no .api dump"), violations[3])
     }
 
     /**
@@ -140,12 +159,14 @@ class PublishedContractLedgerFileTest {
      *
      * [surfaceOf] answers the surface a tag published for a module, or null when that tag
      * publishes no `.api` dump for it; [modulesWithDump] names the modules whose surface the
-     * compatibility gate compares.
+     * compatibility gate compares, and [modulesWithoutBaseline] is the explicit list of modules
+     * that publish no `.api` dump and are therefore exempt.
      */
     private fun removalViolations(
         entries: List<PublishedContractExceptionEntry>,
         tags: Set<String>,
         modulesWithDump: Set<String>,
+        modulesWithoutBaseline: Set<String>,
         surfaceOf: (tag: String, module: String) -> PublishedApiSurface?,
     ): List<String> {
         val violations = ArrayList<String>()
@@ -156,7 +177,13 @@ class PublishedContractLedgerFileTest {
                     "${entry.authorizedRemovals.size} removal(s) and names no published version"
                 continue
             }
-            if (entry.module !in modulesWithDump) continue
+            if (entry.module in modulesWithoutBaseline) continue
+            if (entry.module !in modulesWithDump) {
+                violations += "${entry.module} ${entry.sha.take(12)} authorizes " +
+                    "${entry.authorizedRemovals.size} removal(s) for a module that publishes no .api " +
+                    "dump and is not declared as a module the gate does not compare"
+                continue
+            }
             val observable = entry.appliesToVersions
                 .flatMap { version -> observableTagsOf(version, tags) }
                 .mapNotNull { tag -> surfaceOf(tag, entry.module)?.let { surface -> tag to surface } }
@@ -203,6 +230,16 @@ class PublishedContractLedgerFileTest {
         authorizedRemovals = removals,
         evidence = "measured for the guard",
     )
+
+    private companion object {
+        /**
+         * Modules that publish no `.api` dump, so the compatibility gate never compares them.
+         *
+         * The list is explicit and not derived from the ledger: a module an entry names that is
+         * neither a published baseline nor here is a failure of the guard.
+         */
+        val MODULES_WITHOUT_BASELINE: Set<String> = setOf("pipeline-application")
+    }
 
     /** The root of the repository, read from the path of its ledger. */
     private fun repositoryRoot(): Path = ledgerPath().toAbsolutePath().parent.parent.parent

@@ -71,17 +71,30 @@ object ParameterDescription {
     /**
      * The description of [declaration].
      *
-     * The declaration is read and not interpreted: a type this product does not know is
-     * described with its own name, so the document says what was declared even when the
-     * product would not be able to check a value against it.
+     * The declaration is read and not interpreted: the type of each parameter is the name the
+     * declaration gave it and every declared constraint is projected field by field. A
+     * declaration a run refuses is NOT described: the schema of an inadmissible declaration
+     * would be a form whose every submission the validator refuses. The judgment is
+     * [RunInputs.declarationRefusal], the same one [RunInputs.of] applies, so the projection
+     * and the run cannot disagree about what is admissible.
+     *
+     * @throws IllegalArgumentException when [RunInputs.declarationRefusal] refuses
+     *   [declaration]; the message carries the reason code and the detail of the refusal.
      */
-    fun of(declaration: List<ParameterSpec>): JsonObject = buildJsonObject {
-        put("\$schema", JsonPrimitive(DIALECT))
-        put("type", JsonPrimitive("object"))
-        put("properties", propertiesOf(declaration))
-        put("required", requiredOf(declaration))
-        put("propertyNames", propertyNames())
-        put("additionalProperties", JsonPrimitive(false))
+    fun of(declaration: List<ParameterSpec>): JsonObject {
+        RunInputs.declarationRefusal(declaration)?.let { refusal ->
+            throw IllegalArgumentException(
+                "the declaration is one a run refuses (${refusal.reason}): ${refusal.detail}",
+            )
+        }
+        return buildJsonObject {
+            put("\$schema", JsonPrimitive(DIALECT))
+            put("type", JsonPrimitive("object"))
+            put("properties", propertiesOf(declaration))
+            put("required", requiredOf(declaration))
+            put("propertyNames", propertyNames())
+            put("additionalProperties", JsonPrimitive(false))
+        }
     }
 
     /**

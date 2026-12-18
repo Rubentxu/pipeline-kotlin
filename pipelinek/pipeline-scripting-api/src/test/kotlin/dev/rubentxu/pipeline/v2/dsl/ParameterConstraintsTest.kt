@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
@@ -322,8 +323,10 @@ class ParameterConstraintsTest {
                 string("SERVICE", defaultValue = "api", required = false) {
                     pattern("^[a-z][a-z0-9-]*\$")
                     length(min = 3, max = 20)
-                    range(min = 0, max = 99)
                     allowed("api", "web")
+                }
+                string("PORT", required = false) {
+                    range(min = 0, max = 99)
                     format(ParameterFormat.EMAIL)
                 }
                 choice("mode", listOf("fast", "safe")) {
@@ -338,12 +341,17 @@ class ParameterConstraintsTest {
                 pattern = "^[a-z][a-z0-9-]*\$",
                 minLength = 3,
                 maxLength = 20,
-                minimum = 0,
-                maximum = 99,
                 allowedValues = listOf("api", "web"),
-                format = ParameterFormat.EMAIL,
             ),
             spec.parameters[0].constraints,
+        )
+        assertEquals(
+            ParameterConstraints(
+                minimum = 0,
+                maximum = 99,
+                format = ParameterFormat.EMAIL,
+            ),
+            spec.parameters[1].constraints,
         )
 
         val description = ParameterDescription.of(spec.parameters)
@@ -352,15 +360,18 @@ class ParameterConstraintsTest {
         assertEquals("^(?:[a-z][a-z0-9-]*)\$", service.string("pattern"))
         assertEquals(3, service.number("minLength"))
         assertEquals(20, service.number("maxLength"))
-        assertNull(service["minimum"], "a JSON Schema numeric bound on a text is ignored")
-        assertNull(service["maximum"], "a JSON Schema numeric bound on a text is ignored")
-        assertNull(service["format"], "a JSON Schema format is an annotation unless asserted")
-        val declared = service["x-pipelinek-constraints"] as JsonObject
+        assertNull(service["x-pipelinek-constraints"], "a standard keyword alone needs no product keyword")
+        assertEquals(listOf("api", "web"), strings(service["enum"]))
+        assertEquals("api", service.string("default"))
+
+        val port = properties["PORT"] as JsonObject
+        assertNull(port["minimum"], "a JSON Schema numeric bound on a text is ignored")
+        assertNull(port["maximum"], "a JSON Schema numeric bound on a text is ignored")
+        assertNull(port["format"], "a JSON Schema format is an annotation unless asserted")
+        val declared = port["x-pipelinek-constraints"] as JsonObject
         assertEquals(0, declared.number("minimum"))
         assertEquals(99, declared.number("maximum"))
         assertEquals("email", declared.string("format"))
-        assertEquals(listOf("api", "web"), strings(service["enum"]))
-        assertEquals("api", service.string("default"))
 
         val mode = properties["mode"] as JsonObject
         assertEquals(listOf("fast", "safe"), strings(mode["enum"]))
@@ -370,6 +381,54 @@ class ParameterConstraintsTest {
 
         val plain = properties["plain"] as JsonObject
         assertEquals(setOf("type"), plain.keys)
+    }
+
+    @Test
+    fun `the description refuses a declaration a run refuses`() {
+        // The engine refuses these declarations when a run starts, judged by
+        // RunInputs.declarationRefusal; a projection that returned a schema for them would
+        // describe a form whose every submission is refused.
+        val cases = listOf(
+            ParameterSpec(
+                name = "target",
+                type = RunInputs.TYPE_STRING,
+                constraints = ParameterConstraints(pattern = "(a)\\1"),
+            ) to "the-parameter-constraint-is-not-legal",
+            ParameterSpec(
+                name = "target",
+                type = RunInputs.TYPE_STRING,
+                constraints = ParameterConstraints(minLength = 4, maxLength = 2),
+            ) to "the-parameter-constraint-is-not-legal",
+            ParameterSpec(
+                name = "target",
+                type = RunInputs.TYPE_STRING,
+                constraints = ParameterConstraints(allowedValues = emptyList()),
+            ) to "the-parameter-constraint-is-not-legal",
+            ParameterSpec(
+                name = "target",
+                type = RunInputs.TYPE_STRING,
+                defaultValue = ParameterDefault.Text("BAD"),
+                constraints = ParameterConstraints(pattern = "[a-z]+"),
+            ) to "the-parameter-default-breaks-a-constraint",
+        )
+
+        for ((spec, reason) in cases) {
+            val declaration = listOf(spec)
+            assertEquals(reason, RunInputs.declarationRefusal(declaration)?.reason, "the engine accepted $spec")
+            val refused = assertInstanceOf(
+                RunInputsOutcome.Refused::class.java,
+                RunInputs.of(declaration, emptyMap()),
+                "a run accepted $spec",
+            )
+            assertEquals(reason, refused.refusal.reason)
+            val thrown = assertThrows(IllegalArgumentException::class.java) {
+                ParameterDescription.of(declaration)
+            }
+            assertTrue(
+                thrown.message.orEmpty().contains(reason),
+                "the projection did not name the reason code: ${thrown.message}",
+            )
+        }
     }
 
     private data class ValueCase(

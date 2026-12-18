@@ -120,9 +120,29 @@ class Kotlin24ScriptingHost(
      * digests that class path with the rest of the context.
      */
     private val templateClasspath: File =
+        codeSourceOf(PipelineScript::class.java, "the definition of a .pipeline.kts")
+
+    /**
+     * Where the type of the script's implicit receiver was loaded from.
+     *
+     * The definition declares [PipelineInputs] as the script's implicit receiver, so the compiler
+     * has to resolve that type on the script's classpath for the declaration to hold. The host is
+     * the one that puts it there, for the same reason it puts the template: the per-call jars of a
+     * runner name the DSL, and a caller that compiles a script against nothing but the definition
+     * would otherwise see the receiver unresolved.
+     */
+    private val receiverClasspath: File =
+        codeSourceOf(PipelineInputs::class.java, "the implicit receiver of a .pipeline.kts")
+
+    /**
+     * The location [type] was loaded from, as a canonical file.
+     *
+     * @throws IllegalArgumentException when [type] was loaded without a code source
+     */
+    private fun codeSourceOf(type: Class<*>, what: String): File =
         File(
-            requireNotNull(PipelineScript::class.java.protectionDomain.codeSource) {
-                "the definition of a .pipeline.kts was loaded without a code source"
+            requireNotNull(type.protectionDomain.codeSource) {
+                "$what was loaded without a code source"
             }.location.toURI(),
         ).canonicalFile
 
@@ -137,14 +157,14 @@ class Kotlin24ScriptingHost(
      * The definition declares no classpath on purpose (see [PipelineScript]). What a script of the
      * runner compiles against is the host's own compilation context
      * (`dependenciesFromCurrentContext()`, `wholeClasspath = false`), the template it extends
-     * ([templateClasspath]) and the per-call jars of [ScriptDefinition.classpath], the DSL and the
-     * plugins among them.
+     * ([templateClasspath]), the type of its implicit receiver ([receiverClasspath]) and the
+     * per-call jars of [ScriptDefinition.classpath], the DSL and the plugins among them.
      */
     private fun compilationConfigurationFor(classpathFiles: List<File>): ScriptCompilationConfiguration =
         createJvmCompilationConfigurationFromTemplate<PipelineScript>().with {
             jvm {
                 dependenciesFromCurrentContext()
-                updateClasspath(listOf(templateClasspath) + classpathFiles)
+                updateClasspath((listOf(templateClasspath, receiverClasspath) + classpathFiles).distinct())
             }
         }
 

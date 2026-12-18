@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.application
 
+import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.domain.durable.Clock
 import dev.rubentxu.pipeline.v2.events.durable.DurableStores
@@ -587,7 +588,12 @@ class RunParametersIntegrationTest {
          * start; it is DATA: the child checks the values against the declaration of the SCRIPT.
          */
         private val CONTRACT: List<ParameterSpec> = listOf(
-            ParameterSpec(name = "target", type = "string", defaultValue = "staging"),
+            ParameterSpec(
+                name = "target",
+                type = "string",
+                defaultValue = ParameterDefault.Text("staging"),
+                required = false,
+            ),
             ParameterSpec(name = "dryRun", type = "boolean"),
         )
 
@@ -598,7 +604,12 @@ class RunParametersIntegrationTest {
          * against the declaration of the SCRIPT, which is the truth.
          */
         private val READ_CONTRACT: List<ParameterSpec> = listOf(
-            ParameterSpec(name = "target", type = "string", defaultValue = "staging"),
+            ParameterSpec(
+                name = "target",
+                type = "string",
+                defaultValue = ParameterDefault.Text("staging"),
+                required = false,
+            ),
         )
     }
 }

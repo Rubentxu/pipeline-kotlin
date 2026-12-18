@@ -1,6 +1,7 @@
 package dev.rubentxu.pipeline.v2.application
 
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
+import dev.rubentxu.pipeline.v2.service.ParameterContractCodec
 import dev.rubentxu.pipeline.v2.service.ServiceCodec
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -106,17 +107,12 @@ internal object ParameterManifest {
             ?: return ParameterManifestReading.Unreadable("'$FIELD_CONTRACT' is not a list of parameters")
         val contract = ArrayList<ParameterSpec>(entries.size)
         for ((position, entry) in entries.withIndex()) {
-            val spec = try {
-                Json.decodeFromJsonElement(ParameterSpec.serializer(), entry)
-            } catch (_: SerializationException) {
-                null
-            } catch (_: IllegalArgumentException) {
-                null
-            }
+            val spec = ParameterContractCodec.decodeParameterSpec(entry, requireTextPrimitives = true)
             contract += spec ?: return ParameterManifestReading.Unreadable(
                 "the parameter at position $position of '$FIELD_CONTRACT' is not one this build reads: " +
-                    "a parameter carries a 'name' and a 'type' that are not blank, and maybe a " +
-                    "'defaultValue' and 'choices' that are texts",
+                    "a parameter carries a 'name' and a 'type' that are not blank, maybe a " +
+                    "'defaultValue', 'choices' and a 'description' that are texts, and maybe a " +
+                    "'required' that is a boolean, and no field this build does not know",
             )
         }
         return ParameterManifestReading.Read(ApprovedParameterManifest(scriptSha256, contract, contractSha256))

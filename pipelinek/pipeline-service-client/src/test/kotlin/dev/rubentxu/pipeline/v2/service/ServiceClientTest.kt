@@ -1,6 +1,7 @@
 package dev.rubentxu.pipeline.v2.service
 
 import dev.rubentxu.pipeline.v2.domain.AttemptId
+import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.runtime.inspect.RuntimeObservation
 import dev.rubentxu.pipeline.v2.runtime.inspect.TerminalObservation
@@ -311,7 +312,7 @@ class ServiceClientTest {
     fun `a description whose declaration is not the one its digest names is not a description`() {
         // A client that started a run under this declaration would start it under a contract
         // nobody approved: the digest names another one.
-        val other = listOf(ParameterSpec("target", "string", "production"))
+        val other = listOf(ParameterSpec("target", "string", ParameterDefault.Text("production")))
         val channel = FakeChannel(listOf(describedAnswer(DECLARATION, ServiceCodec.parameterContractDigest(other))))
 
         val answer = client(channel).describeParameters("deploy.pipeline.kts")
@@ -394,7 +395,7 @@ class ServiceClientTest {
     private companion object {
         val DECLARATION: List<ParameterSpec> = listOf(
             ParameterSpec("target", "string"),
-            ParameterSpec("region", "choice", "eu", listOf("eu", "us")),
+            ParameterSpec("region", "choice", ParameterDefault.Text("eu"), listOf("eu", "us"), required = false),
         )
     }
 }

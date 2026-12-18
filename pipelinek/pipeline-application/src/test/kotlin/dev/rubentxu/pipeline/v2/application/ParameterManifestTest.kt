@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.application
 
+import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.service.ServiceCodec
 import kotlinx.serialization.json.Json
@@ -104,10 +105,15 @@ class ParameterManifestTest {
     fun `two declarations that differ in anything are not named by the same digest`() {
         val pairs = listOf(
             listOf(choice("mode", "a,b")) to listOf(choice("mode", "a", "b")),
-            listOf(ParameterSpec("target", "string")) to listOf(ParameterSpec("target", "string", "")),
+            listOf(ParameterSpec("target", "string")) to
+                listOf(ParameterSpec("target", "string", defaultValue = ParameterDefault.Text(""))),
             listOf(ParameterSpec("a", "string"), ParameterSpec("b", "string")) to
                 listOf(ParameterSpec("b", "string"), ParameterSpec("a", "string")),
             listOf(ParameterSpec("ab", "string")) to listOf(ParameterSpec("a", "bstring")),
+            listOf(ParameterSpec("target", "string", description = "one")) to
+                listOf(ParameterSpec("target", "string", description = "another")),
+            listOf(ParameterSpec("target", "string", required = false)) to
+                listOf(ParameterSpec("target", "string", required = true)),
         )
         for ((left, right) in pairs) {
             assertNotEquals(
@@ -116,6 +122,36 @@ class ParameterManifestTest {
                 "$left and $right are two declarations, and the digest names them as one",
             )
         }
+    }
+
+    @Test
+    fun `a manifest with a boolean default is read with the flag it spells, and a JSON boolean is not a text`() {
+        val legacy = manifestWith("""[{"name":"dryRun","type":"boolean","defaultValue":"false"}]""")
+        val read = assertInstanceOf(ParameterManifestReading.Read::class.java, ParameterManifest.read(legacy))
+
+        assertEquals(ParameterDefault.Flag(false), read.manifest.contract.single().defaultValue)
+        assertEquals(false, read.manifest.contract.single().required, "a declared default was optional")
+
+        for (entry in listOf(
+            """{"name":"dryRun","type":"boolean","defaultValue":false}""",
+            """{"name":"target","type":"string","defaultValue":true}""",
+            """{"name":"target","type":"string","required":"true"}""",
+        )) {
+            assertUnreadable(manifestWith("[$entry]"), "the entry $entry")
+        }
+    }
+
+    @Test
+    fun `an obligation and a description travel in the manifest and come back as they were`() {
+        val contract = listOf(
+            ParameterSpec("target", "string", description = "where it deploys", required = true),
+            ParameterSpec("region", "string", required = false),
+        )
+        val manifest = ParameterManifest.encode(SCRIPT_SHA, contract)
+
+        val read = assertInstanceOf(ParameterManifestReading.Read::class.java, ParameterManifest.read(manifest))
+
+        assertEquals(contract, read.manifest.contract)
     }
 
     @Test
@@ -154,16 +190,24 @@ class ParameterManifestTest {
 
     private fun documentOf(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
 
+    /** The manifest of [contract] bound to [SCRIPT_SHA]. */
+    private fun manifestWith(contract: String): String {
+        val document = documentOf(ParameterManifest.encode(SCRIPT_SHA, CONTRACT))
+        return JsonObject(document + ("contract" to Json.parseToJsonElement(contract))).toString()
+    }
+
     private companion object {
         const val SCRIPT_SHA: String = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         const val SECRET: String = "ghp_literal-of-the-body-0123456789"
 
-        fun choice(name: String, vararg choices: String) = ParameterSpec(name, "choice", choices.first(), choices.toList())
+        fun choice(name: String, vararg choices: String) =
+            ParameterSpec(name, "choice", ParameterDefault.Text(choices.first()), choices.toList())
 
         val CONTRACT: List<ParameterSpec> = listOf(
-            ParameterSpec("target", "string"),
-            ParameterSpec("dryRun", "boolean", "false"),
-            ParameterSpec("region", "choice", "eu", listOf("eu", "us")),
+            ParameterSpec("target", "string", description = "the environment to deploy to"),
+            ParameterSpec("dryRun", "boolean", ParameterDefault.Flag(false), required = false),
+            ParameterSpec("region", "choice", ParameterDefault.Text("eu"), listOf("eu", "us"), required = false),
+            ParameterSpec("mode", "string", ParameterDefault.Text("fast"), required = true),
         )
     }
 }

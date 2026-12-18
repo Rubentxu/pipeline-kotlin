@@ -19,6 +19,14 @@ public final class dev/rubentxu/pipeline/v2/service/FrameOrdinalToken {
 	public final fun getPREFIX ()Ljava/lang/String;
 }
 
+public final class dev/rubentxu/pipeline/v2/service/ParameterContractCodec {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/service/ParameterContractCodec;
+	public final fun decodeParameterContract (Lkotlinx/serialization/json/JsonElement;Z)Ljava/util/List;
+	public static synthetic fun decodeParameterContract$default (Ldev/rubentxu/pipeline/v2/service/ParameterContractCodec;Lkotlinx/serialization/json/JsonElement;ZILjava/lang/Object;)Ljava/util/List;
+	public final fun decodeParameterSpec (Lkotlinx/serialization/json/JsonElement;Z)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;
+	public static synthetic fun decodeParameterSpec$default (Ldev/rubentxu/pipeline/v2/service/ParameterContractCodec;Lkotlinx/serialization/json/JsonElement;ZILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;
+}
+
 public final class dev/rubentxu/pipeline/v2/service/ServiceAcquireRenewal {
 	public fun <init> (Ljava/lang/String;JJ)V
 	public final fun component1 ()Ljava/lang/String;

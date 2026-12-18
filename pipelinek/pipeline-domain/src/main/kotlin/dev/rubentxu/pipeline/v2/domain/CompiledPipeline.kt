@@ -171,25 +171,33 @@ sealed interface StageOption {
  *
  * The name and the type must not be blank: a parameter nobody can name, or
  * whose type is empty, is a declaration no caller could satisfy. The type is
- * a name and not a parsed type — the domain does not interpret it. The
- * default is the text a caller may supply instead of a value; `null` means
- * the parameter declares none.
+ * a name and not a parsed type — the domain does not interpret it.
+ *
+ * The [defaultValue] is the value a caller may supply instead of a value: a
+ * [ParameterDefault], so "declares no default" ([ParameterDefault.Absent]),
+ * "declares the empty text" ([ParameterDefault.Text] with an empty value)
+ * and "declares a value" are three distinct declarations, and a boolean
+ * default is a [ParameterDefault.Flag] rather than a text.
+ *
+ * The [required] is the obligation the declaration states, and it is
+ * INDEPENDENT of the default: a parameter may be required and carry a
+ * default, and required-ness is never inferred from the presence or absence
+ * of [defaultValue]. The [description] is the explanation a form generated
+ * from the contract reads; `null` means the parameter declares none.
  *
  * The [choices] are the texts a parameter of a closed set accepts, and they
  * are EMPTY for a parameter whose type is not closed. The domain does not
  * read them either: it carries the declaration, and whoever validates a
  * value against it is the one that knows what the type means.
- *
- * A parameter with no default is a parameter a caller has to satisfy: the
- * obligation is derived from the absence of the default and not stored as a
- * field of its own, because there is only one way for it to be written.
  */
 @Serializable
 data class ParameterSpec(
     val name: String,
     val type: String,
-    val defaultValue: String? = null,
+    val defaultValue: ParameterDefault = ParameterDefault.Absent,
     val choices: List<String> = emptyList(),
+    val required: Boolean = true,
+    val description: String? = null,
 ) {
     init {
         require(name.isNotBlank()) { "ParameterSpec.name must not be blank" }

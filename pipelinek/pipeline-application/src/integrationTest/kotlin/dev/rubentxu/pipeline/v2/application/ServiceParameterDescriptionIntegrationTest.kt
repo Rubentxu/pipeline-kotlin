@@ -3,6 +3,7 @@ package dev.rubentxu.pipeline.v2.application
 import dev.rubentxu.pipeline.v2.application.observation.SelectorCompileResult
 import dev.rubentxu.pipeline.v2.application.observation.compileQuery
 import dev.rubentxu.pipeline.v2.credentials.api.SecretPatternRegistry
+import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.events.durable.DurableStores
 import dev.rubentxu.pipeline.v2.events.durable.EventStoreAdmission
@@ -292,9 +293,15 @@ class ServiceParameterDescriptionIntegrationTest {
                 "}\n"
 
         val DECLARED: List<ParameterSpec> = listOf(
-            ParameterSpec("target", "string", "staging"),
+            ParameterSpec("target", "string", ParameterDefault.Text("staging"), required = false),
             ParameterSpec("dryRun", "boolean"),
-            ParameterSpec("region", "choice", "eu", listOf("eu", "us")),
+            ParameterSpec(
+                "region",
+                "choice",
+                ParameterDefault.Text("eu"),
+                listOf("eu", "us"),
+                required = false,
+            ),
         )
     }
 }

@@ -337,10 +337,13 @@ annotation class ParametersDslMarker
  * parameter: a type the product cannot check a value against is a type a caller could never
  * satisfy, so it is not expressible here.
  *
- * A parameter that declares no default is a parameter a caller has to deliver. That rule is
- * the ONLY one about obligatoriedad, and it is written once, in the absence of the default:
- * there is no flag that says "required" and no flag that says "optional", so the two can
- * never say different things about the same parameter.
+ * A declaration says what a caller has to deliver (`required`), the value a caller receives
+ * when it delivers nothing (`defaultValue`) and how a form explains the parameter
+ * (`description`). The obligation and the value by default are two INDEPENDENT facts: a
+ * required parameter may carry a default, and an optional parameter may declare none — in
+ * which case an omitted parameter stays ABSENT instead of taking the empty text. When
+ * `required` is not written, it keeps the historical rule of the scope: declaring no default
+ * required the value.
  */
 @ParametersDslMarker
 class ParametersScope {
@@ -349,15 +352,26 @@ class ParametersScope {
     /**
      * A parameter that accepts any text.
      *
-     * The [defaultValue] is the text a caller receives when it delivers nothing, and it is
-     * the name Jenkins gives it. The historical spelling (`default`) is still accepted and
-     * still declares the same value; it carries a deprecation notice that names this one.
+     * The `defaultValue` is the text a caller receives when it delivers nothing, and it is
+     * the name Jenkins gives it; a default of `""` is the empty text and is not the same as
+     * declaring none. `required` says whether a caller has to deliver the parameter, and it is
+     * not read from the presence of the default. `description` is the text a form shows for
+     * the parameter, and `null` declares none. The historical spelling (`default`) is still
+     * accepted and still declares the same value; it carries a deprecation notice that names
+     * this one.
      */
-    fun string(name: String, defaultValue: String? = null) {
+    fun string(
+        name: String,
+        defaultValue: String? = null,
+        required: Boolean = defaultValue == null,
+        description: String? = null,
+    ) {
         declare(
             name = name,
             type = RunInputs.TYPE_STRING,
-            defaultValue = defaultValue,
+            defaultValue = textOrAbsent(defaultValue),
+            required = required,
+            description = description,
         )
     }
 
@@ -370,30 +384,49 @@ class ParametersScope {
      */
     @Deprecated(
         message = "`default` is the historical spelling of the value by default: use `defaultValue`.",
-        replaceWith = ReplaceWith("string(name, defaultValue = defaultValue ?: default)"),
+        replaceWith = ReplaceWith(
+            "string(name, defaultValue = defaultValue ?: default, required = required, description = description)",
+        ),
     )
-    fun string(name: String, default: String?, defaultValue: String? = null) {
+    fun string(
+        name: String,
+        default: String?,
+        defaultValue: String? = null,
+        required: Boolean = (defaultValue ?: default) == null,
+        description: String? = null,
+    ) {
         declare(
             name = name,
             type = RunInputs.TYPE_STRING,
-            defaultValue = defaultValue ?: default,
+            defaultValue = textOrAbsent(defaultValue ?: default),
+            required = required,
+            description = description,
         )
     }
 
     /**
      * A parameter that accepts `true` or `false`.
      *
-     * The [defaultValue] is written as the boolean it is, and the text that reaches the
-     * contract is the spelling of that boolean: a declaration that carried a free text here
-     * would let an author write a default the type cannot hold. The historical spelling
-     * (`default`) is still accepted and still declares the same value; it carries a
-     * deprecation notice that names this one.
+     * The `defaultValue` is written as the boolean it is, and the contract carries that
+     * boolean as a boolean and never as a free text: a declaration that carried a text here
+     * would let an author write a default the type cannot hold. `required` says whether a
+     * caller has to deliver the parameter, and it is not read from the presence of the
+     * default. `description` is the text a form shows for the parameter, and `null` declares
+     * none. The historical spelling (`default`) is still accepted and still declares the same
+     * value; it carries a deprecation notice that names this one.
      */
-    fun boolean(name: String, defaultValue: Boolean? = null) {
+    fun boolean(
+        name: String,
+        defaultValue: Boolean? = null,
+        required: Boolean = defaultValue == null,
+        description: String? = null,
+    ) {
         declare(
             name = name,
             type = RunInputs.TYPE_BOOLEAN,
-            defaultValue = defaultValue?.toString(),
+            defaultValue = flagOrAbsent(defaultValue),
+            required = required,
+            description = description,
         )
     }
 
@@ -406,13 +439,23 @@ class ParametersScope {
      */
     @Deprecated(
         message = "`default` is the historical spelling of the value by default: use `defaultValue`.",
-        replaceWith = ReplaceWith("boolean(name, defaultValue = defaultValue ?: default)"),
+        replaceWith = ReplaceWith(
+            "boolean(name, defaultValue = defaultValue ?: default, required = required, description = description)",
+        ),
     )
-    fun boolean(name: String, default: Boolean?, defaultValue: Boolean? = null) {
+    fun boolean(
+        name: String,
+        default: Boolean?,
+        defaultValue: Boolean? = null,
+        required: Boolean = (defaultValue ?: default) == null,
+        description: String? = null,
+    ) {
         declare(
             name = name,
             type = RunInputs.TYPE_BOOLEAN,
-            defaultValue = (defaultValue ?: default)?.toString(),
+            defaultValue = flagOrAbsent(defaultValue ?: default),
+            required = required,
+            description = description,
         )
     }
 
@@ -420,16 +463,26 @@ class ParametersScope {
      * A parameter that accepts one of the [values].
      *
      * The set is closed: a caller that delivers a text outside it is refused, and the
-     * refusal names the parameter. The [defaultValue] has to be one of the texts of the set,
-     * and the checker that decides it is the one that checks every value. The historical
-     * spelling (`default`) is still accepted and still declares the same value; it carries a
-     * deprecation notice that names this one.
+     * refusal names the parameter. The `defaultValue` has to be one of the texts of the set,
+     * and the checker that decides it is the one that checks every value. `required` says
+     * whether a caller has to deliver the parameter, and it is not read from the presence of
+     * the default. `description` is the text a form shows for the parameter, and `null`
+     * declares none. The historical spelling (`default`) is still accepted and still declares
+     * the same value; it carries a deprecation notice that names this one.
      */
-    fun choice(name: String, values: List<String>, defaultValue: String? = null) {
+    fun choice(
+        name: String,
+        values: List<String>,
+        defaultValue: String? = null,
+        required: Boolean = defaultValue == null,
+        description: String? = null,
+    ) {
         declare(
             name = name,
             type = RunInputs.TYPE_CHOICE,
-            defaultValue = defaultValue,
+            defaultValue = textOrAbsent(defaultValue),
+            required = required,
+            description = description,
             choices = values.toList(),
         )
     }
@@ -443,13 +496,24 @@ class ParametersScope {
      */
     @Deprecated(
         message = "`default` is the historical spelling of the value by default: use `defaultValue`.",
-        replaceWith = ReplaceWith("choice(name, values, defaultValue = defaultValue ?: default)"),
+        replaceWith = ReplaceWith(
+            "choice(name, values, defaultValue = defaultValue ?: default, required = required, description = description)",
+        ),
     )
-    fun choice(name: String, values: List<String>, default: String?, defaultValue: String? = null) {
+    fun choice(
+        name: String,
+        values: List<String>,
+        default: String?,
+        defaultValue: String? = null,
+        required: Boolean = (defaultValue ?: default) == null,
+        description: String? = null,
+    ) {
         declare(
             name = name,
             type = RunInputs.TYPE_CHOICE,
-            defaultValue = defaultValue ?: default,
+            defaultValue = textOrAbsent(defaultValue ?: default),
+            required = required,
+            description = description,
             choices = values.toList(),
         )
     }
@@ -463,7 +527,9 @@ class ParametersScope {
     private fun declare(
         name: String,
         type: String,
-        defaultValue: String?,
+        defaultValue: dev.rubentxu.pipeline.v2.domain.ParameterDefault,
+        required: Boolean,
+        description: String?,
         choices: List<String>? = null,
     ) {
         specs.add(
@@ -472,9 +538,33 @@ class ParametersScope {
                 type = type,
                 defaultValue = defaultValue,
                 choices = choices.orEmpty(),
+                required = required,
+                description = description,
             ),
         )
     }
+
+    /**
+     * The value by default of a text parameter: the absent declaration when the author wrote
+     * no default, and the text it wrote — the empty text included — when it did.
+     */
+    private fun textOrAbsent(value: String?): dev.rubentxu.pipeline.v2.domain.ParameterDefault =
+        if (value == null) {
+            dev.rubentxu.pipeline.v2.domain.ParameterDefault.Absent
+        } else {
+            dev.rubentxu.pipeline.v2.domain.ParameterDefault.Text(value)
+        }
+
+    /**
+     * The value by default of a boolean parameter: the absent declaration when the author
+     * wrote no default, and the boolean it wrote when it did.
+     */
+    private fun flagOrAbsent(value: Boolean?): dev.rubentxu.pipeline.v2.domain.ParameterDefault =
+        if (value == null) {
+            dev.rubentxu.pipeline.v2.domain.ParameterDefault.Absent
+        } else {
+            dev.rubentxu.pipeline.v2.domain.ParameterDefault.Flag(value)
+        }
 
     fun build(): List<dev.rubentxu.pipeline.v2.domain.ParameterSpec> = specs.toList()
 }

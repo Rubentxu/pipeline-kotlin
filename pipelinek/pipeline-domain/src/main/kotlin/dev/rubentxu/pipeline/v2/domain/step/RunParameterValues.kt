@@ -5,10 +5,14 @@ package dev.rubentxu.pipeline.v2.domain.step
  *
  * ## What it carries
  *
- * The value of every parameter the run's pipeline DECLARED: the one a caller delivered, or
- * the one the declaration itself carries when nothing was delivered. A name the pipeline does
- * not declare is not here: a run that accepts a value nobody declared is refused before the
- * run starts, so this map never carries a name the pipeline does not know.
+ * The value of every parameter the run's pipeline DECLARED that carries one: the one a caller
+ * delivered, or the one the declaration itself carries when the parameter is optional and
+ * nothing was delivered. An optional parameter that declares no default and was not delivered
+ * is ABSENT: its name is not in the map. Absence and the empty text are therefore two states —
+ * a missing name was not provisioned, and a name whose value is `""` was provisioned with the
+ * empty text. A name the pipeline does not declare is not here: a run that accepts a value
+ * nobody declared is refused before the run starts, so this map never carries a name the
+ * pipeline does not know.
  *
  * ## Why it is immutable and per run
  *

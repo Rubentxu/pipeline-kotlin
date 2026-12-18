@@ -1,6 +1,7 @@
 package dev.rubentxu.pipeline.v2.dsl
 
 import dev.rubentxu.pipeline.v2.domain.ClientInputRules
+import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 
 /**
@@ -46,8 +47,11 @@ class RunInputs private constructor(
      * The accepted values, by name.
      *
      * The map holds the EFFECTIVE values: the ones that were delivered plus the defaults of
-     * the parameters that were not. A parameter with a default is therefore always present,
-     * and a parameter without one is present because the caller had to deliver it.
+     * the optional parameters that were omitted. A required parameter is always present,
+     * because the caller had to deliver it, and an optional parameter that declares no
+     * default and was not delivered is ABSENT from the map. Absence and the empty text are
+     * therefore two states of the map: a name that is missing was not provisioned, and a
+     * name whose value is `""` was provisioned with the empty text.
      */
     val values: Map<String, String>,
 ) {
@@ -167,11 +171,14 @@ class RunInputs private constructor(
                     effective[name] = delivered
                     continue
                 }
-                val default = spec.defaultValue
-                if (default == null) {
+                if (spec.required) {
                     return RunInputsOutcome.Refused(RunInputsRefusal.TheParameterIsMissing(name))
                 }
-                effective[name] = default
+                when (val default = spec.defaultValue) {
+                    ParameterDefault.Absent -> Unit
+                    is ParameterDefault.Text -> effective[name] = default.value
+                    is ParameterDefault.Flag -> effective[name] = default.value.toString()
+                }
             }
 
             for ((name, value) in effective) {
@@ -250,10 +257,10 @@ class RunInputs private constructor(
                     }
                 }
                 val default = spec.defaultValue
-                if (default != null && !valueFits(spec, default)) {
+                if (default != ParameterDefault.Absent && !defaultFits(spec, default)) {
                     return RunInputsRefusal.TheDeclarationIsNotLegal(
-                        "the parameter '${spec.name}' declares the default '$default', which " +
-                            "does not fit the type '${spec.type}'",
+                        "the parameter '${spec.name}' declares the default '${default.textOrNull()}', " +
+                            "which does not fit the type '${spec.type}'",
                     )
                 }
             }
@@ -273,6 +280,23 @@ class RunInputs private constructor(
                 TYPE_STRING -> true
                 TYPE_BOOLEAN -> value == "true" || value == "false"
                 TYPE_CHOICE -> value in spec.choices
+                else -> false
+            }
+
+        /**
+         * Whether [default] fits the type of [spec].
+         *
+         * The default is TYPED, and the type of the declaration is what says which state fits:
+         * a boolean default is a [ParameterDefault.Flag] and never the text of a boolean, and a
+         * text default is a [ParameterDefault.Text] and never a flag. The state is not read
+         * from the text a default carries, so a declaration that spells the text "true" on a
+         * boolean parameter is refused instead of being reinterpreted as the boolean it names.
+         */
+        private fun defaultFits(spec: ParameterSpec, default: ParameterDefault): Boolean =
+            when (spec.type) {
+                TYPE_STRING -> default is ParameterDefault.Text
+                TYPE_BOOLEAN -> default is ParameterDefault.Flag
+                TYPE_CHOICE -> default is ParameterDefault.Text && default.value in spec.choices
                 else -> false
             }
 
@@ -332,13 +356,51 @@ class RunInputs private constructor(
                 .joinToString("|") { spec ->
                     val value = values[spec.name]
                     val choices = spec.choices.joinToString(",")
-                    val default = spec.defaultValue.orEmpty()
-                    spec.name.length.toString() + ":" + spec.name + "=" +
+                    val default = spec.defaultValue.textOrNull().orEmpty()
+                    val base = spec.name.length.toString() + ":" + spec.name + "=" +
                         spec.type.length.toString() + ":" + spec.type + "=" +
                         choices.length.toString() + ":" + choices + "=" +
                         default.length.toString() + ":" + default + "=" +
                         (value?.length ?: -1).toString() + ":" + value.orEmpty()
+                    val extensions = extensionsOf(spec)
+                    if (extensions.isEmpty()) base else base + "!" + extensions
                 }
+
+        /**
+         * The extension a declaration appends to its canonical text, or the empty text when
+         * the declaration states nothing the first encoding could not write.
+         *
+         * ## Why the extension exists
+         *
+         * Because the first encoding wrote neither the obligation nor the description of a
+         * declaration. Those facts are appended only when they say something the first
+         * encoding could not, so a request named by the first encoding keeps the text — and
+         * therefore the fingerprint — it had.
+         *
+         * ## Why the empty text carries no mark
+         *
+         * Because the first encoding wrote the empty default and the absent one with the same
+         * bytes, and a mark for the empty text would rename every request already recorded
+         * against a declaration with an empty default: a repetition of it after an upgrade
+         * would be answered as a conflict instead of with the run it named. The fingerprint is
+         * of the REQUEST and keeps the conflation the first encoding had; the identity of the
+         * DECLARATION — the digest the wire names a contract with — is what tells the empty
+         * text from the absence.
+         *
+         * ## What each mark is
+         *
+         * `r` and `o` say the parameter is required or optional when that differs from the
+         * rule the first encoding derived (no default required the value); `d` is the length
+         * of the description and the description itself, so a description cannot imitate
+         * another mark.
+         */
+        private fun extensionsOf(spec: ParameterSpec): String = buildString {
+            val derived = spec.defaultValue == ParameterDefault.Absent
+            if (spec.required != derived) append(if (spec.required) 'r' else 'o')
+            spec.description?.let { description ->
+                append('d').append(description.length.toString()).append(':').append(description)
+            }
+        }
     }
 }
 
@@ -436,13 +498,15 @@ sealed interface RunInputsRefusal {
     /**
      * A parameter the declaration requires was not delivered.
      *
-     * A parameter is required when it declares no default: the absence of the default IS the
-     * obligation, and it is the only place that obligation is written.
+     * The obligation is the `required` of the declaration and it is NOT read from the default:
+     * a required parameter has to be delivered even when it carries a default, and an optional
+     * parameter without a default that is not delivered stays absent instead of being refused
+     * here.
      */
     data class TheParameterIsMissing(val parameter: String) : RunInputsRefusal {
         override val reason: String = "the-parameter-is-missing"
         override val detail: String =
-            "the parameter '$parameter' declares no default, so it has to be delivered"
+            "the parameter '$parameter' is required by the declaration, so it has to be delivered"
     }
 
     /**

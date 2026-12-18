@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.dsl
 
+import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -24,7 +25,7 @@ import java.util.concurrent.TimeUnit
  * ## Why the types are rows of their own
  *
  * Because a boolean carries a conversion the other two do not — it travels as
- * the TEXT of the boolean it is — and a choice carries a closed set of texts.
+ * the FLAG of the boolean it is — and a choice carries a closed set of texts.
  * A row that measured the three at once would stay green while one of them
  * lost its value.
  */
@@ -39,7 +40,7 @@ class ParametersDefaultValueTest {
             }
         }
 
-        assertEquals("staging", spec.parameters.single().defaultValue)
+        assertEquals(ParameterDefault.Text("staging"), spec.parameters.single().defaultValue)
     }
 
     @Suppress("DEPRECATION")
@@ -51,7 +52,7 @@ class ParametersDefaultValueTest {
             }
         }
 
-        assertEquals("staging", spec.parameters.single().defaultValue)
+        assertEquals(ParameterDefault.Text("staging"), spec.parameters.single().defaultValue)
     }
 
     @Test
@@ -62,7 +63,7 @@ class ParametersDefaultValueTest {
             }
         }
 
-        assertEquals("staging", spec.parameters.single().defaultValue)
+        assertEquals(ParameterDefault.Text("staging"), spec.parameters.single().defaultValue)
     }
 
     @Suppress("DEPRECATION")
@@ -74,7 +75,7 @@ class ParametersDefaultValueTest {
             }
         }
 
-        assertEquals("new", spec.parameters.single().defaultValue)
+        assertEquals(ParameterDefault.Text("new"), spec.parameters.single().defaultValue)
     }
 
     @Test
@@ -85,7 +86,7 @@ class ParametersDefaultValueTest {
             }
         }
 
-        assertEquals("true", spec.parameters.single().defaultValue)
+        assertEquals(ParameterDefault.Flag(true), spec.parameters.single().defaultValue)
     }
 
     @Test
@@ -96,7 +97,7 @@ class ParametersDefaultValueTest {
             }
         }
 
-        assertEquals("safe", spec.parameters.single().defaultValue)
+        assertEquals(ParameterDefault.Text("safe"), spec.parameters.single().defaultValue)
     }
 
     @Suppress("DEPRECATION")
@@ -108,7 +109,7 @@ class ParametersDefaultValueTest {
             }
         }
 
-        assertEquals("true", spec.parameters.single().defaultValue)
+        assertEquals(ParameterDefault.Flag(true), spec.parameters.single().defaultValue)
     }
 
     @Suppress("DEPRECATION")
@@ -120,6 +121,6 @@ class ParametersDefaultValueTest {
             }
         }
 
-        assertEquals("safe", spec.parameters.single().defaultValue)
+        assertEquals(ParameterDefault.Text("safe"), spec.parameters.single().defaultValue)
     }
 }

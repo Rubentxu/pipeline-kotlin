@@ -845,7 +845,7 @@ class ServiceClient internal constructor(
         ask(ServiceRequest.DescribeParameters(schema, script)).narrow { result ->
             val description = result["description"] as? JsonObject
                 ?: return@narrow ServiceAnswer.Unreadable("no description")
-            val contract = result["contract"]?.let { decodeParameterContract(it) }
+            val contract = result["contract"]?.let { ParameterContractCodec.decodeParameterContract(it) }
                 ?: return@narrow ServiceAnswer.Unreadable("no contract")
             val contractSha256 = (result["contractSha256"] as? JsonPrimitive)?.contentOrNull
                 ?: return@narrow ServiceAnswer.Unreadable("no contract digest")

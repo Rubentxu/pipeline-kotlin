@@ -557,6 +557,12 @@ DECLARED_TREE_BOOT_CHECKS = {
         "plan from the values it was started with and that a resume that "
         "delivers other values is refused by name"
     ),
+    "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/DeclaredParameterEnvironmentIntegrationTest.kt": (
+        "the rows that start the CLI's own entry over a declared parameter "
+        "and check that the body and a sh step see the value of the run's "
+        "carrier over the process environment, in a fresh run and in a "
+        "resumed one"
+    ),
     "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/CloseOnTailWindowRedactionIntegrationTest.kt": (
         "the rows that start the CLI's own entry over a shared store and check "
         "that a channel which closes on a pending piece of the secret "

@@ -2756,6 +2756,44 @@
         "0.109.0"
       ],
       "evidence": "Measured, not assumed: git show <tag>:pipelinek/pipeline-service-client/api/pipeline-service-client.api of the final release tags declares encodeParameterContract from v0.98.0 through v0.109.0 (v0.98.0, v0.99.0, v0.99.1, v0.100.0, v0.101.0, v0.101.1, v0.102.0, v0.103.0, v0.104.0, v0.105.0, v0.108.0 and v0.109.0) and does not declare it in v0.96.0 or v0.97.0, the only earlier final tags that carry a baseline of this module. The decoder the affected versions shipped read a declaration through ServiceProtocol.kt's private fun JsonObject.text(key) = (this[key] as? JsonPrimitive)?.contentOrNull at the parent commit e19d558df, which answers the content of a JSON boolean, and it kept no set of admitted keys. The fail-closed reading is ParameterContractCodec.decodeParameterContract and its tests in ServiceParametersProtocolTest (the first version of the wire is read as the declaration it names; a typed boolean is read as the flag it is and never as the text of it; an obligation has to be a JSON boolean and a field the shape does not name is malformed; a declaration the first shape can state is encoded in the first shape), in the tree of commit 1351b8d226d2adf50c5fd3359d8ea515e90bb01a."
+    },
+    {
+      "module": "pipeline-scripting-api",
+      "sha": "266be646f477bbf785635e594ead0f5490df3d43",
+      "surface": "dev.rubentxu.pipeline.v2.dsl.StepBodyScopeOperations, the published contract of the receiver a body of steps is written against, gains the abstract member paramValue(String): ParameterValue (StepBodyScope carries it through that superinterface)",
+      "change": "Added `public abstract fun paramValue (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/dsl/ParameterValue;` to the published, non-sealed interface StepBodyScopeOperations. The member is ADDED and nothing is removed: the ABI dump of pipeline-scripting-api grows by one line. The only implementor in this repository, StepBodyHostScope, satisfies it through the method StageScopeCore already declares. The other declarations of the parameter feature (PipelineInputs, ParameterValue and its four cases, the pipeline overloads and the paramValue members of PipelineScope, StagesScope and StageScopeCore) are new declarations or members of classes, not additions to a published interface.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "This is a genuine source and binary break for an EXTERNAL implementor, and the measurement says so: an interface member that did not exist cannot be implemented by a class compiled against the previous ABI, so a class outside this repository that implements StepBodyScopeOperations (directly or through StepBodyScope) is refused at compile time after the change and receives an AbstractMethodError the moment a body of steps calls paramValue. The automatic published-API comparator is closed over REMOVED declarations and REMOVED members only, so it reports this addition as Compatible and the growing dump alone does not record the break; this entry is the recorded decision that makes it deliberate.",
+        "",
+        "What it buys is stated as the capability it adds. PKH-788 requires the plan of a run to be built from the typed values the run was given, so an author has to read a parameter while the plan is built: `paramValue(name)` answers ParameterValue.Text, .Flag, .Choice or .Absent — absence apart from the empty text — from the map the run was given and the declaration the script wrote before the read.",
+        "",
+        "Why the CONTRACT and not only the stage: a body of steps is written against StepBodyScope, not against StageScope, and the contract is a SUBSET of the stage verified by StepBodyScopeCoverageTest. When the member landed on StageScopeCore alone, the row `the contract declares every operation the stage scope declares` went RED (`expected: [blocks, builder, configuration] but was: [blocks, builder, configuration, paramValue]`); declaring it on the contract also makes the read reachable inside `steps { }`. With the member declared, the full module suite is green over 200 tests in pipeline-scripting-api.",
+        "",
+        "Why not an extension function over StepBodyScope: the value has to come from somewhere. The delivered map is held by the scopes opened for one run and is not reachable from an extension without publishing the reader or storing the values in the process (environment, system properties, thread local), and the feature exists to keep the values of a run in the run's own carrier. The member is also the shape the contract already uses for the read beside it: `env(name)`.",
+        "",
+        "Why EXPERIMENTAL permits it: pipeline-scripting-api is classified EXPERIMENTAL in pipelinek/contract/published-contract-maturity.json, and EXPERIMENTAL allows breaking under a recorded decision with a stated boundary, which this entry is. A STABLE or PARTIAL module could not carry this entry.",
+        "",
+        "What a consumer of a covered version hits: a class outside this repository that implements StepBodyScope or StepBodyScopeOperations and was compiled against 0.98.0..0.109.0 does not declare paramValue, so after the change it fails to compile until it implements the member, and a precompiled jar receives AbstractMethodError when a script body calls paramValue. No such implementor is known: the interface is the DSL's receiver contract, consumers write scripts against it and never implement it, and the repository has exactly one implementation (StepBodyHostScope, a subclass of StageScope)."
+      ],
+      "removal_boundary": "n/a — no member is removed; this is an added abstract member on a published interface. The blast radius is the implementors of StepBodyScopeOperations (directly or through StepBodyScope) outside this repository, of which none is known. What this entry does NOT authorize: the removal of any published member of pipeline-scripting-api, a change of the signature or the return type of paramValue, a second spelling for reading parameters from the construction scopes, or the delivered values reaching a script through the process (environment, system properties, thread local). The plan a run builds is the plan of the values the RUN was given; a resumed run keeps them.",
+      "supersedes": null,
+      "applies_to_versions": [
+        "0.98.0",
+        "0.99.0",
+        "0.99.1",
+        "0.100.0",
+        "0.101.0",
+        "0.101.1",
+        "0.102.0",
+        "0.103.0",
+        "0.104.0",
+        "0.105.0",
+        "0.108.0",
+        "0.109.0"
+      ],
+      "authorized_removals": [],
+      "evidence": "Measured, not assumed: `git show <tag>:pipelinek/pipeline-scripting-api/api/pipeline-scripting-api.api` of every final release from v0.98.0 to v0.109.0 declares `public abstract interface class dev/rubentxu/pipeline/v2/dsl/StepBodyScopeOperations` without any `paramValue` member (v0.96.0 and v0.97.0 publish no such interface; the two occurrences from v0.98.0 on are the interface itself and `StepBodyScope : StepBodyScopeOperations, ...`). The dump of this tree adds exactly `public abstract fun paramValue (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/dsl/ParameterValue;` to that interface and removes nothing from it."
     }
   ]
 }

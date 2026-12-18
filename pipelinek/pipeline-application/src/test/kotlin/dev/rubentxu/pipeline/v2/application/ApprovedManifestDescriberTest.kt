@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.application
 
+import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.service.ServiceCodec
 import dev.rubentxu.pipeline.v2.service.ServiceRefusal
@@ -160,7 +161,7 @@ class ApprovedManifestDescriberTest {
 
         val CONTRACT: List<ParameterSpec> = listOf(
             ParameterSpec("target", "string"),
-            ParameterSpec("region", "choice", "eu", listOf("eu", "us")),
+            ParameterSpec("region", "choice", ParameterDefault.Text("eu"), listOf("eu", "us"), required = false),
         )
     }
 }

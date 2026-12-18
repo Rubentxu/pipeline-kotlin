@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.service
 
+import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.domain.RunId
 import dev.rubentxu.pipeline.v2.events.identity.EventCursor
 import dev.rubentxu.pipeline.v2.service.CredentialProviderWire.putAnswer
@@ -1782,69 +1783,24 @@ object ServiceCodec {
      * The shape [contract] travels as: an ARRAY of objects, one per parameter, in the order the
      * contract declares them.
      *
-     * Each object carries the parameter's `name` and `type`; its `defaultValue` only when it
-     * declares one, and its `choices` only when it has any. A parameter without a default is
-     * one a caller has to satisfy, so an absent `defaultValue` is a fact and not an omission.
-     *
-     * It is the shape `run.start` sends the contract in and the shape `describe.parameters`
-     * answers it in, so a client that hands back the contract it was described starts the run
-     * under the very declaration the service judged.
+     * The shape, its adapter for the first version of the wire and the digest of the
+     * declaration live in [ParameterContractCodec], because they are one topic: how a
+     * declaration travels. This object owns the shape of the LINE, and the declaration is what
+     * the line carries.
      */
-    fun encodeParameterContract(contract: List<dev.rubentxu.pipeline.v2.domain.ParameterSpec>): JsonArray =
-        JsonArray(contract.map { spec ->
-            buildJsonObject {
-                put("name", JsonPrimitive(spec.name))
-                put("type", JsonPrimitive(spec.type))
-                spec.defaultValue?.let { put("defaultValue", JsonPrimitive(it)) }
-                if (spec.choices.isNotEmpty()) {
-                    put("choices", JsonArray(spec.choices.map { JsonPrimitive(it) }))
-                }
-            }
-        })
+    fun encodeParameterContract(contract: List<ParameterSpec>): JsonArray =
+        ParameterContractCodec.encode(contract)
 
     /**
      * The identity of [contract]: the SHA-256, in lowercase hexadecimal, of its declaration in
      * the order it declares it.
      *
-     * ## What is hashed
-     *
-     * The UTF-8 bytes of a text in which every field says where it ends, so two declarations
-     * that differ in anything —a name, a type, a default, a choice, the presence of a default,
-     * the order of the parameters— never share the text:
-     *
-     * ```
-     * <count>;  then, per parameter:  <field name> <field type> <default> <count of choices>; <field choice>...
-     * ```
-     *
-     * where `<field x>` is the length of `x` in UTF-8 bytes, a colon and `x`, and `<default>`
-     * is `-` when the parameter declares none and `<field default>` when it does. A length
-     * starts with a digit and the absence is a dash, so an absent default and an empty one are
-     * not the same text, and `["a,b"]` and `["a", "b"]` are not the same choices.
-     *
-     * The service names a described contract with this digest, and a client recomputes it to
-     * know that the contract it received is the one the digest names.
+     * The text that is hashed, its injectivity and the compatibility of the digest with the
+     * first version of the wire are documented where the encoding lives:
+     * `ParameterContractCodec.digest`.
      */
-    fun parameterContractDigest(contract: List<dev.rubentxu.pipeline.v2.domain.ParameterSpec>): String {
-        val text = StringBuilder()
-        fun field(value: String) {
-            text.append(value.toByteArray(Charsets.UTF_8).size).append(':').append(value)
-        }
-        text.append(contract.size).append(';')
-        for (spec in contract) {
-            field(spec.name)
-            field(spec.type)
-            val defaultValue = spec.defaultValue
-            if (defaultValue == null) text.append('-') else field(defaultValue)
-            text.append(spec.choices.size).append(';')
-            spec.choices.forEach { field(it) }
-        }
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(text.toString().toByteArray(Charsets.UTF_8))
-        // The hex is written with the ROOT locale and not with the default one: the digest
-        // travels in the protocol, and a locale whose digits are not ASCII would write a
-        // digest that no other machine computes.
-        return digest.joinToString("") { String.format(java.util.Locale.ROOT, "%02x", it) }
-    }
+    fun parameterContractDigest(contract: List<ParameterSpec>): String =
+        ParameterContractCodec.digest(contract)
 
     /**
      * The line a record travels as.
@@ -2468,9 +2424,11 @@ private object StashImportWire {
  *
  * ## What the shape is
  *
- * An ARRAY of objects, each one a parameter: a name, a type, an optional default and an
- * optional set of choices. Every field is read as a TEXT, and a field that is not a text is
- * a shape the protocol does not admit.
+ * An ARRAY of objects, each one a parameter: a name, a type, an optional default, an optional
+ * set of choices, and the obligation and description this build adds. The reading is the
+ * ADAPTER [ParameterContractCodec.decodeParameterContract] documents: the first version of the wire is
+ * read as the declaration it names, and a field the shape does not name is a shape the
+ * protocol does not admit.
  *
  * ## What is NOT decided here
  *
@@ -2478,48 +2436,9 @@ private object StashImportWire {
  * the rules are the service's decision: it refuses them by name — `parameters-refused` —
  * and not here.
  */
-private fun JsonObject.parameterContract(): List<dev.rubentxu.pipeline.v2.domain.ParameterSpec>? {
+private fun JsonObject.parameterContract(): List<ParameterSpec>? {
     val element = this["parameterContract"] ?: return emptyList()
-    return decodeParameterContract(element)
-}
-
-/**
- * The declaration [element] is, read in the shape [ServiceCodec.encodeParameterContract]
- * writes, or null when it is not that shape.
- *
- * A name, a type or a choice that is BLANK is a shape the protocol does not admit, because no
- * parameter of the domain can carry it: it is answered with null here and not with the
- * exception the domain raises, since a line is a request or a refusal and never an exception.
- */
-internal fun decodeParameterContract(element: JsonElement): List<dev.rubentxu.pipeline.v2.domain.ParameterSpec>? {
-    val entries = element as? JsonArray ?: return null
-    val specs = mutableListOf<dev.rubentxu.pipeline.v2.domain.ParameterSpec>()
-    for (entry in entries) {
-        val spec = entry as? JsonObject ?: return null
-        val name = spec.text("name")?.takeIf { it.isNotBlank() } ?: return null
-        val type = spec.text("type")?.takeIf { it.isNotBlank() } ?: return null
-        val defaultValue = spec.text("defaultValue")
-        val choicesElement = spec["choices"]
-        val choices = if (choicesElement == null) {
-            emptyList()
-        } else {
-            val choiceEntries = choicesElement as? JsonArray ?: return null
-            val texts = mutableListOf<String>()
-            for (choice in choiceEntries) {
-                texts.add((choice as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null)
-            }
-            texts
-        }
-        specs.add(
-            dev.rubentxu.pipeline.v2.domain.ParameterSpec(
-                name = name,
-                type = type,
-                defaultValue = defaultValue,
-                choices = choices,
-            ),
-        )
-    }
-    return specs
+    return ParameterContractCodec.decodeParameterContract(element)
 }
 
 /**

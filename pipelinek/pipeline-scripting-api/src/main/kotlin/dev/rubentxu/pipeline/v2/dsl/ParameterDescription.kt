@@ -31,10 +31,11 @@ import kotlinx.serialization.json.buildJsonObject
  * tool. A shape the product invented would need a reader invented too, and the reader would
  * know nothing about anything else. JSON Schema is a shape other tools already read.
  *
- * ## Why the required ones are the ones with no default
+ * ## Why the required ones are the ones the declaration marks as required
  *
- * Because that is the same rule the validator applies: a parameter that declares a default
- * may be left out, and a parameter that declares none has to be delivered. The two answers
+ * Because that is the same rule the validator applies: a parameter is required when the
+ * declaration says so, and the obligation is independent of the value by default. A required
+ * parameter may carry a default and an optional parameter may declare none. The two answers
  * cannot disagree, because they read the same declaration.
  */
 object ParameterDescription {
@@ -107,15 +108,19 @@ object ParameterDescription {
      *
      * A closed set is described with its texts, so a consumer can offer the choices instead
      * of guessing them. A default is described when the parameter declares one: the value a
-     * caller gets when it delivers nothing.
+     * caller gets when it delivers nothing, and an empty default is described as the empty
+     * text instead of being omitted. A description is described only when the declaration
+     * carries one: `null` means the parameter declares none, and an empty description is the
+     * empty text the author wrote.
      */
     private fun propertyOf(spec: ParameterSpec): JsonObject = buildJsonObject {
         put("type", JsonPrimitive("string"))
+        spec.description?.let { put("description", JsonPrimitive(it)) }
         val accepted = acceptedTextsOf(spec)
         if (accepted.isNotEmpty()) {
             put("enum", JsonArray(accepted.map { JsonPrimitive(it) }))
         }
-        spec.defaultValue?.let { put("default", JsonPrimitive(it)) }
+        spec.defaultValue.textOrNull()?.let { put("default", JsonPrimitive(it)) }
     }
 
     /**
@@ -131,12 +136,13 @@ object ParameterDescription {
     /**
      * The names of the parameters a caller has to deliver.
      *
-     * A parameter that declares a default may be left out, and one that declares none has
-     * to be delivered: the absence of the default IS the obligation.
+     * It is the obligation the declaration states, and not a reading of the default: a
+     * required parameter is listed even when it carries a default, and an optional parameter
+     * that declares none is not listed.
      */
     private fun requiredOf(declaration: List<ParameterSpec>): JsonArray = buildJsonArray {
         for (spec in declaration) {
-            if (spec.defaultValue == null) {
+            if (spec.required) {
                 add(JsonPrimitive(spec.name))
             }
         }

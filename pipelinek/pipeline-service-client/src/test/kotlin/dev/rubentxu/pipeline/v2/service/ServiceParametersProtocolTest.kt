@@ -1,5 +1,10 @@
 package dev.rubentxu.pipeline.v2.service
 
+import dev.rubentxu.pipeline.v2.domain.ParameterDefault
+import dev.rubentxu.pipeline.v2.domain.ParameterSpec
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -74,10 +79,12 @@ class ServiceParametersProtocolTest {
         assertEquals(2, start.parameterContract.size)
         assertEquals("target", start.parameterContract[0].name)
         assertEquals("string", start.parameterContract[0].type)
-        assertEquals("staging", start.parameterContract[0].defaultValue)
+        assertEquals(ParameterDefault.Text("staging"), start.parameterContract[0].defaultValue)
+        assertEquals(false, start.parameterContract[0].required, "a default was optional in the first version")
         assertEquals("mode", start.parameterContract[1].name)
         assertEquals("choice", start.parameterContract[1].type)
         assertEquals(listOf("fast", "safe"), start.parameterContract[1].choices)
+        assertEquals(true, start.parameterContract[1].required, "no default was required in the first version")
     }
 
     @Test
@@ -90,7 +97,7 @@ class ServiceParametersProtocolTest {
             configuration = emptyMap(),
             parameters = mapOf("target" to "prod"),
             parameterContract = listOf(
-                dev.rubentxu.pipeline.v2.domain.ParameterSpec("target", "string", "staging"),
+                ParameterSpec("target", "string", ParameterDefault.Text("staging"), required = false),
             ),
         )
 
@@ -99,7 +106,98 @@ class ServiceParametersProtocolTest {
         val start = assertInstanceOf(ServiceRequest.StartRun::class.java, decodedRequest)
         assertEquals(mapOf("target" to "prod"), start.parameters)
         assertEquals("target", start.parameterContract.single().name)
-        assertEquals("staging", start.parameterContract.single().defaultValue)
+        assertEquals(ParameterDefault.Text("staging"), start.parameterContract.single().defaultValue)
+        assertEquals(false, start.parameterContract.single().required)
+    }
+
+    @Test
+    fun `the first version of the wire is read as the declaration it names`() {
+        val decoded = ServiceCodec.decode(
+            """{"schema":"pipelinek.service/2","op":"run.start","script":"build.kts",""" +
+                """"parameterContract":[{"name":"target","type":"string","defaultValue":"staging"},""" +
+                """{"name":"dryRun","type":"boolean","defaultValue":"false"},""" +
+                """{"name":"mode","type":"choice","choices":["fast","safe"]}]}""",
+        )
+
+        val start = assertInstanceOf(
+            ServiceRequest.StartRun::class.java,
+            assertInstanceOf(ServiceDecoding.Decoded::class.java, decoded).request,
+        )
+        assertEquals(false, start.parameterContract[0].required)
+        assertEquals(ParameterDefault.Flag(false), start.parameterContract[1].defaultValue)
+        assertEquals(false, start.parameterContract[1].required)
+        assertEquals(true, start.parameterContract[2].required)
+    }
+
+    @Test
+    fun `a typed boolean is read as the flag it is and never as the text of it`() {
+        val typed = listOf(
+            """{"name":"dryRun","type":"boolean","defaultValue":false}""",
+            """{"name":"enabled","type":"string","defaultValue":true}""",
+        )
+        val accepted = ParameterContractCodec.decodeParameterContract(
+            kotlinx.serialization.json.Json.parseToJsonElement("[${typed[0]}]"),
+        )
+        assertEquals(ParameterDefault.Flag(false), accepted?.single()?.defaultValue)
+
+        val refused = assertInstanceOf(
+            ServiceDecoding.Refused::class.java,
+            ServiceCodec.decode(
+                """{"schema":"pipelinek.service/2","op":"run.start","script":"build.kts",""" +
+                    """"parameterContract":[${typed[1]}]}""",
+            ),
+        )
+        assertEquals(ServiceRefusal.MalformedRequest, refused.refusal)
+    }
+
+    @Test
+    fun `an obligation has to be a JSON boolean and a field the shape does not name is malformed`() {
+        for (entry in listOf(
+            """{"name":"target","type":"string","required":"true"}""",
+            """{"name":"target","type":"string","required":1}""",
+            """{"name":"target","type":"string","secret":"x"}""",
+        )) {
+            val decoded = ServiceCodec.decode(
+                """{"schema":"pipelinek.service/2","op":"run.start","script":"build.kts",""" +
+                    """"parameterContract":[$entry]}""",
+            )
+            val refused = assertInstanceOf(ServiceDecoding.Refused::class.java, decoded, "the entry $entry")
+            assertEquals(ServiceRefusal.MalformedRequest, refused.refusal, "the entry $entry")
+        }
+    }
+
+    @Test
+    fun `a declaration the first shape can state is encoded in the first shape`() {
+        val encoded = ServiceCodec.encodeParameterContract(
+            listOf(
+                ParameterSpec("target", "string", ParameterDefault.Text("staging"), required = false),
+                ParameterSpec("dryRun", "boolean"),
+            ),
+        ).jsonArray.map { it.jsonObject }
+
+        assertEquals(setOf("name", "type", "defaultValue"), encoded[0].keys)
+        assertEquals(JsonPrimitive("staging"), encoded[0]["defaultValue"])
+        assertEquals(setOf("name", "type"), encoded[1].keys)
+    }
+
+    @Test
+    fun `the obligation and the description travel when the first shape cannot state them`() {
+        val contract = listOf(
+            ParameterSpec("mode", "string", ParameterDefault.Text("fast"), required = true, description = "which mode"),
+            ParameterSpec("token", "string", required = false),
+            ParameterSpec("dryRun", "boolean", ParameterDefault.Flag(true), required = false),
+            ParameterSpec("publish", "boolean", ParameterDefault.Flag(false)),
+        )
+        val encoded = ServiceCodec.encodeParameterContract(contract).jsonArray.map { it.jsonObject }
+
+        assertEquals(JsonPrimitive(true), encoded[0]["required"])
+        assertEquals(JsonPrimitive("which mode"), encoded[0]["description"])
+        assertEquals(JsonPrimitive(false), encoded[1]["required"])
+        assertEquals(JsonPrimitive("true"), encoded[2]["defaultValue"])
+        assertEquals(null, encoded[2]["required"], "the first shape derives this obligation")
+        assertEquals(JsonPrimitive("false"), encoded[3]["defaultValue"])
+        assertEquals(JsonPrimitive(true), encoded[3]["required"])
+        assertEquals(contract, ParameterContractCodec.decodeParameterContract(ServiceCodec.encodeParameterContract(contract)))
     }
 
     @Test

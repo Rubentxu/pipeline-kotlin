@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.application
 
+import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.domain.durable.DurableTaskRuntime
 import dev.rubentxu.pipeline.v2.domain.durable.ExecutionOutputSink
@@ -60,7 +61,12 @@ import java.nio.file.attribute.PosixFilePermission
 class RunParametersDeliveryTest {
 
     private val contract = listOf(
-        ParameterSpec(name = "target", type = RunInputs.TYPE_STRING, defaultValue = "staging"),
+        ParameterSpec(
+            name = "target",
+            type = RunInputs.TYPE_STRING,
+            defaultValue = ParameterDefault.Text("staging"),
+            required = false,
+        ),
         ParameterSpec(name = "dryRun", type = RunInputs.TYPE_BOOLEAN),
     )
 

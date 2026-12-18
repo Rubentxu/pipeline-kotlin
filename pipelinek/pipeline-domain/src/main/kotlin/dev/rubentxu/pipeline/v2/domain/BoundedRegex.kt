@@ -80,7 +80,9 @@ object BoundedRegex {
      * @throws IllegalArgumentException when [pattern] is outside the dialect.
      */
     fun anchored(pattern: String): String {
-        refusalOf(pattern)?.let { reason -> throw outsideDialect(reason) }
+        refusalOf(pattern)?.let { reason ->
+            throw IllegalArgumentException("the pattern is outside the bounded regex dialect: " + reason)
+        }
         return "^(?:" + coreOf(pattern) + ")\$"
     }
 
@@ -88,11 +90,10 @@ object BoundedRegex {
         try {
             RegexDialect.parse(pattern)
         } catch (refusal: RegexDialectRefusal) {
-            throw outsideDialect(refusal.why)
+            throw IllegalArgumentException(
+                "the pattern is outside the bounded regex dialect: " + refusal.why,
+            )
         }
-
-    private fun outsideDialect(reason: String): IllegalArgumentException =
-        IllegalArgumentException("the pattern is outside the bounded regex dialect: " + reason)
 }
 
 /**

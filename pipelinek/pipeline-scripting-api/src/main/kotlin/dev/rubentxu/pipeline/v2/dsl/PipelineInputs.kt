@@ -69,6 +69,10 @@ class PipelineInputs private constructor(
      */
     override fun toString(): String = "PipelineInputs(${values.size} values)"
 
+    /**
+     * The ways to obtain the inputs of a run: the empty set, and the set of the values a run
+     * delivered.
+     */
     companion object {
 
         /** The inputs of a run that was given no value. */

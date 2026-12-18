@@ -126,12 +126,13 @@ interface StepBodyScopeOperations {
     fun env(name: String): String?
 
     /**
-     * READS the typed value of the parameter [name], as the run delivered it.
+     * READS the effective typed value of the parameter [name], while the plan is built.
      *
-     * It answers the same value the stage and the pipeline answer: the value delivered for
-     * the declared parameter, the default the declaration carries, or
-     * [ParameterValue.Absent]. The read happens while the plan is built, so the value
-     * travels inside the plan.
+     * It answers the same value the stage and the pipeline answer: the value the run
+     * delivered for the declared parameter, or the default the declaration carries when the
+     * run delivered nothing, or [ParameterValue.Absent] when the declaration carries no
+     * default and nobody delivered it. The read happens while the plan is built, so the
+     * value travels inside the plan and it is not read again when a step runs.
      *
      * @param name the name of the parameter, as the declaration spells it
      * @throws IllegalArgumentException when [name] is not declared, when its effective value

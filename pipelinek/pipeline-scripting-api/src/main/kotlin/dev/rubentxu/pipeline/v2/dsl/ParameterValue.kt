@@ -54,8 +54,10 @@ sealed interface ParameterValue {
     /**
      * The parameter was not delivered and its declaration carries no default.
      *
-     * This is the state of an optional parameter that nobody delivered and whose declaration
-     * declares no default. It is neither an empty text nor a refusal.
+     * This is the state of a parameter nobody delivered whose declaration declares no default,
+     * whether the declaration calls it optional or required. It is neither an empty text nor a
+     * refusal: a required parameter in this state is refused when the run starts, before any
+     * step of it executes, and the read still answers this case and not an invented value.
      */
     data object Absent : ParameterValue
 }

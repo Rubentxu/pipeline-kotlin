@@ -114,8 +114,8 @@ class ParameterValueReadingTest {
     }
 
     @Test
-    fun `the stages scope decides which stages the plan declares`() {
-        val spec = PipelineInputs.of(mapOf("deploy" to "false")).pipeline {
+    fun `the stages scope declares the stage the value the run delivered asks for`() {
+        val spec = PipelineInputs.of(mapOf("deploy" to "true")).pipeline {
             parameters { boolean("deploy", defaultValue = false) }
             stages {
                 stage("base") { echo("base") }
@@ -125,7 +125,11 @@ class ParameterValueReadingTest {
             }
         }
 
-        assertEquals(listOf("base"), spec.stages.map { it.name })
+        assertEquals(
+            listOf("base", "deploy"),
+            spec.stages.map { it.name },
+            "the delivered value asked for the stage and the declaration's default did not",
+        )
     }
 
     @Test

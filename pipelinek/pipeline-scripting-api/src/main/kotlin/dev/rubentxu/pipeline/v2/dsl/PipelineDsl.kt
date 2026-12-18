@@ -80,7 +80,7 @@ fun pipeline(
 ): PipelineSpec = buildPipeline(runtimeConfig, PipelineInputs.EMPTY, block)
 
 /**
- * Variant of [pipeline] that takes both the explicit [RuntimeConfig] and the values a run was
+ * Variant of [pipeline] that takes both the explicit `RuntimeConfig` and the values a run was
  * given.
  *
  * @param runtimeConfig where `env(name)` and the platform helpers answer from
@@ -206,6 +206,16 @@ class PipelineScope(
     }
 
     /**
+     * The read of the delivered values of this scope: the declaration collected so far and the
+     * values the run was given, through the ONE rule that resolves them.
+     *
+     * It is a function and not a stored reader because the declaration grows while the block
+     * runs: a parameter declared after a read is not declared while the read happens.
+     */
+    private fun parameterReader(): ParameterReader =
+        ParameterReader({ parameterSpecs }, deliveredParameters)
+
+    /**
      * The variables the pipeline declares, and the default the stages that
      * declare none run with.
      *
@@ -229,7 +239,7 @@ class PipelineScope(
         // The values arrive the same way the variables do: what the pipeline DECLARED
         // before this block is what a read inside a stage sees, because the read happens
         // while the plan is built and the plan is built while this block runs.
-        scope.parameterReader = ParameterReader({ parameterSpecs }, deliveredParameters)
+        scope.parameterReader = parameterReader()
         scope.block()
         scope.buildStageBuilders().forEach { stageBuilders.add(it) }
     }
@@ -373,8 +383,7 @@ class PipelineScope(
      *   does not know. The refusal names the parameter and the type, and never repeats the
      *   delivered value.
      */
-    fun paramValue(name: String): ParameterValue =
-        RunInputs.effectiveValue(parameterSpecs, deliveredParameters, name)
+    fun paramValue(name: String): ParameterValue = parameterReader().value(name)
 
     /**
      * The stages of the pipeline, with the declarations of the pipeline applied

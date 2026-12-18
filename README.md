@@ -93,7 +93,9 @@ stage("build") {
 }
 ```
 
-`env("TARGET")` is how a script reads a variable: the one the stage declares with `environment { }` when it declares one, and otherwise the one the machine that builds the plan has. It is **not** `env.TARGET` — Kotlin has no dynamic properties, so a name that is only known at runtime cannot be a property of an object.
+`env("TARGET")` is how a script reads a variable: the one the stage declares with `environment { }` when it declares one, otherwise the effective value of a parameter the pipeline declared with `parameters { }` (the delivered value or the declared default), and otherwise the one the machine that builds the plan has. It is **not** `env.TARGET` — Kotlin has no dynamic properties, so a name that is only known at runtime cannot be a property of an object.
+
+A declared parameter is exported to the environment of every `sh` step as well — below `environment { }` and `withEnv`, which win by scope — so `env("PARAM")` in the body and `$PARAM` in a `sh` step see the same value; a declared parameter also wins over a variable of the process with the same name. An absent parameter (optional, no default, not delivered) is exported nowhere and reads as `null`; a parameter delivered as the empty text is a defined variable with an empty value. Names and values are exported whole (never truncated), and a name the environment cannot carry (a reserved `PIPELINE_*`/`PIPELINEK_*`/`DURABLE_SH_*` prefix, `PATH`/`JAVA_HOME`/`M2_HOME`, or a name the sandbox removes) or a value carrying a NUL is refused by name. In the `pipeline run` process the script body cannot rewrite the process environment, so `System.getenv` there still reads the operator's shell: use `env(name)` in the body and the shell's own environment in a step.
 
 The value is read **while the plan is built**, so it travels inside the plan and a replay reproduces it. A variable that is not defined reads as `null` and not as an empty text, and the material of a credential is never among the answers: a credential reaches the step through the environment of the child process, never through the environment of the engine.
 

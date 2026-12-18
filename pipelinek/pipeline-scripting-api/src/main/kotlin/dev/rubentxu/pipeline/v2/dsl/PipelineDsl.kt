@@ -323,18 +323,29 @@ class PipelineScope(
     /**
      * The value of the environment variable named [name].
      *
-     * The value is the one the pipeline declares with `environment { }` when it
-     * declares one, and the one the PROCESS that builds the plan has when it
-     * declares none. A stage that declares `environment { env("TARGET", "staging") }`
-     * does not change what this reads: the declaration belongs to the stage, and
-     * it is the stage that reads it.
+     * The layers are read in this order, and the first that has an answer wins:
+     *
+     *  1. the value the pipeline declares with `environment { }`, when it declares one;
+     *  2. the effective value of the parameter [name] the pipeline DECLARED with
+     *     `parameters { }` — the delivered value or the default of the declaration — the
+     *     same value the export writes into the environment of the steps;
+     *  3. the value the PROCESS that builds the plan has.
+     *
+     * A stage that declares `environment { env("TARGET", "staging") }` does not change what
+     * this reads at the pipeline level: the declaration belongs to the stage, and it is the
+     * stage that reads it. A declared parameter always wins over a variable of the process
+     * with the same name, so `env("TARGET")` and the `sh` step see the same value when no
+     * scope of the script overrides it. The `parameters { }` block has to be written BEFORE
+     * the read, exactly as `environment { }` does: the declaration is the one collected so
+     * far.
      *
      * The read happens WHILE THE PLAN IS BUILT, so the value travels inside the
      * plan and a replay reproduces it. It is not read again when the step runs.
      *
      * A variable that is not defined answers null and not an empty text: "not
      * declared" and "declared as empty" are two different statements, and only
-     * the second one is a value.
+     * the second one is a value. An absent parameter — optional, no default, not delivered —
+     * answers null, and is exported nowhere.
      *
      * What it cannot answer is the material of a credential. A credential reaches
      * the step through the environment of the child process, and the environment
@@ -348,6 +359,7 @@ class PipelineScope(
             val value = declared.values[name]
             if (value != null) return value
         }
+        parameterReader().environmentValue(name)?.let { return it }
         return runtimeConfig.env(name)
     }
 

@@ -132,7 +132,7 @@ class RunConfiguration private constructor(
          * operator's own directories would not be in it. The PATH of a step
          * is the launcher's, and so is the rule that builds it.
          */
-        private val PATH_ANCHORS: Set<String> = setOf("JAVA_HOME", "M2_HOME", "PATH")
+        internal val PATH_ANCHORS: Set<String> = setOf("JAVA_HOME", "M2_HOME", "PATH")
 
         /**
          * The configuration of [raw], or the refusal that it breaks a rule.

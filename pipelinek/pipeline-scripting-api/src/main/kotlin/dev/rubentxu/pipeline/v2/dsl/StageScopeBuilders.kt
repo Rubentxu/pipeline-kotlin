@@ -501,12 +501,20 @@ open class StageScopeCore(
     /**
      * The value of the environment variable named [name].
      *
-     * The value is the one the STAGE declares, when the stage declares one: a
-     * stage that writes `environment { env("TARGET", "staging") }` reads
-     * "staging" here, in the stage and in the blocks the stage opens. A stage
-     * that declares nothing of its own reads the variables the PIPELINE
-     * declares, and what neither of them declares reads the environment of the
-     * PROCESS that builds the plan, through the runtime configuration port.
+     * The layers are read in this order, and the first that has an answer wins:
+     *
+     *  1. the value the STAGE declares, or the PIPELINE declares when the stage declares none
+     *     —`environment { env("TARGET", "staging") }`—;
+     *  2. the effective value of the parameter [name] the pipeline DECLARED with
+     *     `parameters { }` — the delivered value or the default of the declaration — the same
+     *     value the export writes into the environment of the steps;
+     *  3. the environment of the PROCESS that builds the plan, through the runtime
+     *     configuration port.
+     *
+     * A declared parameter wins over a variable of the process with the same name, so the body
+     * and a `sh` step see the same value unless a scope of the script overrides it; a scope
+     * that overrides it changes this view and the environment of the steps without rewriting
+     * [paramValue], which still answers the typed parameter.
      *
      * The read happens WHILE THE PLAN IS BUILT, so the value travels inside the
      * plan and a replay reproduces it. It is not read again when the step runs,
@@ -514,19 +522,21 @@ open class StageScopeCore(
      *
      * A variable that is not defined answers null and not an empty text: "not
      * declared" and "declared as empty" are two different statements, and only
-     * the second one is a value.
+     * the second one is a value. An absent parameter answers null.
      *
      * What it cannot answer is the material of a credential. A credential reaches
      * the step through the environment of the child process, and the environment
      * of this process never holds it.
      *
-     * The declaration is read as the script runs, so the `environment { }` block
-     * has to be written BEFORE the step that reads the variable.
+     * The declaration is read as the script runs, so the `environment { }` block and the
+     * `parameters { }` block have to be written BEFORE the step that reads the variable.
      *
      * @param name the name of the variable, as the operating system spells it
      */
     fun env(name: String): String? =
-        visibleEnvironment().values[name] ?: runtimeConfig.env(name)
+        visibleEnvironment().values[name]
+            ?: parameterReader.environmentValue(name)
+            ?: runtimeConfig.env(name)
 
     /**
      * The variables the STAGE declares.

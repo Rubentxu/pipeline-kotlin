@@ -113,6 +113,26 @@ internal class ParameterReader(
     fun value(name: String): ParameterValue =
         RunInputs.effectiveValue(declaration(), delivered, name)
 
+    /**
+     * The text of the declared parameter [name] as the environment view answers it, or null when
+     * [name] is not a declared parameter or is ABSENT.
+     *
+     * It answers the canonical text the export of the run writes into the environment of its
+     * steps — the delivered value, or the default of the declaration — and it applies the SAME
+     * rule [value] applies, so a declared parameter that does not fit its type is refused here
+     * too. A name the declaration does not declare is not this reader's to answer: null lets the
+     * scope fall through to the next layer (the process environment).
+     */
+    fun environmentValue(name: String): String? {
+        if (declaration().none { it.name == name }) return null
+        return when (val effective = value(name)) {
+            is ParameterValue.Text -> effective.value
+            is ParameterValue.Choice -> effective.value
+            is ParameterValue.Flag -> effective.value.toString()
+            ParameterValue.Absent -> null
+        }
+    }
+
     companion object {
         /** The reader of a scope that was never handed the values of a run. */
         val EMPTY: ParameterReader = ParameterReader({ emptyList() }, emptyMap())

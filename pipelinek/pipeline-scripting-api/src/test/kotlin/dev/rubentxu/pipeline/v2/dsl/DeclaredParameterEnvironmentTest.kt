@@ -97,6 +97,35 @@ class DeclaredParameterEnvironmentTest {
     }
 
     @Test
+    fun `a stage that declares no environment reads the declared parameter over the process`() {
+        var declared: String? = null
+        var hostOnly: String? = null
+
+        PipelineInputs.of(mapOf("TARGET" to "from-param")).pipeline(
+            host(mapOf("TARGET" to "from-process", "HOST_ONLY" to "from-process")),
+        ) {
+            parameters { string("TARGET", defaultValue = "default") }
+            stages {
+                stage("build") {
+                    declared = env("TARGET")
+                    hostOnly = env("HOST_ONLY")
+                }
+            }
+        }
+
+        assertEquals(
+            "from-param",
+            declared,
+            "a stage that declares no environment reads the declared parameter, not the process",
+        )
+        assertEquals(
+            "from-process",
+            hostOnly,
+            "a name that is not a declared parameter still reads the process environment",
+        )
+    }
+
+    @Test
     fun `a pipeline declaration wins over the exported parameter in env`() {
         var read: String? = null
 

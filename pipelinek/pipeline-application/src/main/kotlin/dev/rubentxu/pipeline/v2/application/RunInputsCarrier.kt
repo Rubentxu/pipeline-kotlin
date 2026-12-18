@@ -99,7 +99,7 @@ internal object RunInputsCarrier {
         recorded: Map<String, String>?,
         invocation: Map<String, String>,
     ): Map<String, String> {
-        val known = recorded ?: emptyMap()
+        val known = recorded.orEmpty()
         if (invocation.isEmpty()) return known
         val changed = (known.keys + invocation.keys)
             .filter { known[it] != invocation[it] }

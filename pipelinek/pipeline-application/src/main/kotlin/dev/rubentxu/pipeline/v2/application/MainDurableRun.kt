@@ -173,13 +173,10 @@ private fun runDurablePipelineOwned(
     )
     val runId = ownership.runId
     val lease = ownership.lease
-    // The PARAMETERS the run was given, read ONCE and BEFORE the compilation: the script builds
-    // its plan from these values while it is evaluated, and this same map is what the run
-    // validates against the declaration the compilation produces. They come from the run's own
-    // carrier: a reused run is built from the values it was STARTED with, and an invocation
-    // that delivers other ones was refused before the receipt, so the plan a resumed run
-    // rebuilds is the plan the journal already records.
-    val deliveredParameters = ownership.deliveredParameters
+    // The PARAMETERS of the run, read ONCE and BEFORE the compilation: the script builds its plan
+    // from them while it is evaluated, and the same map is what the run validates. They come from
+    // the run's own carrier: a reused run is built from the values it was STARTED with, so a resume
+    // rebuilds the plan the journal records.
     val (compilation, scripted, compiledPipeline) = compileDurableScript(
         eventStore = eventStore,
         runId = runId,
@@ -187,13 +184,13 @@ private fun runDurablePipelineOwned(
         scriptContent = definition.content,
         pluginJars = config.pluginJars,
         telemetry = telemetry,
-        deliveredParameters = deliveredParameters,
+        deliveredParameters = ownership.deliveredParameters,
     )
 
     // The PARAMETERS of the run: checked against the declaration the compilation just
     // produced, and carried by the run so a step can read the effective value. The check
     // is HERE because this is the first moment the product knows what the script declares.
-    val runParameters = RunParameters.effective(deliveredParameters, compiledPipeline)
+    val runParameters = RunParameters.effective(ownership.deliveredParameters, compiledPipeline)
 
     // Build orchestrator with all durable dependencies
     // SAGA / durable run: the durable Saga obligations live in the SAME database as the journal and

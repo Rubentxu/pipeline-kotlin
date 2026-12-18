@@ -1,0 +1,252 @@
+package dev.rubentxu.pipeline.v2.application
+
+import dev.rubentxu.pipeline.v2.events.DomainEvent
+import dev.rubentxu.pipeline.v2.events.StageStarted
+import dev.rubentxu.pipeline.v2.events.durable.EventStoreAdmission
+import dev.rubentxu.pipeline.v2.events.durable.EventStorePurpose
+import dev.rubentxu.pipeline.v2.events.durable.admitEventStore
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+
+/**
+ * The durable replay reproduces the inputs of the run it replays.
+ *
+ * ## The guarantee under trial
+ *
+ * A durable run keeps the values it was STARTED with, and every invocation that reaches the
+ * same run id builds its plan from those values — not from the values of the invocation that
+ * reaches it. Two invocations of the `--resume` verb reproduce it:
+ *
+ *  - a resume that delivers NOTHING rebuilds the plan the run was started with, so the stage
+ *    a delivered value gated is still part of it and is announced again by the resumed
+ *    invocation;
+ *  - a resume that delivers OTHER values is refused by name, before any receipt, compilation
+ *    or step of that invocation happens, because a run that already ran does not gain a stage
+ *    somebody asked for after the fact.
+ *
+ * ## Why this instrument runs the CLI in a child JVM
+ *
+ * Because the defect this file measures lived in the boundary between two invocations: the
+ * run id is reused from the control root, the store keeps the journal of the first
+ * invocation, and the second invocation is another process reading the same two places. A
+ * test that called the compiler twice in one process would prove that a map is honoured and
+ * nothing about which map a resume chooses.
+ *
+ * ## What this does not freeze
+ *
+ * How long a child takes, and the words around the events: the fact is which stages the
+ * resumed invocation announces and whether a refused resume touched the journal at all.
+ */
+@Timeout(value = 600, unit = TimeUnit.SECONDS)
+class DurableResumeInputsIntegrationTest {
+
+    @TempDir
+    lateinit var root: Path
+
+    /** The store both invocations share. */
+    private lateinit var db: Path
+
+    /** The control root both invocations share. */
+    private lateinit var control: Path
+
+    @BeforeEach
+    fun material() {
+        db = root.resolve("store.db")
+        control = Files.createDirectories(root.resolve("control"))
+    }
+
+    @Test
+    fun `a resumed run rebuilds the plan from the values it was started with`() {
+        val script = writeScript()
+        val first = run("deploy=true", script = script)
+
+        assertEquals(0, first.exit, "the first run did not finish well: ${first.output}")
+        val runId = runIdOf(first.output)
+        val recorded = eventsOf(runId)
+        assertEquals(
+            listOf("base", "deploy"),
+            stagesOf(recorded),
+            "the first run did not announce the stage the delivered value gates",
+        )
+
+        val resumed = run(script = script, extra = arrayOf("--resume"))
+
+        assertEquals(0, resumed.exit, "the resumed run did not finish well: ${resumed.output}")
+        assertEquals(
+            runId,
+            runIdOf(resumed.output),
+            "the resume did not reuse the run id of the run it resumed",
+        )
+        val mark = recorded.maxOf { it.sequence }
+        val ofTheResume = eventsOf(runId).filter { it.sequence > mark }
+        assertEquals(
+            listOf("base", "deploy"),
+            stagesOf(ofTheResume),
+            "the resumed invocation rebuilt the plan without the stage the run was started with",
+        )
+    }
+
+    @Test
+    fun `a resumed run refuses values that would change the plan it was started with`() {
+        val script = writeScript()
+        val first = run(script = script)
+
+        assertEquals(0, first.exit, "the first run did not finish well: ${first.output}")
+        val runId = runIdOf(first.output)
+        val recorded = eventsOf(runId)
+        assertEquals(
+            listOf("base"),
+            stagesOf(recorded),
+            "the first run did not run with the default its declaration carries",
+        )
+
+        val resumed = run("deploy=true", script = script, extra = arrayOf("--resume"))
+
+        assertEquals(
+            2,
+            resumed.exit,
+            "the resume that delivers other parameters was not refused as an invocation error: " +
+                resumed.output,
+        )
+        assertTrue(
+            resumed.output.contains("deploy"),
+            "the refusal does not name the parameter it refuses: ${resumed.output}",
+        )
+        assertTrue(
+            resumed.output.contains(runId),
+            "the refusal does not name the run whose parameters it protects: ${resumed.output}",
+        )
+        assertFalse(
+            resumed.output.contains("deploying"),
+            "the refused resume executed a step: ${resumed.output}",
+        )
+        assertEquals(
+            recorded.size,
+            eventsOf(runId).size,
+            "the refused resume wrote into the journal of a run it could not reproduce",
+        )
+    }
+
+    /** The script: a boolean parameter gates whether the plan declares a second stage. */
+    private fun writeScript(): Path {
+        val script = root.resolve("deploy-gate.pipeline.kts")
+        Files.writeString(script, SCRIPT)
+        return script
+    }
+
+    /**
+     * One invocation of the CLI's `run` verb over the durable store of this lane.
+     *
+     * @param parameter the `--param` value to deliver, or null to deliver none
+     * @param script the script to run
+     * @param extra options placed before the positional script
+     */
+    private fun run(
+        parameter: String? = null,
+        script: Path,
+        extra: Array<String> = emptyArray(),
+    ): Finished {
+        val arguments = mutableListOf(
+            "run",
+            "--db",
+            db.toString(),
+            "--control-root",
+            control.toString(),
+            "--format",
+            "jsonl",
+        )
+        parameter?.let { arguments += listOf("--param", it) }
+        arguments += extra
+        arguments += script.toString()
+        return runCli(arguments)
+    }
+
+    /** Runs the CLI in a child JVM of its own and returns its exit code and its output. */
+    private fun runCli(arguments: List<String>): Finished {
+        val log = Files.createTempFile(root, "cli-", ".log")
+        val argv = listOf(
+            Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            "-cp",
+            System.getProperty("java.class.path"),
+            MAIN_CLASS,
+        ) + arguments
+        val process = ProcessBuilder(argv)
+            .redirectErrorStream(true)
+            .redirectOutput(log.toFile())
+            .start()
+        assertTrue(
+            process.waitFor(CLI_DEADLINE_SECONDS, TimeUnit.SECONDS),
+            "the CLI child did not finish",
+        )
+        return Finished(process.exitValue(), Files.readString(log))
+    }
+
+    /** The run id of the launch receipt the CLI printed. */
+    private fun runIdOf(output: String): String {
+        val receipt = output.lineSequence()
+            .mapNotNull { line ->
+                runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull()
+            }
+            .firstOrNull { it["runId"] != null }
+            ?: throw AssertionError("the CLI printed no launch receipt: $output")
+        return receipt.getValue("runId").jsonPrimitive.content
+    }
+
+    /** Every event the store keeps of [runId], in the order of their sequences. */
+    private fun eventsOf(runId: String): List<DomainEvent> {
+        val admission = admitEventStore(db.toString(), EventStorePurpose.Read)
+        val store = (admission as EventStoreAdmission.Admitted).store
+        try {
+            return store.eventsFor(runId).toList()
+        } finally {
+            store.close()
+        }
+    }
+
+    /** The names of the stages an invocation announced, in order. */
+    private fun stagesOf(events: List<DomainEvent>): List<String> =
+        events.filterIsInstance<StageStarted>().map { it.stageName }
+
+    /** What the CLI child answered: its exit code and what it printed. */
+    private data class Finished(val exit: Int, val output: String)
+
+    private companion object {
+
+        /** The entry point the CLI child runs. */
+        const val MAIN_CLASS: String = "dev.rubentxu.pipeline.v2.application.MainKt"
+
+        /** How long one CLI child may take: it compiles the script and runs it. */
+        const val CLI_DEADLINE_SECONDS: Long = 240
+
+        /** The eager DSL: a boolean parameter gates whether the plan declares a second stage. */
+        val SCRIPT: String = """
+            pipeline {
+                parameters {
+                    boolean("deploy", defaultValue = false)
+                }
+                stages {
+                    stage("base") {
+                        echo("base")
+                    }
+                    if (paramValue("deploy") == ParameterValue.Flag(true)) {
+                        stage("deploy") {
+                            echo("deploying")
+                        }
+                    }
+                }
+            }
+        """.trimIndent()
+    }
+
+}

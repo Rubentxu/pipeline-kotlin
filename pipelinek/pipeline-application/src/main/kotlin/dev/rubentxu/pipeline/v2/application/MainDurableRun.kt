@@ -175,9 +175,11 @@ private fun runDurablePipelineOwned(
     val lease = ownership.lease
     // The PARAMETERS the run was given, read ONCE and BEFORE the compilation: the script builds
     // its plan from these values while it is evaluated, and this same map is what the run
-    // validates against the declaration the compilation produces. A resumed run reads its own
-    // invocation's values and rebuilds the same plan from them.
-    val deliveredParameters = RunParameters.delivered(config)
+    // validates against the declaration the compilation produces. They come from the run's own
+    // carrier: a reused run is built from the values it was STARTED with, and an invocation
+    // that delivers other ones was refused before the receipt, so the plan a resumed run
+    // rebuilds is the plan the journal already records.
+    val deliveredParameters = ownership.deliveredParameters
     val (compilation, scripted, compiledPipeline) = compileDurableScript(
         eventStore = eventStore,
         runId = runId,
@@ -471,6 +473,8 @@ private fun publishDurableObservations(
 private data class DurableRunIdentity(
     val runId: String,
     val correlationId: CorrelationId,
+    /** Whether the run already had an identity before this invocation reached it. */
+    val reused: Boolean,
 )
 
 private fun selectDurableRunIdentity(
@@ -499,7 +503,11 @@ private fun selectDurableRunIdentity(
         System.err.println("Error: ${e.message}")
         throw CommandRefused(CliExit.InvalidArgument(message = e.message ?: "the run cannot be resumed"))
     }
-    return DurableRunIdentity(runId = runSelection.runId.value, correlationId = pk1Correlation)
+    return DurableRunIdentity(
+        runId = runSelection.runId.value,
+        correlationId = pk1Correlation,
+        reused = runSelection is DurableRunSelection.Reused,
+    )
 }
 
 /**
@@ -663,6 +671,8 @@ internal fun <S> acquireDurableLease(
 private data class DurableOwnership(
     val runId: String,
     val lease: DurableLease,
+    /** The values the run is built from: the recorded ones when it was reused. */
+    val deliveredParameters: Map<String, String>,
 )
 
 /**
@@ -695,6 +705,16 @@ private fun acquireDurableOwnership(
     )
     val runId = identity.runId
     val lease = acquireDurableLease(scope, runId, leaseStore)
+    // THE VALUES THE RUN IS BUILT FROM belong to the run, not to the invocation that reaches
+    // it: a fresh run records the values of this invocation, and a reused run is built from
+    // the values recorded for it — an invocation that delivers others is refused here, before
+    // the receipt is printed and before anything of the run is compiled or executed.
+    val deliveredParameters = RunInputsCarrier.resolve(
+        config = config,
+        controlDirRoot = controlDirRoot,
+        runId = runId,
+        reused = identity.reused,
+    )
     // The stashes the run was started with are placed while the run holds its lease and
     // before its receipt is printed: a caller that reads the receipt knows they are in place.
     importStashesForRun(config, controlDirRoot, runId)
@@ -713,6 +733,10 @@ private fun acquireDurableOwnership(
         controlDir = controlDirRoot,
         format = config.format,
     )
-    return DurableOwnership(runId = runId, lease = lease)
+    return DurableOwnership(
+        runId = runId,
+        lease = lease,
+        deliveredParameters = deliveredParameters,
+    )
 }
 

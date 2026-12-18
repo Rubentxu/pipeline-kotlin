@@ -2591,6 +2591,97 @@
         "dev/rubentxu/pipeline/v2/tooling/MiseToolProvider$Companion"
       ],
       "evidence": "THE COMPARATOR NAMED THE BREAKS: `:pipeline-release:publishedApiCompatibility` over the published SDK and distribution of v0.108.0 (pipelinek-0.108.0.sdk.zip sha256:ae6d4a2ebf68709c8af6a7561aee98089af0ea642d0d5df7a5b2e3904a538ff4 and pipelinek-0.108.0.zip sha256:3c2fbcad663653f7ba1a3c2f30401e3c6aec91bce7dc32435a843d9a660a577f, both verified against that release's SHA256SUMS on 2026-12-17) against the candidate SDK of 0.109.0 (pipelinek-0.109.0.sdk.zip sha256:a6674740c86e9f2c60ca57dfa3f6955a80e7088928ade52441021faea3e44dc0), with a ledger that did not carry this entry, prints `pipeline-tooling: INCOMPATIBLE - 3 break(s) with no approval in the exception ledger` with the three keys of this entry and ends `FATAL - 3 unauthorized break(s)` (exit 1). `git show 450dd5820` changes both declarations to internal and removes exactly these declarations from pipelinek/pipeline-tooling/api/pipeline-tooling.api, next to the added ToolingInstaller facade."
+    },
+    {
+      "module": "pipeline-domain",
+      "sha": "1351b8d226d2adf50c5fd3359d8ea515e90bb01a",
+      "surface": "the class ParameterSpec, the declaration of ONE parameter of a pipeline: its defaultValue becomes a typed tri-state (ParameterDefault: absent, text, flag) and it gains required and description",
+      "change": "The defaultValue field of the published data class ParameterSpec changes from String to the sealed ParameterDefault (Absent, Text, Flag) and the class gains two fields: required (JSON/domain Boolean, independent of the default) and description (nullable String). The regenerated dump differs from the previous one in the ParameterSpec block alone: six removed lines are the four-argument constructor, its synthetic default-marker constructor, component3():String, copy/copy$default with four arguments and getDefaultValue():String; the added lines are their six-argument forms, component5, component6, getRequired, getDescription and the new ParameterDefault interface with its three states. This is a binary and source break for a consumer that constructs, copies or reads the default as a String: it receives NoSuchMethodError at the member it linked. The alternative of keeping the String field next to a typed one was rejected: two fields for one declaration are two answers about what the default is, and the empty text could not be told apart from declaring none.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "THE DECLARATION COULD NOT SAY WHAT A FORM NEEDS OR WHEN A VALUE IS OBLIGATORY. The published ParameterSpec carried a name, a type, a String default and a closed set, and the obligation was derived from the absence of the default. A form generated from the contract could not explain a field, a boolean default travelled as text, and an optional parameter without a default could not stay absent because the absence was the same state as the empty text. The typed tri-state, required and description are the missing half of that declaration.",
+        "THE BREAK IS THE PRICE OF A DATA CLASS THAT CARRIES ITS CONTRACT: Kotlin does not emit the previous constructor or copy when a field's type or arity changes, so a consumer compiled against 0.109.0 fails at the linked member. Keeping the previous member with a String would publish a second way to build the same declaration, which is the declaration the validator would then have to distrust.",
+        "THE DOMAIN STAYS AN ALGEBRA OF DATA AND DOES NOT INTERPRET THE TYPE. ParameterDefault is a sealed interface of Absent, Text and Flag and the domain does not decide what a boolean is: the validator in the scripting API is the one place that reads a type, and it refuses a Text on a boolean declaration instead of reading the text as the boolean it spells.",
+        "WHAT DID NOT CHANGE, measured on the regenerated dump: the name, type and choices fields keep their meaning, the guards that refuse a blank name, a blank type or a blank choice are the same, the other declarations of pipeline-domain are unchanged, and ParameterDefault is an addition that breaks no consumer.",
+        "THE WIRE AND THE MANIFEST ARE READ BY AN ADAPTER: the first version of the wire and the approved manifest keep being read as the declaration they name (a boolean default in the legacy spelling becomes a Flag, an absent required is derived from the absence of a default, an absent defaultValue is Absent and the empty text is Text with an empty value), and a declaration the first shape can state is written back in it. The contract digest and the canonical request text keep their bytes for those declarations, so the manifests approved under the previous build still match their digest.",
+        "WHAT THIS ENTRY DOES NOT AUTHORISE: a second way to declare a parameter, the interpretation of a type inside pipeline-domain, a change of the meaning of name, type or choices, or these removals for any version this entry does not name."
+      ],
+      "removal_boundary": "the published surface keeps ParameterSpec with its name, its type, its typed default, its set of choices, its required obligation independent of the default and its optional description; ParameterDefault is published beside it. What this entry does NOT authorize: the removal of any other published member of pipeline-domain, a change of the meaning of name, type or choices, the interpretation of a type inside this module, or these removals for any version not named in this entry.",
+      "supersedes": null,
+      "applies_to_versions": [
+        "0.96.0",
+        "0.97.0",
+        "0.98.0",
+        "0.99.0",
+        "0.99.1",
+        "0.100.0",
+        "0.101.0",
+        "0.101.1",
+        "0.102.0",
+        "0.103.0",
+        "0.104.0",
+        "0.105.0",
+        "0.108.0",
+        "0.109.0"
+      ],
+      "authorized_removals": [
+        "dev/rubentxu/pipeline/v2/domain/ParameterSpec#<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V",
+        "dev/rubentxu/pipeline/v2/domain/ParameterSpec#<init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V",
+        "dev/rubentxu/pipeline/v2/domain/ParameterSpec#component3()Ljava/lang/String;",
+        "dev/rubentxu/pipeline/v2/domain/ParameterSpec#copy(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;",
+        "dev/rubentxu/pipeline/v2/domain/ParameterSpec#copy$default(Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;",
+        "dev/rubentxu/pipeline/v2/domain/ParameterSpec#getDefaultValue()Ljava/lang/String;"
+      ],
+      "evidence": "Measured on the committed baselines of the release tags v0.96.0, v0.97.0, v0.98.0, v0.99.0, v0.99.1, v0.100.0, v0.101.0, v0.101.1, v0.102.0, v0.103.0, v0.104.0, v0.105.0, v0.108.0 and v0.109.0: every one of them publishes the four-argument ParameterSpec constructor, its synthetic default-marker constructor, component3():String, copy/copy$default with four arguments and getDefaultValue():String, and the regenerated candidate dump carries none of those six members. The tags v0.90.0 and v0.95.0 carry the three-argument form of the class, so the versions before 0.96.0 are not covered by this entry. The instrument is the ABI gate: the baseline was regenerated with :pipeline-domain:apiDump, :pipeline-domain:apiCheck reads it green, and the regenerated dump is visible at the SHA with git show <sha>:pipelinek/pipeline-domain/api/pipeline-domain.api."
+    },
+    {
+      "module": "pipeline-scripting-api",
+      "sha": "1351b8d226d2adf50c5fd3359d8ea515e90bb01a",
+      "surface": "the class ParametersScope, the authoring scope of a pipeline's parameters, and its string, boolean and choice methods (both the current spelling and the deprecated default alias)",
+      "change": "The declaration methods of ParametersScope gain two trailing optional parameters, required (Boolean) and description (nullable String), keeping the historical obligation when required is omitted. The regenerated dump differs in the ParametersScope block alone: it removes the 12 old member lines (the three current methods string/boolean/choice with their $default synthetic forms, and the three deprecated alias methods with their $default forms) and adds the 12 new 4/5/6-argument forms and their $default forms. This is a binary break for a consumer compiled against the previous artifact: it links string(String,String)V and the other old descriptors and receives NoSuchMethodError. The source keeps compiling because the new parameters carry defaults and the historical rule (declaring no default required the value) is preserved when required is not written.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "THE AUTHORING SCOPE COULD NOT STATE THE OBLIGATION AS A FIELD OR EXPLAIN A PARAMETER. The KDoc of ParametersScope stated that the absence of the default was the only place obligatoriedad was written and that no required flag existed; the declaration needed a required field independent of the default and an optional description for the forms generated from the contract. Both are added to each declaration method with a default value, so existing scripts keep compiling and keep the same meaning.",
+        "THE BREAK IS ONLY BINARY AND IS RECORDED: a method signature with new trailing defaulted parameters is a new JVM descriptor, so the previous descriptor is removed from the published surface. Keeping the old arity beside the new one would publish two ways to declare the same parameter and leave the scope with two answers about its obligation.",
+        "THE TYPE THAT CARRIES THE DECLARATION IS STILL THE DOMAIN'S ParameterSpec: the DSL builds the typed default (Absent, Text or Flag) and the description into the domain type, and the validator in this module is the one that interprets the types. The DSL does not validate values and the validator does not read the script.",
+        "WHAT DID NOT CHANGE, measured on the regenerated dump: the three types the scope understands, the marker annotation, the historical default alias and the build() operation keep their names and their meaning; no other declaration of pipeline-scripting-api changed.",
+        "THE WIRE THAT THE SCOPE'S DECLARATION TRAVELS ON IS PRESERVED BY AN ADAPTER: a declaration the first version of the wire could state is encoded in the same shape, the digest keeps its bytes for those declarations, and the first version's spellings are read back as the typed declaration. The old member lines of the scope are listed in this entry only for the versions whose artifacts publish them.",
+        "WHAT THIS ENTRY DOES NOT AUTHORISE: a second way to declare the parameters of a pipeline, a change of the meaning of the three types, the removal of the deprecated default alias before its notice is retired, or these removals for any version this entry does not name."
+      ],
+      "removal_boundary": "the published surface keeps ParametersScope with string, boolean and choice in their current and historical spellings, now carrying required and description, and with build(). What this entry does NOT authorize: the removal of the deprecated spelling, a second declaration type for parameters, the interpretation of a value type in the DSL, the removal of any other published member of this artifact, or these removals for any version not named in this entry.",
+      "supersedes": null,
+      "applies_to_versions": [
+        "0.96.0",
+        "0.97.0",
+        "0.98.0",
+        "0.99.0",
+        "0.99.1",
+        "0.100.0",
+        "0.101.0",
+        "0.101.1",
+        "0.102.0",
+        "0.103.0",
+        "0.104.0",
+        "0.105.0",
+        "0.108.0",
+        "0.109.0"
+      ],
+      "authorized_removals": [
+        "dev/rubentxu/pipeline/v2/dsl/ParametersScope#boolean(Ljava/lang/String;Ljava/lang/Boolean;)V",
+        "dev/rubentxu/pipeline/v2/dsl/ParametersScope#boolean(Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;)V",
+        "dev/rubentxu/pipeline/v2/dsl/ParametersScope#boolean$default(Ldev/rubentxu/pipeline/v2/dsl/ParametersScope;Ljava/lang/String;Ljava/lang/Boolean;ILjava/lang/Object;)V",
+        "dev/rubentxu/pipeline/v2/dsl/ParametersScope#boolean$default(Ldev/rubentxu/pipeline/v2/dsl/ParametersScope;Ljava/lang/String;Ljava/lang/Boolean;Ljava/lang/Boolean;ILjava/lang/Object;)V",
+        "dev/rubentxu/pipeline/v2/dsl/ParametersScope#choice(Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)V",
+        "dev/rubentxu/pipeline/v2/dsl/ParametersScope#choice(Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;)V",
+        "dev/rubentxu/pipeline/v2/dsl/ParametersScope#choice$default(Ldev/rubentxu/pipeline/v2/dsl/ParametersScope;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)V",
+        "dev/rubentxu/pipeline/v2/dsl/ParametersScope#choice$default(Ldev/rubentxu/pipeline/v2/dsl/ParametersScope;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)V",
+        "dev/rubentxu/pipeline/v2/dsl/ParametersScope#string(Ljava/lang/String;Ljava/lang/String;)V",
+        "dev/rubentxu/pipeline/v2/dsl/ParametersScope#string(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+        "dev/rubentxu/pipeline/v2/dsl/ParametersScope#string$default(Ldev/rubentxu/pipeline/v2/dsl/ParametersScope;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)V",
+        "dev/rubentxu/pipeline/v2/dsl/ParametersScope#string$default(Ldev/rubentxu/pipeline/v2/dsl/ParametersScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)V"
+      ],
+      "evidence": "Measured on the committed baselines of the release tags v0.96.0, v0.97.0, v0.98.0, v0.99.0, v0.99.1, v0.100.0, v0.101.0, v0.101.1, v0.102.0, v0.103.0, v0.104.0, v0.105.0, v0.108.0 and v0.109.0: v0.96.0 and v0.97.0 publish the three single-argument methods string(String,String), boolean(String,Boolean) and choice(String,List,String) with their three $default forms; from v0.98.0 through v0.109.0 the deprecated alias adds the other six removed lines, and the block is byte-identical from v0.98.0 to v0.109.0. The regenerated candidate dump carries none of the 12 old member lines and adds their new descriptors. The instrument is the ABI gate: the baseline was regenerated with :pipeline-scripting-api:apiDump, :pipeline-scripting-api:apiCheck reads it green, and the regenerated dump is visible at the SHA with git show <sha>:pipelinek/pipeline-scripting-api/api/pipeline-scripting-api.api."
     }
   ]
 }
+

@@ -358,7 +358,6 @@ class StepDescriptorRegistry private constructor(
             PluginStepId("core.withEnvironment") to StepDescriptor(
                 stepId = "core.withEnvironment",
                 name = "withEnvironment",
-                jenkinsSurface = "withEnvironment",
                 jenkinsDivergence = "Jenkins has no scope that activates a reusable environment " +
                     "by reference: a Jenkins environment is declared inline or configured on the " +
                     "controller. Here the scope names a published environment by identity — name, " +
@@ -392,7 +391,6 @@ class StepDescriptorRegistry private constructor(
             PluginStepId("core.withTools") to StepDescriptor(
                 stepId = "core.withTools",
                 name = "withTools",
-                jenkinsSurface = "withTools",
                 jenkinsDivergence = "Jenkins has no scope that activates tools by name and " +
                     "version: the Jenkins tool installation is configured on the controller " +
                     "and selected by a name the build cannot verify. Here the scope declares " +

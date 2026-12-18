@@ -325,60 +325,15 @@ object DslCompiledPipelineCompiler {
             // It used to be rewritten into a linear sequence of shell segments; now it
             // lowers through the SAME block machinery every other body family uses, and
             // its contract travels in the block payload.
-            is StepSpec.CatchError -> blockStepNode(
-                step = step,
-                parentToken = parentToken,
-                occurrence = occurrence,
-                scope = scope,
-            )
-            is StepSpec.WarnError -> blockStepNode(
-                step = step,
-                parentToken = parentToken,
-                occurrence = occurrence,
-                scope = scope,
-            )
-            is StepSpec.TimeoutBlock -> blockStepNode(
-                step = step,
-                parentToken = parentToken,
-                occurrence = occurrence,
-                scope = scope,
-            )
-            is StepSpec.RetryBlock -> blockStepNode(
-                step = step,
-                parentToken = parentToken,
-                occurrence = occurrence,
-                scope = scope,
-            )
-            is StepSpec.Dir -> blockStepNode(
-                step = step,
-                parentToken = parentToken,
-                occurrence = occurrence,
-                scope = scope,
-            )
-            is StepSpec.WithCredentialsBlock -> blockStepNode(
-                step = step,
-                parentToken = parentToken,
-                occurrence = occurrence,
-                scope = scope,
-            )
-            is StepSpec.Timestamps -> blockStepNode(
-                step = step,
-                parentToken = parentToken,
-                occurrence = occurrence,
-                scope = scope,
-            )
-            is StepSpec.WithEnv -> blockStepNode(
-                step = step,
-                parentToken = parentToken,
-                occurrence = occurrence,
-                scope = scope,
-            )
-            is StepSpec.WithTools -> blockStepNode(
-                step = step,
-                parentToken = parentToken,
-                occurrence = occurrence,
-                scope = scope,
-            )
+            is StepSpec.CatchError,
+            is StepSpec.WarnError,
+            is StepSpec.TimeoutBlock,
+            is StepSpec.RetryBlock,
+            is StepSpec.Dir,
+            is StepSpec.WithCredentialsBlock,
+            is StepSpec.Timestamps,
+            is StepSpec.WithEnv,
+            is StepSpec.WithTools,
             is StepSpec.WithEnvironment -> blockStepNode(
                 step = step,
                 parentToken = parentToken,

@@ -414,24 +414,6 @@ object MainCredentialsCli {
         return """{"credentials":[$entries]}"""
     }
 
-    /** One string, escaped for the inside of a JSON string literal. */
-    private fun jsonEscape(value: String): String = buildString {
-        for (char in value) {
-            when (char) {
-                '"' -> append("\\\"")
-                '\\' -> append("\\\\")
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                '\t' -> append("\\t")
-                else -> if (char.code < 0x20) {
-                    append("\\u%04x".format(char.code))
-                } else {
-                    append(char)
-                }
-            }
-        }
-    }
-
     private fun remove(
         args: List<String>,
         out: PrintStream,
@@ -666,6 +648,24 @@ object MainCredentialsCli {
     private fun readCredential(kind: CredentialKind, fromStdin: Boolean, stdin: InputStream): Credential =
         if (fromStdin) StreamCredentialPrompts.read(kind, stdin)
         else CredentialPrompts.read(kind)
+}
+
+/** One string, escaped for the inside of a JSON string literal. */
+private fun jsonEscape(value: String): String = buildString {
+    for (char in value) {
+        when (char) {
+            '"' -> append("\\\"")
+            '\\' -> append("\\\\")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            else -> if (char.code < 0x20) {
+                append("\\u").append(char.code.toString(16).padStart(4, '0'))
+            } else {
+                append(char)
+            }
+        }
+    }
 }
 
 /**

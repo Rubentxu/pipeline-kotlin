@@ -192,7 +192,8 @@ class ServiceToolProviderProtocolTest {
             """{"schema":"pipelinek.service/2","op":"tool.provider.renew","sessionId":"session-1"}""",
             """{"schema":"pipelinek.service/2","op":"tool.provider.renew","sessionId":"session-1","requestId":"request-1","extendMillis":0}""",
             """{"schema":"pipelinek.service/2","op":"tool.provider.renew","sessionId":"session-1","requestId":"request-1","extendMillis":-1}""",
-            """{"schema":"pipelinek.service/2","op":"tool.provider.renew","sessionId":"session-1","requestId":"request-1","extendMillis":${ServiceProtocol.MAX_PROVIDER_RENEW_MILLIS + 1}}""",
+            """{"schema":"pipelinek.service/2","op":"tool.provider.renew","sessionId":"session-1",""" +
+                """"requestId":"request-1","extendMillis":${ServiceProtocol.MAX_PROVIDER_RENEW_MILLIS + 1}}""",
             """{"schema":"pipelinek.service/2","op":"tool.provider.renew","sessionId":"session-1","requestId":"request-1","extendMillis":"soon"}""",
         ).forEach { line ->
             assertEquals(
@@ -415,10 +416,14 @@ class ServiceToolProviderProtocolTest {
             """{"state":"asked","requestId":"r","correlationId":"c","attempt":1,"idempotencyKey":"k","requirement":{"name":"probe"}}""",
             """{"state":"asked","requestId":"r","correlationId":"c","idempotencyKey":"k","requirement":{"name":"probe","version":"1"}}""",
             """{"state":"released","idempotencyKey":"k","correlationId":"c","name":"probe"}""",
-            """{"state":"asked","requestId":"r","correlationId":"c","attempt":1,"acquisitionOrdinal":2,"idempotencyKey":"k","requirement":{"name":"probe","version":"1"}}""",
-            """{"state":"asked","requestId":"r","correlationId":"c","attempt":1,"budgetMillis":-1,"idempotencyKey":"k","requirement":{"name":"probe","version":"1"}}""",
-            """{"state":"asked","requestId":"r","correlationId":"c","attempt":1,"budgetMillis":"soon","idempotencyKey":"k","requirement":{"name":"probe","version":"1"}}""",
-            """{"state":"asked","requestId":"r","correlationId":"c","attempt":1,"totalBudgetMillis":{},"idempotencyKey":"k","requirement":{"name":"probe","version":"1"}}""",
+            """{"state":"asked","requestId":"r","correlationId":"c","attempt":1,"acquisitionOrdinal":2,""" +
+                """"idempotencyKey":"k","requirement":{"name":"probe","version":"1"}}""",
+            """{"state":"asked","requestId":"r","correlationId":"c","attempt":1,"budgetMillis":-1,""" +
+                """"idempotencyKey":"k","requirement":{"name":"probe","version":"1"}}""",
+            """{"state":"asked","requestId":"r","correlationId":"c","attempt":1,"budgetMillis":"soon",""" +
+                """"idempotencyKey":"k","requirement":{"name":"probe","version":"1"}}""",
+            """{"state":"asked","requestId":"r","correlationId":"c","attempt":1,"totalBudgetMillis":{},""" +
+                """"idempotencyKey":"k","requirement":{"name":"probe","version":"1"}}""",
             """{"state":"later"}""",
             "{}",
         ).forEach { result ->

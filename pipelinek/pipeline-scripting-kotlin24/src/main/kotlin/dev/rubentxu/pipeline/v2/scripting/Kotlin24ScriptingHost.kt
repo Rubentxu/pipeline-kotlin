@@ -17,7 +17,9 @@ import kotlin.script.experimental.api.ScriptDiagnostic
 import kotlin.script.experimental.api.ScriptEvaluator
 import kotlin.script.experimental.api.SourceCode
 import kotlin.script.experimental.api.ScriptCompilationConfiguration
+import kotlin.script.experimental.api.ScriptEvaluationConfiguration
 import kotlin.script.experimental.api.compilerOptions
+import kotlin.script.experimental.api.implicitReceivers
 import kotlin.script.experimental.api.with
 import kotlin.script.experimental.host.StringScriptSource
 import kotlin.script.experimental.jvm.BasicJvmScriptEvaluator
@@ -26,6 +28,7 @@ import kotlin.script.experimental.jvm.jvm
 import kotlin.script.experimental.jvm.updateClasspath
 import kotlin.script.experimental.jvmhost.createJvmCompilationConfigurationFromTemplate
 import kotlin.script.experimental.jvmhost.createJvmEvaluationConfigurationFromTemplate
+import dev.rubentxu.pipeline.v2.dsl.PipelineInputs
 import dev.rubentxu.pipeline.v2.scripting.definition.PipelineScript
 import dev.rubentxu.pipeline.v2.scripting.definition.PipelineScriptCompilationConfiguration
 
@@ -49,6 +52,10 @@ import dev.rubentxu.pipeline.v2.scripting.definition.PipelineScriptCompilationCo
  *    compiles as a subclass of it.
  *  - Per-call jars supplied via [ScriptDefinition.classpath] are appended
  *    through `jvm { updateClasspath(files) }` inside the eval body.
+ *  - The values the run was given are provided at EVALUATION as the script's
+ *    implicit receiver ([PipelineInputs]), so `pipeline { }` builds the plan
+ *    from them: the compiled artifact carries the call and not the values, so a
+ *    reused compilation is evaluated with the values of the run that reuses it.
  *  - Returns a stable [ScriptCompilationResult.cacheKey] computed from
  *    sha256(scriptText | sortedClasspath | kotlinVersion | hostVersion).
  *  - Maps [ScriptDiagnostic] fields 1:1 to [ScriptingDiagnostic] so an
@@ -58,6 +65,7 @@ class Kotlin24ScriptingHost(
     private val eventSink: EventSink = NullEventSink,
     private val runId: String? = null,
     private val cache: CompiledScriptCache = CompiledScriptCache.fromEnvironment(),
+    private val deliveredParameters: Map<String, String> = emptyMap(),
 ) : ScriptingHost {
 
     /** Kotlin language version fed into the cache key. */
@@ -77,8 +85,11 @@ class Kotlin24ScriptingHost(
      * compiler invocation — and because a stale `v1` label is still on old event payloads.
      * Bumped to 1.3.0 when the script's base class moved from `Any` to [PipelineScript]: the
      * compiled class of a script changes with its base class, and that is not an option.
+     * Bumped to 1.4.0 when the definition began declaring an implicit receiver: the compiled
+     * class of a script gains the receiver's constructor parameter, which is a shape of the
+     * artifact and not an option.
 */
-    private val hostVersion = "1.3.0"
+    private val hostVersion = "1.4.0"
 
     /**
      * The compiler options of a `.pipeline.kts`, read from the definition that owns them
@@ -135,6 +146,20 @@ class Kotlin24ScriptingHost(
                 dependenciesFromCurrentContext()
                 updateClasspath(listOf(templateClasspath) + classpathFiles)
             }
+        }
+
+    /**
+     * The evaluation configuration of one evaluation: the template's, plus the values the run
+     * was given as the script's implicit receiver.
+     *
+     * The receiver is built per evaluation, so two runs in the same process evaluate their own
+     * values and nothing here is shared between them. The compiled artifact carries the call and
+     * not the values, so a REUSED compilation is evaluated with the values of the run that
+     * reuses it — the cache key does not need them, and a hit does not freeze them.
+     */
+    private fun evaluationConfigurationFor(): ScriptEvaluationConfiguration =
+        createJvmEvaluationConfigurationFromTemplate<PipelineScript>().with {
+            implicitReceivers.put(listOf(PipelineInputs.of(deliveredParameters)))
         }
 
     /**
@@ -291,7 +316,7 @@ class Kotlin24ScriptingHost(
             host.eval(
                 source,
                 compilationConfigurationFor(classpathFiles),
-                createJvmEvaluationConfigurationFromTemplate<PipelineScript>(),
+                evaluationConfigurationFor(),
             )
         } catch (t: Throwable) {
             // The host has already recorded how this run obtained its artifact,

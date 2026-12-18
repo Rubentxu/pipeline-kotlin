@@ -194,6 +194,90 @@ class RunInputs private constructor(
         }
 
         /**
+         * The typed value of the parameter [name] while the plan is built.
+         *
+         * It answers the same EFFECTIVE value [of] puts in the map of the run — the delivered
+         * value when there is one, the declaration's default otherwise, and ABSENT when there is
+         * neither — and it answers it as the CASE the declaration's type names. A text on a
+         * boolean declaration, or a text outside a closed set, never becomes a value: the read
+         * is refused instead, naming the parameter and the type it declares, and without
+         * repeating the delivered text.
+         *
+         * What it does NOT do is decide the admission of the run. A name the declaration does
+         * not declare is refused here because there is no value to answer; an unknown DELIVERED
+         * name that is never read is not refused here, and a required parameter that nobody
+         * delivered answers [ParameterValue.Absent] instead of a new refusal. Those two rules
+         * belong to [of], which the run applies once the declaration is complete.
+         *
+         * The declaration is the one collected SO FAR: the script is still being evaluated, so a
+         * parameter declared after the read is not declared while the read happens.
+         *
+         * @throws IllegalArgumentException when [name] is not declared, when the effective value
+         *   does not fit the declared type, or when the declaration names a type this product
+         *   does not know
+         */
+        internal fun effectiveValue(
+            declaration: List<ParameterSpec>,
+            delivered: Map<String, String>,
+            name: String,
+        ): ParameterValue {
+            val spec = declaration.lastOrNull { it.name == name }
+                ?: throw IllegalArgumentException(
+                    "the parameter '$name' is not declared by the pipeline",
+                )
+            val text = delivered[name]
+            if (text != null) return typed(spec, text)
+            return when (val default = spec.defaultValue) {
+                ParameterDefault.Absent -> ParameterValue.Absent
+                is ParameterDefault.Text -> {
+                    if (!defaultFits(spec, default)) throw defaultDoesNotFit(spec)
+                    typed(spec, default.value)
+                }
+
+                is ParameterDefault.Flag -> {
+                    if (!defaultFits(spec, default)) throw defaultDoesNotFit(spec)
+                    ParameterValue.Flag(default.value)
+                }
+            }
+        }
+
+        /**
+         * The typed value of the text [text] under [spec], or the refusal that it does not fit.
+         *
+         * The fit is decided by [valueFits], the same rule [of] applies to the effective values
+         * of a run, so a read cannot accept a value the admission of the run would refuse.
+         */
+        private fun typed(spec: ParameterSpec, text: String): ParameterValue = when (spec.type) {
+            TYPE_STRING -> ParameterValue.Text(text)
+            TYPE_BOOLEAN -> {
+                if (!valueFits(spec, text)) throw valueDoesNotFit(spec)
+                ParameterValue.Flag(text == "true")
+            }
+
+            TYPE_CHOICE -> {
+                if (!valueFits(spec, text)) throw valueDoesNotFit(spec)
+                ParameterValue.Choice(text)
+            }
+
+            else -> throw IllegalArgumentException(
+                "the parameter '${spec.name}' declares the type '${spec.type}', which this " +
+                    "product does not know",
+            )
+        }
+
+        /** The refusal of an effective value that does not fit the declaration of [spec]. */
+        private fun valueDoesNotFit(spec: ParameterSpec): IllegalArgumentException =
+            IllegalArgumentException(
+                "the value of the parameter '${spec.name}' does not fit the type '${spec.type}'",
+            )
+
+        /** The refusal of a default that does not fit the declaration of [spec]. */
+        private fun defaultDoesNotFit(spec: ParameterSpec): IllegalArgumentException =
+            IllegalArgumentException(
+                "the default of the parameter '${spec.name}' does not fit the type '${spec.type}'",
+            )
+
+        /**
          * The refusal of a declaration this product cannot check against, or nothing.
          *
          * A declaration is refused when it says a type the product does not know, when it

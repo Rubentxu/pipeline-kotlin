@@ -16,16 +16,23 @@ import dev.rubentxu.pipeline.v2.domain.FailureKind
  * }
  * ```
 */
-fun pipeline(block: PipelineScope.() -> Unit): PipelineSpec {
-    val scope = PipelineScope(currentRuntimeConfig())
-    scope.block()
-    return PipelineSpec(
-        stages = scope.buildStages(),
-        parameters = scope.buildParameters(),
-        environment = scope.buildEnvironment(),
-        post = scope.buildPost(),
-    )
-}
+fun pipeline(block: PipelineScope.() -> Unit): PipelineSpec =
+    buildPipeline(currentRuntimeConfig(), PipelineInputs.EMPTY, block)
+
+/**
+ * Top-level `pipeline { }` entry point that builds the plan from the values a run was GIVEN.
+ *
+ * The block and the plan it produces are the same as [pipeline]; what changes is where
+ * [PipelineScope.paramValue] and [StageScope.paramValue] find their values. A script evaluated
+ * by the product's scripting host does not call this function by name: the host provides the
+ * [PipelineInputs] of the run as an implicit receiver, and the script's `pipeline { }` call
+ * resolves to [PipelineInputs.pipeline], which is this same entry point.
+ *
+ * @param inputs the delivered values of the run
+ * @param block the declaration of the pipeline, written with [PipelineScope]
+ */
+fun pipeline(inputs: PipelineInputs, block: PipelineScope.() -> Unit): PipelineSpec =
+    buildPipeline(currentRuntimeConfig(), inputs, block)
 
 /**
  * Sets the [dev.rubentxu.pipeline.v2.domain.RuntimeConfig] the DSL `pwd()` /
@@ -70,8 +77,36 @@ internal fun currentRuntimeConfig(): dev.rubentxu.pipeline.v2.domain.RuntimeConf
 fun pipeline(
     runtimeConfig: dev.rubentxu.pipeline.v2.domain.RuntimeConfig,
     block: PipelineScope.() -> Unit,
+): PipelineSpec = buildPipeline(runtimeConfig, PipelineInputs.EMPTY, block)
+
+/**
+ * Variant of [pipeline] that takes both the explicit [RuntimeConfig] and the values a run was
+ * given.
+ *
+ * @param runtimeConfig where `env(name)` and the platform helpers answer from
+ * @param inputs the delivered values of the run
+ * @param block the declaration of the pipeline, written with [PipelineScope]
+ */
+fun pipeline(
+    runtimeConfig: dev.rubentxu.pipeline.v2.domain.RuntimeConfig,
+    inputs: PipelineInputs,
+    block: PipelineScope.() -> Unit,
+): PipelineSpec = buildPipeline(runtimeConfig, inputs, block)
+
+/**
+ * The ONE construction every `pipeline { }` spell ends in.
+ *
+ * The four entry points differ only in where the runtime config and the delivered values come
+ * from; a second copy of the construction would be a second place for the plan to be built
+ * differently.
+ */
+internal fun buildPipeline(
+    runtimeConfig: dev.rubentxu.pipeline.v2.domain.RuntimeConfig,
+    inputs: PipelineInputs,
+    block: PipelineScope.() -> Unit,
 ): PipelineSpec {
     val scope = PipelineScope(runtimeConfig)
+    scope.bindInputs(inputs)
     scope.block()
     return PipelineSpec(
         stages = scope.buildStages(),
@@ -149,6 +184,28 @@ class PipelineScope(
     private val parameterSpecs = mutableListOf<dev.rubentxu.pipeline.v2.domain.ParameterSpec>()
 
     /**
+     * The values the run that is building this plan was given.
+     *
+     * The map holds what the run DELIVERED, never the defaults of the declaration: the
+     * defaults are read from [parameterSpecs] by the same rule the admission of the run
+     * applies, so the delivered values and the declared ones are not conflated here.
+     * The map is EMPTY for a plan built without a run that gave values, and that is the
+     * plan the product built before these values existed.
+     */
+    private var deliveredParameters: Map<String, String> = emptyMap()
+
+    /**
+     * The values the run that is building this plan was given.
+     *
+     * It is the one way the delivered values reach this scope, and the caller is the
+     * entry point that was handed the [PipelineInputs] of the run. A scope built without
+     * it reads a plan whose parameters resolve to their declared defaults or stay absent.
+     */
+    internal fun bindInputs(inputs: PipelineInputs) {
+        deliveredParameters = inputs.values
+    }
+
+    /**
      * The variables the pipeline declares, and the default the stages that
      * declare none run with.
      *
@@ -169,6 +226,10 @@ class PipelineScope(
         // stage level already states — the `environment { }` block has to be
         // written BEFORE the step that reads the variable.
         scope.pipelineEnvironment = pipelineEnvironment
+        // The values arrive the same way the variables do: what the pipeline DECLARED
+        // before this block is what a read inside a stage sees, because the read happens
+        // while the plan is built and the plan is built while this block runs.
+        scope.parameterReader = ParameterReader({ parameterSpecs }, deliveredParameters)
         scope.block()
         scope.buildStageBuilders().forEach { stageBuilders.add(it) }
     }
@@ -279,6 +340,41 @@ class PipelineScope(
         }
         return runtimeConfig.env(name)
     }
+
+    /**
+     * The typed value of the parameter [name], read while the plan is built.
+     *
+     * ## What it answers
+     *
+     * The value the run was given for the parameter the pipeline DECLARED with
+     * `parameters { }` — or the default the declaration carries when the run delivered
+     * nothing — as the case its declared type names: [ParameterValue.Text],
+     * [ParameterValue.Flag] or [ParameterValue.Choice]. A parameter that declares no
+     * default and was not delivered answers [ParameterValue.Absent], which is a state of
+     * its own and not the empty text.
+     *
+     * ## Why it is read HERE
+     *
+     * Because the read happens while the plan is built, so the value travels inside the
+     * plan and a replay of the same run reproduces it. It is not read again when a step
+     * runs, and it does not read the process the pipeline runs in: the values come from
+     * the map the run was given.
+     *
+     * ## The order rule
+     *
+     * The declaration is the one collected SO FAR: the `parameters { }` block has to be
+     * written BEFORE the read, exactly as `environment { }` has to be written before the
+     * `env(name)` that reads it. A parameter declared after the read is not declared
+     * while the read happens.
+     *
+     * @param name the name of the parameter, as the declaration spells it
+     * @throws IllegalArgumentException when [name] is not declared, when its effective value
+     *   does not fit the declared type, or when the declaration names a type this product
+     *   does not know. The refusal names the parameter and the type, and never repeats the
+     *   delivered value.
+     */
+    fun paramValue(name: String): ParameterValue =
+        RunInputs.effectiveValue(parameterSpecs, deliveredParameters, name)
 
     /**
      * The stages of the pipeline, with the declarations of the pipeline applied
@@ -589,9 +685,32 @@ class StagesScope(
      */
     internal var pipelineEnvironment: EnvironmentSpec? = null
 
+    /**
+     * The read of the delivered values of the run, handed to every stage this scope opens.
+     *
+     * It is the reader the pipeline built over its own declaration and the values the run
+     * was given, so a stage reads the SAME value the pipeline reads and not a second copy.
+     */
+    internal var parameterReader: ParameterReader = ParameterReader.EMPTY
+
+    /**
+     * The typed value of the parameter [name], read while the plan is built.
+     *
+     * It answers the same value [PipelineScope.paramValue] answers at the pipeline level,
+     * and it states the same order rule: the declaration is the one collected before the
+     * read.
+     *
+     * @param name the name of the parameter, as the declaration spells it
+     * @throws IllegalArgumentException when [name] is not declared, when its effective value
+     *   does not fit the declared type, or when the declaration names a type this product
+     *   does not know
+     */
+    fun paramValue(name: String): ParameterValue = parameterReader.value(name)
+
     fun stage(name: String, block: StageScope.() -> Unit) {
         val scope = StageScope(name, runtimeConfig)
         scope.pipelineEnvironment = pipelineEnvironment
+        scope.parameterReader = parameterReader
         scope.block()
         // Fail closed HERE, while the
         // pipeline is still being built, so an unconsumed MUST_CONSUME carrier

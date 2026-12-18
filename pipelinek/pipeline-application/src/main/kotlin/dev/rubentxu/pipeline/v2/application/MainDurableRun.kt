@@ -173,6 +173,11 @@ private fun runDurablePipelineOwned(
     )
     val runId = ownership.runId
     val lease = ownership.lease
+    // The PARAMETERS the run was given, read ONCE and BEFORE the compilation: the script builds
+    // its plan from these values while it is evaluated, and this same map is what the run
+    // validates against the declaration the compilation produces. A resumed run reads its own
+    // invocation's values and rebuilds the same plan from them.
+    val deliveredParameters = RunParameters.delivered(config)
     val (compilation, scripted, compiledPipeline) = compileDurableScript(
         eventStore = eventStore,
         runId = runId,
@@ -180,12 +185,13 @@ private fun runDurablePipelineOwned(
         scriptContent = definition.content,
         pluginJars = config.pluginJars,
         telemetry = telemetry,
+        deliveredParameters = deliveredParameters,
     )
 
     // The PARAMETERS of the run: checked against the declaration the compilation just
     // produced, and carried by the run so a step can read the effective value. The check
     // is HERE because this is the first moment the product knows what the script declares.
-    val runParameters = RunParameters.effective(config, compiledPipeline)
+    val runParameters = RunParameters.effective(deliveredParameters, compiledPipeline)
 
     // Build orchestrator with all durable dependencies
     // SAGA / durable run: the durable Saga obligations live in the SAME database as the journal and

@@ -139,6 +139,25 @@ class RunParametersIntegrationTest {
                 "    }\n" +
                 "}\n",
         )
+        // A fourth script, whose PLAN reads the value the run was given: the value is read while
+        // the child builds the plan, and what the step carries is the plan the child built.
+        Files.writeString(
+            scripts.resolve("plan-read.pipeline.kts"),
+            "pipeline {\n" +
+                "    parameters {\n" +
+                "        string(\"target\", defaultValue = \"staging\")\n" +
+                "    }\n" +
+                "    stages {\n" +
+                "        stage(\"eager\") {\n" +
+                "            val target = when (val value = paramValue(\"target\")) {\n" +
+                "                is ParameterValue.Text -> value.value\n" +
+                "                else -> \"none\"\n" +
+                "            }\n" +
+                "            sh(\"echo plan-read-\" + target)\n" +
+                "        }\n" +
+                "    }\n" +
+                "}\n",
+        )
         val admission = admitEventStore(db.toString(), EventStorePurpose.Produce)
         val writable = (admission as EventStoreAdmission.Admitted).store
         DurableStores.open(writable, control, clock)
@@ -315,6 +334,41 @@ class RunParametersIntegrationTest {
                 "prod",
                 parameterReadBy(started.runId),
                 "the step read the value the client delivered",
+            )
+        } finally {
+            service.stop()
+        }
+    }
+
+    @Test
+    fun `the plan is built with the value the client delivered`() {
+        val service = start()
+        try {
+            val answer = client(STARTER_TOKEN).startRun(
+                script = "plan-read.pipeline.kts",
+                idempotencyKey = "key-plan-read-delivered",
+                parameters = mapOf("target" to "prod"),
+                parameterContract = READ_CONTRACT,
+            )
+
+            val started = assertInstanceOf(ServiceRunStart::class.java, assertInstanceOf(
+                ServiceAnswer.Answered::class.java,
+                answer,
+            ).value)
+            assertInstanceOf(
+                TerminalObservation.Succeeded::class.java,
+                awaitTerminal(started.runId),
+                "the child built the plan from the value the client delivered and ran it",
+            )
+
+            val output = outputOf(started.runId)
+            assertTrue(
+                output.contains("plan-read-prod"),
+                "the plan built while the script ran did not carry the delivered value: $output",
+            )
+            assertFalse(
+                output.contains("plan-read-staging"),
+                "the plan built while the script ran carried the default the run did not use: $output",
             )
         } finally {
             service.stop()

@@ -39,12 +39,20 @@ import dev.rubentxu.pipeline.v2.dsl.RunInputsOutcome
 internal object RunParameters {
 
     /**
-     * The parameters of the run, or the refusal that there are none.
+     * The values the run was given, from the ONE place they may come from.
      *
-     * The [declaration] is the one the compilation produced: the truth, and not the contract
-     * a client may have carried.
+     * They are the `--param` options the operator wrote, or the snapshot the service wrote for
+     * the child it launched. A request that carries both is refused, because a run whose values
+     * came from two places has no single answer to "what were the parameters of this run".
+     *
+     * ## Why it is read BEFORE the compilation
+     *
+     * Because the script builds its plan from these values while it is evaluated, and the
+     * evaluation is the compilation. The SAME map is the one the run validates against the
+     * declaration the compilation produces, so the plan and the admission of the run cannot be
+     * built from two different readings of the run's own inputs.
      */
-    fun of(config: CliFlags, declaration: List<ParameterSpec>): RunInputs {
+    fun delivered(config: CliFlags): Map<String, String> {
         val fromSnapshot = RunInputsReader.read(config.runInputsPath)
         val fromOptions = config.parameters
         if (fromSnapshot.isNotEmpty() && fromOptions.isNotEmpty()) {
@@ -55,8 +63,26 @@ internal object RunParameters {
                 ),
             )
         }
-        val delivered = if (fromSnapshot.isNotEmpty()) fromSnapshot else fromOptions
-        return when (val outcome = RunInputs.of(declaration, delivered)) {
+        return if (fromSnapshot.isNotEmpty()) fromSnapshot else fromOptions
+    }
+
+    /**
+     * The parameters of the run, or the refusal that there are none.
+     *
+     * The [declaration] is the one the compilation produced: the truth, and not the contract
+     * a client may have carried.
+     */
+    fun of(config: CliFlags, declaration: List<ParameterSpec>): RunInputs =
+        of(delivered(config), declaration)
+
+    /**
+     * The parameters of the run whose values were already read as [delivered].
+     *
+     * It is the same check [of] applies, over the map that was read once and shared with the
+     * compilation that built the plan.
+     */
+    fun of(delivered: Map<String, String>, declaration: List<ParameterSpec>): RunInputs =
+        when (val outcome = RunInputs.of(declaration, delivered)) {
             is RunInputsOutcome.Accepted -> outcome.inputs
             is RunInputsOutcome.Refused -> throw CommandRefused(
                 CliExit.InvalidArgument(
@@ -65,7 +91,6 @@ internal object RunParameters {
                 ),
             )
         }
-    }
 
     /**
      * The EFFECTIVE values of the parameters this run was started with.
@@ -90,8 +115,20 @@ internal object RunParameters {
     fun effective(
         config: CliFlags,
         compiledPipeline: CompiledPipeline?,
+    ): RunParameterValues = effective(delivered(config), compiledPipeline)
+
+    /**
+     * The effective values of the parameters this run was started with, for the values already
+     * read as [delivered].
+     *
+     * The same map the compilation received, checked by the same [of] against the declaration
+     * the compilation produced.
+     */
+    fun effective(
+        delivered: Map<String, String>,
+        compiledPipeline: CompiledPipeline?,
     ): RunParameterValues {
-        val inputs = compiledPipeline?.let { of(config, it.parameters) }
+        val inputs = compiledPipeline?.let { of(delivered, it.parameters) }
             ?: return RunParameterValues.EMPTY
         return RunParameterValues.of(inputs.values)
     }

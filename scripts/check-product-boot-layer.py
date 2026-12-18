@@ -483,6 +483,13 @@ TEST_SOURCE_MARKERS = (
 # there that the bytes are certified by their digest. These rows are the
 # tree's own, and the tree's own gate does not call them.
 DECLARED_BOOT_CHECKS = {
+    "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/DurableResumeInputsIntegrationTest.kt": (
+        "the rows that start the CLI's own entry twice over the same durable "
+        "store and control root, and check that a resumed run rebuilds the "
+        "plan from the values it was started with and that a resume that "
+        "delivers other values is refused by name. They start the entry "
+        "point of the product in a child JVM, so the gate does not call them"
+    ),
     "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/IdeInitBootIntegrationTest.kt": (
         "the rows that start the INSTALLED launcher to write the project of "
         "'ide init' and then a Gradle build of that project against the "
@@ -546,12 +553,6 @@ TREE_BOOT_SIGNALS = (
 # published artefact and the harness's rows never run against the tree's
 # source, so neither half certifies what the other half certifies.
 DECLARED_TREE_BOOT_CHECKS = {
-    "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/DurableResumeInputsIntegrationTest.kt": (
-        "the rows that start the CLI's own entry twice over the same durable "
-        "store and control root, and check that a resumed run rebuilds the "
-        "plan from the values it was started with and that a resume that "
-        "delivers other values is refused by name"
-    ),
     "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/ServiceStartIntegrationTest.kt": (
         "the rows that start a run through the service and check that the run "
         "EXISTS: the child took its lease, minted its own id and printed the "

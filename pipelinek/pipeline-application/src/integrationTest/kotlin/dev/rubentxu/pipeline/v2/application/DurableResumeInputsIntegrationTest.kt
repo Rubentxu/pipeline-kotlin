@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
@@ -48,6 +49,7 @@ import java.util.concurrent.TimeUnit
  * How long a child takes, and the words around the events: the fact is which stages the
  * resumed invocation announces and whether a refused resume touched the journal at all.
  */
+@Tag("boot-check")
 @Timeout(value = 600, unit = TimeUnit.SECONDS)
 class DurableResumeInputsIntegrationTest {
 

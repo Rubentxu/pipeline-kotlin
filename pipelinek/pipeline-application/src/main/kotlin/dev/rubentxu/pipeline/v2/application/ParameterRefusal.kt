@@ -42,7 +42,7 @@ internal object ParameterRefusal {
      */
     fun againstDeclaration(refusal: RunInputsRefusal): Nothing {
         val name = refusal.parameterName()
-        return refuse(
+        refuse(
             head = if (name == null) HEAD_OF_THE_PARAMETERS else "the parameter '$name' is",
             reason = refusal.reason,
             detail = refusal.detail,

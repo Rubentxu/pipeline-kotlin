@@ -38,6 +38,10 @@ import java.io.PrintStream
  *
  * Because the word is the authority's: the judge declares it, the session carries it, and a
  * row that froze the word would protect the spelling of a rule instead of the rule.
+ *
+ * The word that is read is never empty: an empty word is in every text, so a row that
+ * compares with one would hold whatever the refusal printed and would prove nothing about
+ * the rule that broke.
  */
 class InteractiveParametersTest {
 
@@ -157,7 +161,9 @@ class InteractiveParametersTest {
     fun `the value that was typed is judged by the judge of the parameters`() {
         val declaration = listOf(ParameterSpec(name = "verbose", type = RunInputs.TYPE_BOOLEAN))
         val answers = ScriptedAnswers(mapOf("verbose" to "yes"))
-        val word = RunInputsRefusal.TheValueHasTheWrongType("verbose", RunInputs.TYPE_BOOLEAN).reason
+        val word = declaredWord(
+            RunInputsRefusal.TheValueHasTheWrongType("verbose", RunInputs.TYPE_BOOLEAN),
+        )
 
         val refusal = capture {
             InteractiveParameters.answer(
@@ -303,7 +309,7 @@ class InteractiveParametersTest {
         )
         // The word is READ from the authority that declares it: a row that froze the
         // spelling of the rule would protect the spelling instead of the rule.
-        val word = OptionRefusal.TheProviderIsNotAuthorized("branch", "git").reason
+        val word = declaredWord(OptionRefusal.TheProviderIsNotAuthorized("branch", "git"))
         assertTrue(
             refusal.exit.message.contains(word),
             "the refusal does not carry the word of the engine: '${refusal.exit.message}'",
@@ -402,6 +408,42 @@ class InteractiveParametersTest {
         requireNotNull(SENTENCE.matchEntire(message)) {
             "the refusal does not have the form of a refusal: '$message'"
         }.groupValues[3]
+
+    /**
+     * The WORD the authority declared for a refusal, read on every run.
+     *
+     * The word belongs to the authority: the judge declares it and the refusal carries it, so
+     * a row that froze the word would protect the spelling of a rule instead of the rule.
+     * That is why the word is READ here and not written in the row.
+     *
+     * The word it hands back is never empty. An empty word is in every text, so a row that
+     * compares with one would hold whatever the refusal printed and would prove nothing
+     * about the rule that broke: the helper refuses to hand back a word it cannot compare
+     * with.
+     */
+    private fun declaredWord(authority: RunInputsRefusal): String = declaredWord(authority.reason)
+
+    /**
+     * The WORD the authority declared for a refusal, read on every run.
+     *
+     * The refusals of the options live in another hierarchy than the refusals of the
+     * declaration, and the word they declare is read and demanded in the same way.
+     */
+    private fun declaredWord(authority: OptionRefusal): String = declaredWord(authority.reason)
+
+    /**
+     * The WORD an authority declared, and never an empty one.
+     *
+     * An empty word is in every text, so a row that compares with one would hold whatever
+     * the refusal printed and would prove nothing about the rule that broke.
+     */
+    private fun declaredWord(reason: String): String {
+        assertTrue(
+            reason.isNotEmpty(),
+            "the authority declared no word: the row would hold whatever the refusal printed",
+        )
+        return reason
+    }
 
     /**
      * A refusal and the words the operator read.

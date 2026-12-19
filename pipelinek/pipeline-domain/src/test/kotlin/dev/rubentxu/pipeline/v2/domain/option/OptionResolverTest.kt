@@ -5,8 +5,31 @@ import dev.rubentxu.pipeline.v2.domain.ParameterOptionSource
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+
+/**
+ * The number of texts the published contract lets a provider answer with.
+ *
+ * It is written HERE and not read from [OptionResolver]: the number IS the published
+ * contract, and a test that reads it from the code it judges cannot see it move.
+ */
+private const val PUBLISHED_TEXTS = 32
+
+/** One text more than the published contract allows. */
+private const val PUBLISHED_TEXTS_OVER = 33
+
+/**
+ * The number of characters one text of the published contract may have.
+ *
+ * It is written HERE and not read from [OptionResolver], for the same reason the number of
+ * texts is.
+ */
+private const val PUBLISHED_CHARACTERS = 512
+
+/** One character more than the published contract allows. */
+private const val PUBLISHED_CHARACTERS_OVER = 513
 
 /**
  * The options of a parameter, resolved: which provider may answer, what it is asked and
@@ -17,6 +40,13 @@ import org.junit.jupiter.api.Test
  * That a provider is asked ONLY when its id is authorized, that it is asked with the values
  * of the dependencies and the type of each, and that an answer that breaks a limit is
  * REFUSED and never trimmed.
+ *
+ * ## Why the limits are written HERE and not read from the code
+ *
+ * Because a limit the test reads from the code it judges is a limit the test cannot see
+ * move: `MAX_OPTIONS + 1` is true for EVERY value of `MAX_OPTIONS`, so a limit that
+ * grew by one left every row green. The published numbers are written here, and the rows
+ * that use them say what the answer of a run looks like on each side of the limit.
  *
  * ## Why the trimmed answer is the defect under trial
  *
@@ -63,7 +93,7 @@ class OptionResolverTest {
 
         val resolution = OptionResolver.resolveAll(
             declaration(source()),
-            mapOf("repo" to "acme/app"),
+            mapOf("repo" to "acme/app", "branch" to "main"),
             registry,
         )
 
@@ -79,7 +109,7 @@ class OptionResolverTest {
 
         val resolution = OptionResolver.resolveAll(
             declaration(source()),
-            mapOf("repo" to "acme/app"),
+            mapOf("repo" to "acme/app", "branch" to "main"),
             registry,
         )
 
@@ -93,16 +123,44 @@ class OptionResolverTest {
     }
 
     @Test
-    fun `an answer that carries more texts than the limit allows is refused and not trimmed`() {
+    fun `the published limit of texts is 32`() {
+        assertEquals(
+            PUBLISHED_TEXTS,
+            OptionResolver.MAX_OPTIONS,
+            "the published limit of texts is not the one this build offers",
+        )
+    }
+
+    @Test
+    fun `an answer of exactly 32 texts is accepted`() {
         val provider = RecordingProvider(
             "git-repository",
-            OptionAnswer.Offered(List(OptionResolver.MAX_OPTIONS + 1) { "branch-$it" }),
+            OptionAnswer.Offered(List(PUBLISHED_TEXTS) { "branch-$it" }),
         )
         val registry = OptionProviderRegistry.of(provider)
 
         val resolution = OptionResolver.resolveAll(
             declaration(source()),
-            mapOf("repo" to "acme/app"),
+            mapOf("repo" to "acme/app", "branch" to "main"),
+            registry,
+        )
+
+        val available = assertInstanceOf(OptionResolution.Available::class.java, resolution)
+        val texts = available.options.of("branch")?.values.orEmpty()
+        assertEquals(PUBLISHED_TEXTS, texts.size, "the answer of 32 texts was not carried whole")
+    }
+
+    @Test
+    fun `an answer of 33 texts is refused and not trimmed`() {
+        val provider = RecordingProvider(
+            "git-repository",
+            OptionAnswer.Offered(List(PUBLISHED_TEXTS_OVER) { "branch-$it" }),
+        )
+        val registry = OptionProviderRegistry.of(provider)
+
+        val resolution = OptionResolver.resolveAll(
+            declaration(source()),
+            mapOf("repo" to "acme/app", "branch" to "main"),
             registry,
         )
 
@@ -111,16 +169,45 @@ class OptionResolverTest {
     }
 
     @Test
-    fun `an answer with a text longer than the limit allows is refused`() {
+    fun `the published limit of characters is 512`() {
+        assertEquals(
+            PUBLISHED_CHARACTERS,
+            OptionResolver.MAX_VALUE_LENGTH,
+            "the published limit of characters is not the one this build offers",
+        )
+    }
+
+    @Test
+    fun `a text of exactly 512 characters is accepted`() {
         val provider = RecordingProvider(
             "git-repository",
-            OptionAnswer.Offered(listOf("b".repeat(OptionResolver.MAX_VALUE_LENGTH + 1))),
+            OptionAnswer.Offered(listOf("b".repeat(PUBLISHED_CHARACTERS))),
         )
         val registry = OptionProviderRegistry.of(provider)
 
         val resolution = OptionResolver.resolveAll(
             declaration(source()),
-            mapOf("repo" to "acme/app"),
+            mapOf("repo" to "acme/app", "branch" to "main"),
+            registry,
+        )
+
+        val available = assertInstanceOf(OptionResolution.Available::class.java, resolution)
+        val texts = available.options.of("branch")?.values.orEmpty()
+        assertEquals(1, texts.size, "the answer of one text was not carried whole")
+        assertEquals(PUBLISHED_CHARACTERS, texts.first().length, "the text was not carried whole")
+    }
+
+    @Test
+    fun `a text of 513 characters is refused`() {
+        val provider = RecordingProvider(
+            "git-repository",
+            OptionAnswer.Offered(listOf("b".repeat(PUBLISHED_CHARACTERS_OVER))),
+        )
+        val registry = OptionProviderRegistry.of(provider)
+
+        val resolution = OptionResolver.resolveAll(
+            declaration(source()),
+            mapOf("repo" to "acme/app", "branch" to "main"),
             registry,
         )
 
@@ -135,13 +222,36 @@ class OptionResolverTest {
 
         val resolution = OptionResolver.resolveAll(
             declaration(source()),
-            emptyMap(),
+            mapOf("branch" to "main"),
             registry,
         )
 
         val refused = assertInstanceOf(OptionResolution.Refused::class.java, resolution)
         assertEquals("the-option-dependency-is-missing", refused.refusal.reason)
         assertEquals(0, provider.questions, "the provider was asked without the value it needs")
+    }
+
+    @Test
+    fun `a parameter the run carries no value for is not resolved`() {
+        val provider = RecordingProvider("git-repository", OptionAnswer.Offered(listOf("main")))
+        val registry = OptionProviderRegistry.of(provider)
+
+        val resolution = OptionResolver.resolveAll(
+            declaration(source()),
+            mapOf("repo" to "acme/app"),
+            registry,
+        )
+
+        val available = assertInstanceOf(OptionResolution.Available::class.java, resolution)
+        assertNull(
+            available.options.of("branch"),
+            "a parameter the run carries no value for was resolved",
+        )
+        assertEquals(
+            0,
+            provider.questions,
+            "the provider was asked about a parameter this run does not carry",
+        )
     }
 
     @Test
@@ -156,7 +266,7 @@ class OptionResolverTest {
 
         val resolution = OptionResolver.resolveAll(
             declaration(source()),
-            mapOf("repo" to "acme/app"),
+            mapOf("repo" to "acme/app", "branch" to "main"),
             registry,
         )
 

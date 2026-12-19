@@ -144,6 +144,29 @@ class CliVerbOptionContractTest {
     }
 
     /**
+     * `--interactive` asks the operator for the values the run needs, and `run` is the verb
+     * that runs: the values are the inputs of a run, and the plan of the run is built from
+     * them.
+     */
+    @Test
+    fun `the verb that runs admits the interactive form and applies it`() {
+        val flags = CliExecutionParser.parse(arrayOf("run", "--interactive", SCRIPT)).parsed()
+
+        assertTrue(flags.interactive, "run accepted --interactive and did not apply it")
+    }
+
+    @Test
+    fun `the verb that validates refuses the interactive form by naming the verb that owns it`() {
+        val error = CliExecutionParser.parse(arrayOf("validate", "--interactive", SCRIPT)).rejected()
+
+        assertEquals(
+            CliError.OptionBelongsToVerb("--interactive", "run", INTERACTIVE_BELONGS_TO_RUN),
+            error,
+            "validate does not refuse --interactive by naming the verb that owns it",
+        )
+    }
+
+    /**
      * `--parameter-manifest` asks a validation for the manifest an operator approves for the
      * script, and `validate` is the verb that compiles it.
      */
@@ -377,6 +400,10 @@ class CliVerbOptionContractTest {
          */
         const val COMPILE_ONLY_BELONGS_TO_VALIDATE =
             "'run' executes the script, so compiling it without running it is 'validate --compile-only'."
+
+        /** Why the interactive form is refused by the verb that runs no step. */
+        const val INTERACTIVE_BELONGS_TO_RUN =
+            "'validate' compiles a script and runs no step, so it has no parameters to ask for."
 
         /** Why the description of the declaration is refused by the verb that runs the script. */
         const val DESCRIBE_BELONGS_TO_VALIDATE =

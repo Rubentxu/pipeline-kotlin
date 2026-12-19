@@ -110,6 +110,34 @@ internal object ParameterRefusal {
         )
 
     /**
+     * The refusal of the interactive session that answers the parameters of a run.
+     *
+     * The subject is the parameters of the run, like every other refusal of this carrier:
+     * there are no parameters to refuse when the invocation could not ask for them, and the
+     * WORD of the rule says that the session is the thing that could not answer.
+     */
+    fun againstInteractive(refusal: InteractiveRefusal): Nothing =
+        refuse(
+            head = HEAD_OF_THE_PARAMETERS,
+            reason = refusal.reason,
+            detail = refusal.detail,
+        )
+
+    /**
+     * The refusal of the DESCRIPTION of the parameters of a script.
+     *
+     * The [reason] is the WORD the describer declared and the [detail] is what it said
+     * about it. The description is a product of the engine and not of the caller, so its
+     * refusal is about the script and not about a parameter.
+     */
+    fun againstDescription(reason: String, detail: String): Nothing =
+        refuse(
+            head = HEAD_OF_THE_PARAMETERS,
+            reason = reason,
+            detail = detail,
+        )
+
+    /**
      * The sentence the operator reads, and the exit the refusal means.
      *
      * The head is what the refusal is ABOUT —the parameter it names, the parameters of the

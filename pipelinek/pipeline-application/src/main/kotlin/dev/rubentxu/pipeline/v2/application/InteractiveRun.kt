@@ -20,16 +20,21 @@ import java.nio.file.Path
  *
  * ## What the DESCRIPTOR is
  *
- * The document the engine publishes for a declaration ([ParameterDescription.of]): the same
- * one `validate --describe-parameters` prints and the same one the service publishes.
+ * The document the engine publishes for a declaration ([ParameterDescription.of]) **without a
+ * form**: the one the session reads the name, the explanation and the accepted texts of a
+ * parameter from. It is NOT the document `validate --describe-parameters` prints, because
+ * that one carries the presentation of the pipeline and the approved manifest does not: the
+ * form is not part of the contract the manifest approves. The service publishes the
+ * descriptor of a script WITH the form it declares; this session publishes it without one,
+ * and therefore asks without a label.
  *
  * ## What the session does NOT read from the manifest
  *
  * The PRESENTATION. The manifest carries the declaration — the types, the obligations, the
  * conditions and the explanations — and not the form a pipeline declares for it, because the
  * form is not part of the contract the manifest approves. The prompts are therefore rendered
- * without the label and the widget of a form, and the session does not invent them: a
- * prompt that carried a label nobody declared would be a second source of truth.
+ * without the label of a form, and the session does not invent them: a prompt that carried a
+ * label nobody declared would be a second source of truth.
  */
 internal object InteractiveRun {
 

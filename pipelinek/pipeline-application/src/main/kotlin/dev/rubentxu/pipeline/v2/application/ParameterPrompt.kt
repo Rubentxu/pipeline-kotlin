@@ -12,10 +12,11 @@ import kotlinx.serialization.json.contentOrNull
  * ## Where a prompt comes from
  *
  * From the DESCRIPTOR the engine publishes — the JSON Schema document of the declaration with
- * its `x-pipelinek-*` sections — and from nowhere else. The name, the explanation and the
- * texts the parameter accepts are read OUT of that document, so a prompt cannot say
- * something the descriptor does not say, and a descriptor that changes its wording changes
- * the prompt with it.
+ * its `x-pipelinek-*` sections — and from nowhere else. The name, the label of the field,
+ * the explanation and the texts the parameter accepts are read OUT of that document, so a
+ * prompt cannot say something the descriptor does not say, and a descriptor that changes its
+ * wording changes the prompt with it. The label is read when the descriptor carries a form:
+ * a descriptor without one has no field to name.
  *
  * ## What a prompt does NOT carry
  *
@@ -39,8 +40,6 @@ internal data class ParameterPrompt(
     val description: String? = null,
     /** The texts the parameter accepts, when the descriptor names a closed set. */
     val texts: List<String> = emptyList(),
-    /** The widget the descriptor names for the field, when it names one. */
-    val widget: String? = null,
 ) {
     /**
      * The flat line the operator reads.
@@ -84,7 +83,6 @@ internal object ParameterPrompts {
                 label = field?.text("label"),
                 description = property?.text("description"),
                 texts = property?.texts("enum").orEmpty(),
-                widget = field?.text("widget"),
             )
         }
     }

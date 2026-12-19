@@ -6,6 +6,7 @@ import dev.rubentxu.pipeline.v2.domain.ParameterCondition
 import dev.rubentxu.pipeline.v2.domain.ParameterOperand
 import dev.rubentxu.pipeline.v2.domain.ParameterOperator
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
+import dev.rubentxu.pipeline.v2.domain.option.OptionRefusal
 import dev.rubentxu.pipeline.v2.dsl.ParameterDescription
 import dev.rubentxu.pipeline.v2.dsl.RunInputs
 import dev.rubentxu.pipeline.v2.dsl.RunInputsRefusal
@@ -272,8 +273,11 @@ class InteractiveParametersTest {
             answers.asked.isEmpty(),
             "the session asked for a value nobody can offer: ${answers.asked}",
         )
+        // The word is READ from the authority that declares it: a row that froze the
+        // spelling of the rule would protect the spelling instead of the rule.
+        val word = OptionRefusal.TheProviderIsNotAuthorized("branch", "git").reason
         assertTrue(
-            refusal.exit.message.contains("the-option-provider-is-not-authorized"),
+            refusal.exit.message.contains(word),
             "the refusal does not carry the word of the engine: '${refusal.exit.message}'",
         )
     }

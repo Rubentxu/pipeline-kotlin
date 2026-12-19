@@ -16,17 +16,24 @@ import kotlinx.serialization.json.JsonObject
  * ## What decides what is asked
  *
  * The JUDGE, and nothing else. The session asks the judge which parameter is missing, asks
- * for it, and asks the judge again: a parameter whose activity condition does not hold is
- * not part of the run and the judge never demands it, and a parameter whose obligation
- * depends on a condition is demanded exactly when that condition holds over the values the
- * run carries so far. The session never evaluates a condition of its own: a second judge
- * would be a second answer about the same declaration.
+ * the operator for it ONCE, and asks the judge again: a parameter whose activity condition
+ * does not hold is not part of the run and the judge never demands it, and a parameter whose
+ * obligation depends on a condition is demanded exactly when that condition holds over the
+ * values the run carries so far. The session never evaluates a condition of its own: a
+ * second judge would be a second answer about the same declaration.
  *
  * ## What judges the value that was typed
  *
  * The same judge, through the same entry point a run uses ([RunInputs.of]). A value that
  * does not fit the type of its parameter, or that breaks a declared constraint, is refused
  * with the WORD the judge declares — and the word is not the session's to invent.
+ *
+ * ## Why the operator is asked ONCE
+ *
+ * Because a value the judge refused is not a value that another try fixes: the session ends
+ * with the refusal, and the operator reads the WORD of the rule that broke. A session that
+ * asked again would ask the same question twice, and the second answer would be judged by
+ * the same judge that already refused the first one.
  *
  * ## What the session returns
  *
@@ -61,7 +68,14 @@ internal object InteractiveParameters {
                         ParameterRefusal.againstDeclaration(refusal)
                     }
                     val name = refusal.parameter
-                    val answer = source.answer(prompts[name] ?: ParameterPrompt(name))
+                    // The descriptor carries one property per declared parameter, so the
+                    // judge cannot demand a parameter it does not describe. The fallback
+                    // names the parameter and nothing else: a question without the
+                    // explanation of its parameter is still a question about that
+                    // parameter, and a session that crashed instead of asking would
+                    // answer nobody.
+                    val prompt = prompts[name] ?: ParameterPrompt(name)
+                    val answer = source.answer(prompt)
                         ?: ParameterRefusal.againstDeclaration(refusal)
                     values[name] = answer
                 }

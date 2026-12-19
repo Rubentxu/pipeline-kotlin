@@ -2,6 +2,7 @@ package dev.rubentxu.pipeline.v2.application
 
 import dev.rubentxu.pipeline.v2.application.observation.RecordBudget
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
@@ -153,6 +154,18 @@ class CliVerbOptionContractTest {
         val flags = CliExecutionParser.parse(arrayOf("run", "--interactive", SCRIPT)).parsed()
 
         assertTrue(flags.interactive, "run accepted --interactive and did not apply it")
+    }
+
+    /**
+     * The invocation that does not ask does not ask: asking is a promise that somebody is
+     * there to answer, and the invocation that never asked cannot hang on a terminal that
+     * is not there.
+     */
+    @Test
+    fun `the invocation that does not ask does not ask`() {
+        val flags = CliExecutionParser.parse(arrayOf("run", SCRIPT)).parsed()
+
+        assertFalse(flags.interactive, "the invocation asks without being asked to")
     }
 
     @Test

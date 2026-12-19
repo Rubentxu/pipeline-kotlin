@@ -163,10 +163,7 @@ object ParameterContractCodec {
             spec.choices.forEach { field(it) }
             val derivedRequired = spec.defaultValue == ParameterDefault.Absent
             val conditional = spec.defaultValue as? ParameterDefault.Conditional
-            if (spec.required != derivedRequired || spec.description != null ||
-                !spec.constraints.isEmpty || conditional != null ||
-                spec.activeIf != null || spec.requiredIf != null || spec.options != null
-            ) {
+            if (declaresBeyondTheFirstVersion(spec, derivedRequired, conditional)) {
                 text.append('!')
                 if (spec.required != derivedRequired) {
                     text.append(if (spec.required) 'r' else 'o')
@@ -203,6 +200,29 @@ object ParameterContractCodec {
         // travels in the protocol, and a locale whose digits are not ASCII would write a
         // digest that no other machine computes.
         return digest.joinToString("") { String.format(java.util.Locale.ROOT, "%02x", it) }
+    }
+
+    /**
+     * Whether [spec] says something the FIRST VERSION of the digest could not state.
+     *
+     * The first version hashed a name, a type, a default and a set of choices, and it
+     * derived the obligation from the absence of the default. A declaration that states
+     * anything else -an obligation of its own, a description, a constraint, a conditional
+     * default, a condition or the source of its options- says something the first version
+     * could not read, and the digest has to say it too.
+     *
+     * The question is asked in three steps because it is three questions: what the
+     * declaration says about the value, what it says about the rules, and what it says about
+     * the conditions and the options.
+     */
+    private fun declaresBeyondTheFirstVersion(
+        spec: ParameterSpec,
+        derivedRequired: Boolean,
+        conditional: ParameterDefault.Conditional?,
+    ): Boolean {
+        if (spec.required != derivedRequired || spec.description != null) return true
+        if (!spec.constraints.isEmpty || conditional != null) return true
+        return spec.activeIf != null || spec.requiredIf != null || spec.options != null
     }
 
     /**

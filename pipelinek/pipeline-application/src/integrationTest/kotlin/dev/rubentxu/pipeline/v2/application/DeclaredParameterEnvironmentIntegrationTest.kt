@@ -246,10 +246,12 @@ class DeclaredParameterEnvironmentIntegrationTest {
      * neither a rewording nor a rename of the rule turns the row red, while a refusal that
      * comes from anywhere else does.
      *
-     * The word it hands back is never empty. An empty word is carried by every text, so a
-     * row that compares with one would hold whatever the CLI printed, and the row would
-     * prove nothing about the refusal: the helper refuses to hand back a word it cannot
-     * compare with.
+     * The word it hands back is never blank and never a one-character stub. A blank word is
+     * carried by every text that holds a blank, and a one-character word is carried by
+     * almost every refusal sentence, so a row that compares with either would hold whatever
+     * the CLI printed and would prove nothing about the refusal: the helper refuses to hand
+     * back a word with fewer than two characters that are not blanks, without freezing how
+     * the rule is spelled.
      */
     private fun ruleOfTheExport(): String {
         val outcome = ParameterEnvironment.export(
@@ -260,12 +262,13 @@ class DeclaredParameterEnvironmentIntegrationTest {
             outcome,
             "the environment carried a parameter the launcher owns: there is no rule to ask for",
         )
+        val word = refusal.reason
         assertTrue(
-            refusal.reason.isNotEmpty(),
+            word.isNotBlank() && word.count { !it.isWhitespace() } > 1,
             "the rule the authority declared carries no word: the row would hold " +
                 "whatever the CLI printed",
         )
-        return refusal.reason
+        return word
     }
 
     /** Writes a script that declares one string parameter and prints both views of its value. */

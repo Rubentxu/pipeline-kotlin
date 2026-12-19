@@ -52,6 +52,51 @@ class PipelineFormTest {
     }
 
     @Test
+    fun `an empty form presents no field and is not an error`() {
+        val spec = pipeline {
+            parameters {
+                string("target")
+            }
+            form { }
+        }
+
+        assertEquals(0, spec.form!!.pages.size)
+        assertEquals(0, spec.form!!.groups.size)
+        assertEquals(0, spec.form!!.fields.size)
+        val ui = ParameterDescription.of(spec.parameters, spec.form)[FormDescription.DECLARED_FORM] as JsonObject
+        assertEquals(FormDescription.UI_SCHEMA, ui.string("schema"))
+        assertEquals(0, (ui["pages"] as JsonArray).size)
+        assertEquals(0, (ui["groups"] as JsonArray).size)
+        assertEquals(0, (ui["fields"] as JsonArray).size)
+        val properties = ParameterDescription.of(spec.parameters, spec.form)["properties"] as JsonObject
+        assertEquals(1, properties.size, "the value of the parameter is still described")
+    }
+
+    @Test
+    fun `a form may present a subset of the declared parameters`() {
+        val spec = pipeline {
+            parameters {
+                string("target")
+                boolean("dryRun")
+            }
+            form {
+                field("target")
+            }
+        }
+
+        val ui = ParameterDescription.of(spec.parameters, spec.form)[FormDescription.DECLARED_FORM] as JsonObject
+        val fields = ui["fields"] as JsonArray
+        assertEquals(1, fields.size, "the form presents the field it declares and no other")
+        assertEquals("target", (fields[0] as JsonObject).string("name"))
+        val properties = ParameterDescription.of(spec.parameters, spec.form)["properties"] as JsonObject
+        assertEquals(
+            2,
+            properties.size,
+            "the parameter the form does not present keeps being governed by the values",
+        )
+    }
+
+    @Test
     fun `the description of a declaration without a form is the document every consumer reads`() {
         val spec = pipeline {
             parameters {

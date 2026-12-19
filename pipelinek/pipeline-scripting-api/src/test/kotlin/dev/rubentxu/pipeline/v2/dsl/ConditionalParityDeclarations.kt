@@ -8,10 +8,11 @@ import dev.rubentxu.pipeline.v2.domain.ParameterSpec
  * ## Why there is one per FORM of condition
  *
  * Because the guarantee is about the FORM the projection carries: a plain comparison, a
- * conjunction, a disjunction and a negation are four different shapes of JSON Schema, and a
- * grid that carries one of them leaves the other three unmeasured. Every declaration below
- * states one of them, in the obligation or in the activity, and every one of them is
- * projected with the keywords the evaluator of the schema has to read.
+ * comparison that says the value DIFFERS, a conjunction, a disjunction and a negation are
+ * five different shapes of JSON Schema, and a grid that carries one of them leaves the other
+ * four unmeasured. Every declaration below states one of them, in the obligation or in the
+ * activity, and every one of them is projected with the keywords the evaluator of the schema
+ * has to read.
  */
 internal object ConditionalParityDeclarations {
 
@@ -110,6 +111,22 @@ internal object ConditionalParityDeclarations {
     }.parameters
 
     /**
+     * A declaration whose conditional obligation is a comparison that says the value DIFFERS.
+     *
+     * The negated comparison is a FORM of its own and not a spelling of the negation: the
+     * projection carries it as a `not` NESTED in the property it constrains, while the
+     * negation of an equality is carried as a `not` around the whole condition. A grid
+     * that carried only the second one would never read the branch of the first.
+     */
+    fun negatedComparisonObligation(): List<ParameterSpec> = pipeline {
+        parameters {
+            string("mode", required = false)
+            string("token", required = true)
+            requiredIf("token") { field("mode") isNotEqualTo text("a") }
+        }
+    }.parameters
+
+    /**
      * A declaration whose activity is a DISJUNCTION.
      */
     fun alternativeActivity(): List<ParameterSpec> = pipeline {
@@ -147,6 +164,7 @@ internal object ConditionalParityDeclarations {
         alternativeObligation(),
         conjunctionObligation(),
         negatedObligation(),
+        negatedComparisonObligation(),
         alternativeActivity(),
         conjunctionActivity(),
     )

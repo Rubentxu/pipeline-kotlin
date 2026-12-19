@@ -1,6 +1,7 @@
 package dev.rubentxu.pipeline.v2.dsl
 
 import dev.rubentxu.pipeline.v2.domain.FailureKind
+import dev.rubentxu.pipeline.v2.domain.ParameterCondition
 
 /**
  * Top-level `pipeline { }` DSL entry point.
@@ -741,6 +742,85 @@ class ParametersScope {
         } else {
             dev.rubentxu.pipeline.v2.domain.ParameterDefault.Flag(value)
         }
+
+    /**
+     * The parameter [name] is part of the run ONLY while the condition holds.
+     *
+     * A parameter whose condition does not hold is INACTIVE: it is not part of this run, it
+     * carries no value, it is not exported to the environment of the steps and its obligation
+     * is suspended. A value delivered for an inactive parameter is refused by name.
+     *
+     * The condition reads other declared parameters, and the declaration is refused when it
+     * names one that is not declared, when it compares two sides that cannot be related, or
+     * when the conditions of the declaration depend on each other in a cycle.
+     *
+     * @param name the name of the parameter, as the declaration spells it
+     * @param condition the condition that says whether the parameter is part of the run
+     * @throws IllegalArgumentException when the declaration does not declare [name]
+     */
+    fun activeIf(name: String, condition: ParameterConditionScope.() -> ParameterCondition) {
+        val index = indexOf(name)
+        specs[index] = specs[index].copy(activeIf = condition(ParameterConditionScope()))
+    }
+
+    /**
+     * The obligation of the parameter [name] holds ONLY while the condition holds.
+     *
+     * The obligation of a parameter is the conjunction of its own and its conditional one: a
+     * parameter that is not required is never required, and a required parameter with a
+     * conditional obligation is required exactly while the condition holds. An obligation that
+     * does not hold is not a refusal: the parameter stays part of the run and keeps whatever
+     * value it was given.
+     *
+     * @param name the name of the parameter, as the declaration spells it
+     * @param condition the condition that says when the obligation holds
+     * @throws IllegalArgumentException when the declaration does not declare [name]
+     */
+    fun requiredIf(name: String, condition: ParameterConditionScope.() -> ParameterCondition) {
+        val index = indexOf(name)
+        specs[index] = specs[index].copy(requiredIf = condition(ParameterConditionScope()))
+    }
+
+    /**
+     * The default of the parameter [name] is CHOSEN by a condition.
+     *
+     * The declaration names the condition and the two defaults it chooses between; the
+     * parameter carries the first while the condition holds and the second while it does not.
+     * A parameter that carries no default while the condition does not hold is ABSENT, and an
+     * absent parameter is not the empty text.
+     *
+     * @param name the name of the parameter, as the declaration spells it
+     * @param block the condition and the two defaults it chooses between
+     * @throws IllegalArgumentException when the declaration does not declare [name], or when
+     *   it already declares a default
+     */
+    fun defaultWhen(name: String, block: ParameterConditionalDefaultScope.() -> Unit) {
+        val index = indexOf(name)
+        val spec = specs[index]
+        if (spec.defaultValue != dev.rubentxu.pipeline.v2.domain.ParameterDefault.Absent) {
+            throw IllegalArgumentException(
+                "the parameter '$name' already declares a default and cannot declare a " +
+                    "conditional one",
+            )
+        }
+        val scope = ParameterConditionalDefaultScope()
+        scope.block()
+        specs[index] = spec.copy(defaultValue = scope.build(name))
+    }
+
+    /**
+     * The position of the parameter [name] in the declaration, or the refusal that it is not
+     * declared.
+     */
+    private fun indexOf(name: String): Int {
+        val index = specs.indexOfFirst { it.name == name }
+        if (index < 0) {
+            throw IllegalArgumentException(
+                "the parameter '$name' is not declared by this pipeline",
+            )
+        }
+        return index
+    }
 
     fun build(): List<dev.rubentxu.pipeline.v2.domain.ParameterSpec> = specs.toList()
 }

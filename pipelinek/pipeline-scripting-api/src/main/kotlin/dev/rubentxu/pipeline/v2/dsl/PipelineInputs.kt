@@ -130,6 +130,7 @@ internal class ParameterReader(
             is ParameterValue.Choice -> effective.value
             is ParameterValue.Flag -> effective.value.toString()
             ParameterValue.Absent -> null
+            ParameterValue.Inactive -> null
         }
     }
 

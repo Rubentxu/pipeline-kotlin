@@ -165,33 +165,42 @@ class RunInputs private constructor(
                 }
             }
 
-            val effective = LinkedHashMap<String, String>()
-            for ((name, spec) in declared) {
-                val delivered = raw[name]
-                if (delivered != null) {
-                    effective[name] = delivered
-                    continue
-                }
-                if (spec.required) {
-                    return RunInputsOutcome.Refused(RunInputsRefusal.TheParameterIsMissing(name))
-                }
-                when (val default = spec.defaultValue) {
-                    ParameterDefault.Absent -> Unit
-                    is ParameterDefault.Text -> effective[name] = default.value
-                    is ParameterDefault.Flag -> effective[name] = default.value.toString()
+            // The conditions of the declaration are resolved over the values the caller
+            // delivered, and the resolution decides which parameters are part of THIS run:
+            // an inactive parameter carries no value, is not exported and carries no
+            // obligation.
+            val resolution = ConditionalParameters.resolve(declaration, raw)
+
+            for (spec in declaration) {
+                if (!raw.containsKey(spec.name)) continue
+                if (resolution.stateOf(spec.name) == ParameterState.Inactive) {
+                    return RunInputsOutcome.Refused(RunInputsRefusal.TheParameterIsInactive(spec.name))
                 }
             }
 
-            for ((name, value) in effective) {
-                val spec = declared.getValue(name)
+            for (spec in declaration) {
+                if (spec.name !in resolution.required) continue
+                if (!raw.containsKey(spec.name)) {
+                    return RunInputsOutcome.Refused(RunInputsRefusal.TheParameterIsMissing(spec.name))
+                }
+            }
+
+            val effective = LinkedHashMap<String, String>()
+            for (spec in declaration) {
+                val value = resolution.values[spec.name] ?: continue
+                effective[spec.name] = value
                 if (!valueFits(spec, value)) {
                     return RunInputsOutcome.Refused(
-                        RunInputsRefusal.TheValueHasTheWrongType(name, spec.type),
+                        RunInputsRefusal.TheValueHasTheWrongType(spec.name, spec.type),
                     )
                 }
                 ParameterConstraintCheck.violation(spec, value)?.let { violation ->
                     return RunInputsOutcome.Refused(
-                        RunInputsRefusal.TheValueBreaksAConstraint(name, violation.constraint, violation.expected),
+                        RunInputsRefusal.TheValueBreaksAConstraint(
+                            spec.name,
+                            violation.constraint,
+                            violation.expected,
+                        ),
                     )
                 }
             }
@@ -231,18 +240,14 @@ class RunInputs private constructor(
                 ?: throw IllegalArgumentException(
                     "the parameter '$name' is not declared by the pipeline",
                 )
-            val text = delivered[name]
-            if (text != null) return typed(spec, text)
-            return when (val default = spec.defaultValue) {
-                ParameterDefault.Absent -> ParameterValue.Absent
-                is ParameterDefault.Text -> {
-                    if (!defaultFits(spec, default)) throw defaultDoesNotFit(spec)
-                    typed(spec, default.value)
-                }
-
-                is ParameterDefault.Flag -> {
-                    if (!defaultFits(spec, default)) throw defaultDoesNotFit(spec)
-                    ParameterValue.Flag(default.value)
+            val resolution = ConditionalParameters.resolve(declaration, delivered)
+            return when (val state = resolution.stateOf(name)) {
+                is ParameterState.Inactive -> ParameterValue.Inactive
+                is ParameterState.Absent -> ParameterValue.Absent
+                is ParameterState.Value -> {
+                    if (delivered.containsKey(name)) return typed(spec, state.text)
+                    if (!defaultFits(spec, spec.defaultValue)) throw defaultDoesNotFit(spec)
+                    typed(spec, state.text)
                 }
             }
         }
@@ -351,22 +356,59 @@ class RunInputs private constructor(
                 ParameterConstraintDeclaration.refusal(spec)?.let { return it }
                 val default = spec.defaultValue
                 if (default != ParameterDefault.Absent) {
-                    if (!defaultFits(spec, default)) {
+                    defaultRefusal(spec, default)?.let { return it }
+                }
+            }
+            return ConditionalParameters.refusal(declaration)
+        }
+
+        /**
+         * The refusal of a default that does not fit its own declaration, or null when it
+         * does.
+         *
+         * A conditional default is judged BRANCH by branch: the default it chooses is the
+         * default of the parameter, so a branch that does not fit the declared type or that
+         * breaks a declared constraint is a defect of the author, exactly as a static default
+         * that does not fit is.
+         */
+        private fun defaultRefusal(
+            spec: ParameterSpec,
+            default: ParameterDefault,
+        ): RunInputsRefusal? {
+            if (default is ParameterDefault.Conditional) {
+                for (branch in listOf(default.whenTrue, default.whenFalse)) {
+                    if (branch == ParameterDefault.Absent) continue
+                    if (!defaultFits(spec, branch)) {
                         return RunInputsRefusal.TheDeclarationIsNotLegal(
-                            "the parameter '${spec.name}' declares the default '${default.textOrNull()}', " +
-                                "which does not fit the type '${spec.type}'",
+                            "the parameter '${spec.name}' declares a conditional default whose " +
+                                "branch does not fit the type '${spec.type}'",
                         )
                     }
-                    val defaultText = default.textOrNull()
-                    if (defaultText != null) {
-                        ParameterConstraintCheck.violation(spec, defaultText)?.let { violation ->
-                            return RunInputsRefusal.TheDefaultBreaksAConstraint(
-                                spec.name,
-                                violation.constraint,
-                                violation.expected,
-                            )
-                        }
+                    val branchText = branch.textOrNull() ?: continue
+                    ParameterConstraintCheck.violation(spec, branchText)?.let { violation ->
+                        return RunInputsRefusal.TheDefaultBreaksAConstraint(
+                            spec.name,
+                            violation.constraint,
+                            violation.expected,
+                        )
                     }
+                }
+                return null
+            }
+            if (!defaultFits(spec, default)) {
+                return RunInputsRefusal.TheDeclarationIsNotLegal(
+                    "the parameter '${spec.name}' declares the default '${default.textOrNull()}', " +
+                        "which does not fit the type '${spec.type}'",
+                )
+            }
+            val defaultText = default.textOrNull()
+            if (defaultText != null) {
+                ParameterConstraintCheck.violation(spec, defaultText)?.let { violation ->
+                    return RunInputsRefusal.TheDefaultBreaksAConstraint(
+                        spec.name,
+                        violation.constraint,
+                        violation.expected,
+                    )
                 }
             }
             return null
@@ -398,11 +440,18 @@ class RunInputs private constructor(
          * boolean parameter is refused instead of being reinterpreted as the boolean it names.
          */
         private fun defaultFits(spec: ParameterSpec, default: ParameterDefault): Boolean =
-            when (spec.type) {
-                TYPE_STRING -> default is ParameterDefault.Text
-                TYPE_BOOLEAN -> default is ParameterDefault.Flag
-                TYPE_CHOICE -> default is ParameterDefault.Text && default.value in spec.choices
-                else -> false
+            when (default) {
+                is ParameterDefault.Absent -> false
+                is ParameterDefault.Conditional ->
+                    defaultFits(spec, default.whenTrue) && defaultFits(spec, default.whenFalse)
+
+                is ParameterDefault.Text -> when (spec.type) {
+                    TYPE_STRING -> true
+                    TYPE_CHOICE -> default.value in spec.choices
+                    else -> false
+                }
+
+                is ParameterDefault.Flag -> spec.type == TYPE_BOOLEAN
             }
 
         /**
@@ -510,6 +559,19 @@ class RunInputs private constructor(
             if (!spec.constraints.isEmpty) {
                 val constraints = spec.constraints.canonicalText()
                 append('c').append(constraints.length.toString()).append(':').append(constraints)
+            }
+            val conditional = spec.defaultValue as? ParameterDefault.Conditional
+            if (conditional != null) {
+                val text = conditional.canonicalText()
+                append('w').append(text.length.toString()).append(':').append(text)
+            }
+            spec.activeIf?.let { condition ->
+                val text = condition.canonicalText()
+                append('i').append(text.length.toString()).append(':').append(text)
+            }
+            spec.requiredIf?.let { condition ->
+                val text = condition.canonicalText()
+                append('q').append(text.length.toString()).append(':').append(text)
             }
         }
     }
@@ -670,6 +732,69 @@ sealed interface RunInputsRefusal {
         override val reason: String = "the-parameter-default-breaks-a-constraint"
         override val detail: String =
             "the default of the parameter '$parameter' breaks the constraint '$constraint': expected $expected"
+    }
+
+    /**
+     * A condition of a parameter reads a parameter the declaration does not declare.
+     *
+     * A condition reads other parameters by name, and a name the declaration does not declare
+     * is a name nobody can resolve: the condition could never be evaluated, so the
+     * declaration is refused instead of being read with the name ignored. The [referenced]
+     * names the parameters it reads, and the [parameter] names the declaration that reads
+     * them.
+     */
+    data class TheConditionReferencesAnUndeclaredParameter(
+        val parameter: String,
+        val referenced: String,
+    ) : RunInputsRefusal {
+        override val reason: String = "the-condition-references-an-undeclared-parameter"
+        override val detail: String =
+            "the condition of the parameter '$parameter' reads the parameter(s) $referenced, " +
+                "which the declaration does not declare"
+    }
+
+    /**
+     * A comparison of a condition cannot relate its two sides.
+     *
+     * The [why] says which of the two sides cannot be related, and the [parameter] names the
+     * declaration that states the comparison. A comparison that could never hold is a defect
+     * of the author, and it is refused instead of being read as a rule that never fires.
+     */
+    data class TheConditionComparesIncompatibleTypes(
+        val parameter: String,
+        val why: String,
+    ) : RunInputsRefusal {
+        override val reason: String = "the-condition-compares-incompatible-types"
+        override val detail: String =
+            "the condition of the parameter '$parameter' compares sides that cannot be " +
+                "compared: $why"
+    }
+
+    /**
+     * The conditions of the declaration depend on each other in a cycle.
+     *
+     * The [cycle] names the parameters it goes through, so the author sees which
+     * declarations have to change. A cycle has no resolution order, and a condition that
+     * reads a value nobody could resolve is a rule nobody could keep.
+     */
+    data class TheConditionFormsACycle(val cycle: String) : RunInputsRefusal {
+        override val reason: String = "the-condition-forms-a-cycle"
+        override val detail: String =
+            "the conditions of the declaration depend on each other in a cycle: $cycle"
+    }
+
+    /**
+     * A value was delivered for a parameter that is not part of the run.
+     *
+     * A parameter whose condition does not hold is INACTIVE: it is not part of this run, it
+     * carries no value and it is not exported. A value delivered for it is a value the run
+     * has nowhere to put, and it is refused by name instead of being ignored.
+     */
+    data class TheParameterIsInactive(val parameter: String) : RunInputsRefusal {
+        override val reason: String = "the-parameter-is-inactive"
+        override val detail: String =
+            "the parameter '$parameter' is not part of this run because its condition does " +
+                "not hold, so no value can be delivered for it"
     }
 
     /**

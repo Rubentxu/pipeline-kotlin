@@ -1,7 +1,10 @@
 package dev.rubentxu.pipeline.v2.service
 
+import dev.rubentxu.pipeline.v2.domain.ParameterCondition
 import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -9,6 +12,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.serializer
 
 /**
  * The declaration of a parameter on the wire: the shape it travels in, the digest that names
@@ -33,6 +38,15 @@ import kotlinx.serialization.json.contentOrNull
  * first version reads.
  */
 object ParameterContractCodec {
+
+    /**
+     * The JSON the conditionality travels in.
+     *
+     * It is the default instance and it is strict: a shape it does not know refuses the
+     * declaration that carries it, because a condition read with a field ignored is a rule
+     * nobody applied.
+     */
+    private val json: Json = Json
 
     /**
      * The shape [contract] travels as: an ARRAY of objects, one per parameter, in the order the
@@ -73,6 +87,19 @@ object ParameterContractCodec {
                 spec.description?.let { put("description", JsonPrimitive(it)) }
                 if (!spec.constraints.isEmpty) {
                     put("constraints", ParameterConstraintsWire.encode(spec.constraints))
+                }
+                spec.activeIf?.let { put("activeIf", conditionJson(it)) }
+                spec.requiredIf?.let { put("requiredIf", conditionJson(it)) }
+                val conditional = spec.defaultValue as? ParameterDefault.Conditional
+                if (conditional != null) {
+                    put(
+                        "defaultWhen",
+                        buildJsonObject {
+                            put("condition", conditionJson(conditional.condition))
+                            put("whenTrue", defaultJson(conditional.whenTrue))
+                            put("whenFalse", defaultJson(conditional.whenFalse))
+                        },
+                    )
                 }
             }
         })
@@ -123,7 +150,11 @@ object ParameterContractCodec {
             text.append(spec.choices.size).append(';')
             spec.choices.forEach { field(it) }
             val derivedRequired = spec.defaultValue == ParameterDefault.Absent
-            if (spec.required != derivedRequired || spec.description != null || !spec.constraints.isEmpty) {
+            val conditional = spec.defaultValue as? ParameterDefault.Conditional
+            if (spec.required != derivedRequired || spec.description != null ||
+                !spec.constraints.isEmpty || conditional != null ||
+                spec.activeIf != null || spec.requiredIf != null
+            ) {
                 text.append('!')
                 if (spec.required != derivedRequired) {
                     text.append(if (spec.required) 'r' else 'o')
@@ -135,6 +166,18 @@ object ParameterContractCodec {
                 if (!spec.constraints.isEmpty) {
                     text.append('c')
                     field(spec.constraints.canonicalText())
+                }
+                if (conditional != null) {
+                    text.append('w')
+                    field(conditional.canonicalText())
+                }
+                spec.activeIf?.let {
+                    text.append('i')
+                    field(it.canonicalText())
+                }
+                spec.requiredIf?.let {
+                    text.append('q')
+                    field(it.canonicalText())
                 }
             }
         }
@@ -195,8 +238,19 @@ object ParameterContractCodec {
         val name = textField(entry["name"], requireTextPrimitives)?.takeIf { it.isNotBlank() } ?: return null
         val type = textField(entry["type"], requireTextPrimitives)?.takeIf { it.isNotBlank() } ?: return null
         val choices = choicesField(entry["choices"], requireTextPrimitives) ?: return null
+        val conditionality = try {
+            readConditionality(entry)
+        } catch (_: SerializationException) {
+            return null
+        } catch (_: IllegalArgumentException) {
+            return null
+        } ?: return null
         val defaultValue = defaultValueField(entry["defaultValue"], type, requireTextPrimitives) ?: return null
-        val required = requiredField(entry["required"], defaultValue) ?: return null
+        // The obligation the first version derived is the one of a parameter that declares NO
+        // default, and a conditional default IS a default: a parameter that chooses one is
+        // not the parameter that has to be delivered.
+        val declaresNoDefault = defaultValue == ParameterDefault.Absent && conditionality.defaultWhen == null
+        val required = requiredField(entry["required"], declaresNoDefault) ?: return null
         val descriptionElement = entry["description"]
         val description = when {
             descriptionElement == null || descriptionElement is JsonNull -> null
@@ -206,17 +260,30 @@ object ParameterContractCodec {
         return ParameterSpec(
             name = name,
             type = type,
-            defaultValue = defaultValue,
+            defaultValue = conditionality.defaultWhen ?: defaultValue,
             choices = choices,
             required = required,
             description = description,
             constraints = constraints,
+            activeIf = conditionality.activeIf,
+            requiredIf = conditionality.requiredIf,
         )
     }
 
     /** The fields a declaration travels with, and no others. */
     private val DECLARATION_FIELDS: Set<String> =
-        setOf("name", "type", "defaultValue", "choices", "required", "description", "constraints")
+        setOf(
+            "name",
+            "type",
+            "defaultValue",
+            "choices",
+            "required",
+            "description",
+            "constraints",
+            "activeIf",
+            "requiredIf",
+            "defaultWhen",
+        )
 
     /**
      * The name of the boolean type on the wire.
@@ -229,6 +296,83 @@ object ParameterContractCodec {
     private const val BOOLEAN_TYPE_NAME: String = "boolean"
 
     /** The text [element] carries, or null when it carries none or is not a text it admits. */
+    /**
+     * The conditionality the declaration carries, as the wire states it.
+     */
+    private class Conditionality(
+        val activeIf: ParameterCondition?,
+        val requiredIf: ParameterCondition?,
+        val defaultWhen: ParameterDefault.Conditional?,
+    )
+
+    /**
+     * The conditionality the declaration [entry] carries, or null when it carries two defaults
+     * at once.
+     *
+     * The shape is closed: the condition is the polymorphic form of the typed expression, and
+     * a shape this build does not read refuses the whole declaration instead of being read
+     * with the field ignored.
+     */
+    private fun readConditionality(entry: JsonObject): Conditionality? {
+        val activeIf = readCondition(entry["activeIf"])
+        val requiredIf = readCondition(entry["requiredIf"])
+        val defaultWhen = readDefaultWhen(entry["defaultWhen"])
+        val declared = entry["defaultValue"]
+        val hasDefault = declared != null && declared !is JsonNull
+        if (hasDefault && defaultWhen != null) return null
+        return Conditionality(activeIf, requiredIf, defaultWhen)
+    }
+
+    /**
+     * The condition [element] carries, or null when it carries none.
+     *
+     * @throws SerializationException when the element carries a shape this build does not read
+     */
+    private fun readCondition(element: JsonElement?): ParameterCondition? {
+        if (element == null || element is JsonNull) return null
+        return json.decodeFromJsonElement(serializer<ParameterCondition>(), element)
+    }
+
+    /**
+     * The conditional default [element] carries, or null when it carries none.
+     *
+     * @throws SerializationException when the element carries a shape this build does not read
+     */
+    private fun readDefaultWhen(element: JsonElement?): ParameterDefault.Conditional? {
+        if (element == null || element is JsonNull) return null
+        val entry = element as? JsonObject
+            ?: throw SerializationException("the conditional default is not an object")
+        val condition = readCondition(entry["condition"])
+            ?: throw SerializationException("the conditional default carries no condition")
+        val whenTrue = readDefault(entry["whenTrue"])
+            ?: throw SerializationException("the conditional default carries no true branch")
+        val whenFalse = readDefault(entry["whenFalse"])
+            ?: throw SerializationException("the conditional default carries no false branch")
+        return ParameterDefault.Conditional(condition, whenTrue, whenFalse)
+    }
+
+    /**
+     * The default [element] carries, or null when it carries none.
+     *
+     * @throws SerializationException when the element carries a shape this build does not read
+     */
+    private fun readDefault(element: JsonElement?): ParameterDefault? {
+        if (element == null || element is JsonNull) return null
+        return json.decodeFromJsonElement(serializer<ParameterDefault>(), element)
+    }
+
+    /**
+     * The condition as the JSON that carries it.
+     */
+    private fun conditionJson(condition: ParameterCondition): JsonElement =
+        json.encodeToJsonElement(serializer<ParameterCondition>(), condition)
+
+    /**
+     * The default as the JSON that carries it.
+     */
+    private fun defaultJson(default: ParameterDefault): JsonElement =
+        json.encodeToJsonElement(serializer<ParameterDefault>(), default)
+
     private fun textField(element: JsonElement?, requireTextPrimitives: Boolean): String? {
         val primitive = element as? JsonPrimitive ?: return null
         if (requireTextPrimitives && !primitive.isString) return null
@@ -284,8 +428,8 @@ object ParameterContractCodec {
      * The obligation [element] declares, the derivation of the first version when the field is
      * absent, or null when the field is present and is not a JSON boolean.
      */
-    private fun requiredField(element: JsonElement?, defaultValue: ParameterDefault): Boolean? {
-        if (element == null) return defaultValue == ParameterDefault.Absent
+    private fun requiredField(element: JsonElement?, declaresNoDefault: Boolean): Boolean? {
+        if (element == null) return declaresNoDefault
         val primitive = element as? JsonPrimitive ?: return null
         if (primitive.isString) return null
         return when (primitive.content) {

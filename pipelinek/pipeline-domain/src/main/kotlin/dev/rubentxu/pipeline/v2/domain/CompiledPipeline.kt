@@ -196,6 +196,14 @@ sealed interface StageOption {
  * not interpret them; the validator of the parameter channel judges whether
  * they are legal, whether they fit the declared type and whether a value or
  * a default satisfies them.
+ *
+ * The [activeIf] and the [requiredIf] are the CONDITIONAL rules of the
+ * parameter, carried as the typed expression they are: [activeIf] says when
+ * the parameter is part of the run at all — a parameter whose condition does
+ * not hold is INACTIVE, and an inactive parameter carries no value and is not
+ * exported — and [requiredIf] says when the obligation of the parameter
+ * holds. Both read other declared parameters, so a declaration whose
+ * conditions form a cycle cannot be resolved and is refused.
  */
 @Serializable
 data class ParameterSpec(
@@ -206,6 +214,8 @@ data class ParameterSpec(
     val required: Boolean = true,
     val description: String? = null,
     val constraints: ParameterConstraints = ParameterConstraints.NONE,
+    val activeIf: ParameterCondition? = null,
+    val requiredIf: ParameterCondition? = null,
 ) {
     init {
         require(name.isNotBlank()) { "ParameterSpec.name must not be blank" }

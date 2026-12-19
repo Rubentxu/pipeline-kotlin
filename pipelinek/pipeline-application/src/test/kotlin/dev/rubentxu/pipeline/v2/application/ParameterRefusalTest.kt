@@ -8,8 +8,11 @@ import dev.rubentxu.pipeline.v2.domain.ParameterConstraints
 import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterOperand
 import dev.rubentxu.pipeline.v2.domain.ParameterOperator
+import dev.rubentxu.pipeline.v2.domain.ParameterOptionSource
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.domain.SourceDescriptor
+import dev.rubentxu.pipeline.v2.domain.option.OptionProviderRegistry
+import dev.rubentxu.pipeline.v2.domain.option.OptionRefusal
 import dev.rubentxu.pipeline.v2.domain.step.RunParameterValues
 import dev.rubentxu.pipeline.v2.dsl.RunInputs
 import dev.rubentxu.pipeline.v2.dsl.RunInputsOutcome
@@ -81,19 +84,31 @@ import java.nio.file.Path
  * rows ask for the head —the subject of the refusal— and for the rule and the detail in the
  * slots the sentence declares for them.
  *
- * ## Why the three routes are compared with EACH OTHER
+ * ## Why the five routes are compared with EACH OTHER
  *
  * Because the guarantee is that they agree, and a row that froze one sentence would only
- * protect that sentence. The two routes that NAME a parameter are compared with each other
- * after the parts that differ are replaced by markers, and the third —the one whose refusal
- * names no parameter— is compared with them by the FORM of the sentence and by the exit it
- * means.
+ * protect that sentence. The three routes that NAME a parameter —the declaration, the export
+ * and the options— are compared with each other after the parts that differ are replaced by
+ * markers, and the two that name none are compared with them by the FORM of the sentence and
+ * by the exit it means.
+ *
+ * ## Why the FORM of a route keeps the WORDS of its subject
+ *
+ * Because the subject is what the refusal is ABOUT, and a marker that hid it would hide the
+ * difference between the routes that name a parameter and the routes that do not: a route that
+ * started naming the snapshot, or the parameters of the run, in the place of the parameter it
+ * refuses would answer with the same marker and pass. The form masks the NAME the subject
+ * carries —the part that differs from route to route— and keeps the words that say what the
+ * refusal is about, so two routes share a form only when they say the same thing in the same
+ * shape.
  *
  * ## What this does not freeze
  *
  * The detail of a refusal: it is the prose of the authority, and it changes when the authority
  * changes its prose. The word of the rule is not frozen either: it is read from the authority
- * on every row, so a rule that is renamed is renamed in the guard on the same day.
+ * on every row, so a rule that is renamed is renamed in the guard on the same day. And the
+ * prose of the sentence is not frozen either: what the routes have to share is its FORM, and
+ * the prose of the authority fills the slots of that form.
  */
 class ParameterRefusalTest {
 
@@ -281,7 +296,7 @@ class ParameterRefusalTest {
     }
 
     @Test
-    fun `the four routes that refuse the parameters answer with the same form and the same exit`(
+    fun `the five routes that refuse the parameters answer with the same form and the same exit`(
         @TempDir root: Path,
     ) {
         val declaration = listOf(ParameterSpec(name = "target", type = RunInputs.TYPE_STRING, required = false))
@@ -292,6 +307,17 @@ class ParameterRefusalTest {
         val exported = listOf(ParameterSpec(name = "PATH", type = RunInputs.TYPE_STRING, required = false))
         val exportedRefusal = capture {
             RunParameters.effective(mapOf("PATH" to SECRET), pipeline(exported))
+        }
+
+        val withOptions = listOf(
+            ParameterSpec(
+                name = "branch",
+                type = RunInputs.TYPE_DYNAMIC,
+                options = ParameterOptionSource(providerId = "git-repository"),
+            ),
+        )
+        val refusedOptions = capture {
+            RunParameters.of(mapOf("branch" to "main"), withOptions, OptionProviderRegistry.EMPTY)
         }
 
         val snapshot = root.resolve("run-inputs.json")
@@ -311,6 +337,7 @@ class ParameterRefusalTest {
         val routes = listOf(
             "the declaration route" to checked,
             "the export route" to exportedRefusal,
+            "the options route" to refusedOptions,
             "the two-places route" to twice,
             "the snapshot route" to unreadable,
         )
@@ -331,19 +358,41 @@ class ParameterRefusalTest {
             )
         }
 
-        // The two routes that NAME a parameter answer with the SAME sentence around the name,
-        // the word of the rule and the detail.
-        assertEquals(
-            shapeOf(checked.exit.message),
-            shapeOf(exportedRefusal.exit.message),
-            "the declaration route and the export route did not say the same thing in the same shape",
+        // The options route refused the OPTIONS: it carries the word of the rule that refuses
+        // a provider nobody registered, read from the authority that declares it.
+        assertTrue(
+            refusedOptions.exit.message.contains(RULE_OF_THE_UNREGISTERED_PROVIDER),
+            "the options route did not answer with the rule that refused it: '${refusedOptions.exit.message}'",
         )
-        // And the third answers about the PARAMETERS of the run, naming no parameter: a refusal
-        // that has no parameter of its own must not borrow one.
-        assertFalse(
-            headOf(twice.exit.message).contains('\''),
-            "the two-places route named a parameter it is not about: '${twice.exit.message}'",
+
+        // The three routes that NAME a parameter answer with the SAME form: the subject with
+        // the name masked, the verb, and the word of the rule and the detail in their slots.
+        // The form is derived from each sentence and compared BETWEEN the routes, so a route
+        // that changed the subject it names is told so by the others.
+        val thatNameAParameter = listOf(
+            "the declaration route" to checked,
+            "the export route" to exportedRefusal,
+            "the options route" to refusedOptions,
         )
+        val forms = thatNameAParameter.map { (route, refusal) -> route to formOf(refusal.exit.message) }
+        val (firstRoute, firstForm) = forms.first()
+        for ((route, form) in forms.drop(1)) {
+            assertEquals(
+                firstForm,
+                form,
+                "$route did not answer in the same form as $firstRoute",
+            )
+        }
+
+        // And the two routes that name NO parameter must not borrow one: a refusal that has
+        // no parameter of its own answers about the parameters of the run or about the
+        // snapshot, and never about a parameter it is not refusing.
+        for ((route, refusal) in listOf("the two-places route" to twice, "the snapshot route" to unreadable)) {
+            assertFalse(
+                headOf(refusal.exit.message).contains('\''),
+                "$route named a parameter it is not about: '${refusal.exit.message}'",
+            )
+        }
     }
 
     @Test
@@ -823,17 +872,26 @@ class ParameterRefusalTest {
     private data class Refusal(val exit: CliExit, val stderr: String)
 
     /**
-     * The sentence with the parts that differ from route to route replaced by their MARKERS.
+     * The FORM of the sentence of a refusal: the parts that differ from route to route
+     * replaced by their MARKERS.
      *
      * The name of the parameter, the word of the rule and the detail are what each route fills
-     * in; what the routes have to share is the sentence around them.
+     * in; what the routes have to share is the sentence around them —the subject with the name
+     * masked, the verb, and the word of the rule and the detail in their slots.
+     *
+     * The subject keeps its WORDS: a route that names a parameter and a route that names none
+     * have to be told apart by their subjects, and a route that changed the subject it names
+     * has to be told so by the others. Masking the whole subject would hide both, and a route
+     * that began refusing the snapshot in the place of the parameter would answer with the
+     * same marker and pass.
      */
-    private fun shapeOf(message: String): String {
+    private fun formOf(message: String): String {
         val sentence = partsOf(message)
-        return message
+        val masked = message
             .replace(sentence.groupValues[4], "<detail>")
             .replace(sentence.groupValues[3], "<rule>")
-            .replace("the " + sentence.groupValues[1], "<subject>")
+        val name = NAME_IN_A_SUBJECT.find(sentence.groupValues[1])?.value
+        return if (name == null) masked else masked.replace(name, "<name>")
     }
 
     /**
@@ -916,12 +974,31 @@ class ParameterRefusalTest {
         private const val VALUE_WITH_A_NUL: String = "a-value-with-a-nul\u0000-inside"
 
         /**
+         * The NAME a subject carries, with its quotes.
+         *
+         * The name is what differs from route to route —the declaration refuses 'undeclared',
+         * the export refuses 'PATH', the options refuse 'branch'— and the words of the subject
+         * that carry it are what the routes have to share.
+         */
+        private val NAME_IN_A_SUBJECT: Regex = Regex("'[^']+'")
+
+        /**
+         * The WORD of the rule that refuses a provider nobody registered.
+         *
+         * The word is read from the authority that declares it —the domain's own case of that
+         * refusal— so a rule that is renamed is renamed in the guard on the same day, and a
+         * refusal that came from anywhere else does not answer with it.
+         */
+        private val RULE_OF_THE_UNREGISTERED_PROVIDER: String =
+            OptionRefusal.TheProviderIsNotAuthorized("branch", "git-repository").reason
+
+        /**
          * The FORM of the sentence of a refusal.
          *
          * The subject is what the refusal is ABOUT —the parameter it names, or the parameters
          * of the run when it names none— and the word is the rule the authority declared and
-         * the detail is the sentence that says which rule it was. The form is what the three
-         * routes share; the subject and the words are what each route fills in.
+         * the detail is the sentence that says which rule it was. The form is what the routes
+         * share; the subject and the words are what each route fills in.
          */
         private val SENTENCE: Regex = Regex(
             "^the (parameter '[^']+'|parameters of the run|snapshot of the parameters) " +

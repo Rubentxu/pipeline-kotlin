@@ -13,11 +13,20 @@ import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironmentOutcome
  * refusal is ABOUT, the WORD of the rule that broke, and the sentence that says which rule
  * it was.
  *
- * Three routes refuse the parameters of a run, and they refuse for different reasons: the
+ * FIVE routes refuse the parameters of a run, and they refuse for different reasons: the
  * check of the delivered values against the DECLARATION of the pipeline, the export of the
- * effective values to the ENVIRONMENT of the steps, and the reading of the SNAPSHOT that
- * carries the values. All of them go through here, so they cannot answer the same question
- * with two different sentences.
+ * effective values to the ENVIRONMENT of the steps, the resolution of the OPTIONS of a
+ * parameter, the arrival of the values from two places at once, and the reading of the
+ * SNAPSHOT that carries the values. All of them go through here, so they cannot answer the
+ * same question with two different sentences.
+ *
+ * ## Why the routes that NAME a parameter say the same thing
+ *
+ * Because a refusal that names a parameter is read as a sentence ABOUT that parameter, and
+ * two sentences about the same kind of thing that say it in two ways leave the reader
+ * guessing which one is the rule. The routes that name a parameter build the same subject —
+ * the parameter and its name— and the same verb, and the sentence around them is the one
+ * every refusal is built from.
  *
  * ## Why the refusal is PRINTED here
  *

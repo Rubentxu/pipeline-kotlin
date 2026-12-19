@@ -134,5 +134,5 @@ internal object ParameterPrompts {
 
     /** The texts [key] holds, when it holds a list of texts. */
     private fun JsonObject.texts(key: String): List<String> =
-        (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
+        (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
 }

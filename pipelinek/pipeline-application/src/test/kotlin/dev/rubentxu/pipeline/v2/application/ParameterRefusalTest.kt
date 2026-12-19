@@ -4,6 +4,7 @@ import dev.rubentxu.pipeline.v2.domain.CompiledPipeline
 import dev.rubentxu.pipeline.v2.domain.DefinitionId
 import dev.rubentxu.pipeline.v2.domain.Digest
 import dev.rubentxu.pipeline.v2.domain.ParameterCondition
+import dev.rubentxu.pipeline.v2.domain.ParameterConstraints
 import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterOperand
 import dev.rubentxu.pipeline.v2.domain.ParameterOperator
@@ -14,11 +15,13 @@ import dev.rubentxu.pipeline.v2.dsl.RunInputs
 import dev.rubentxu.pipeline.v2.dsl.RunInputsOutcome
 import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironment
 import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironmentOutcome
+import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.function.Executable
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
@@ -52,6 +55,13 @@ import java.nio.file.Path
  * word each row asks for is the one the authority that decided THAT refusal declared. The
  * rules of the two cases of a route are different words, so the word of one cannot answer for
  * the other.
+ *
+ * ## Why every rule that names a parameter is asked twice
+ *
+ * Because a sentence that carried a name MEMORISED per rule would pass a row that asks for
+ * the name that rule refused once: the memorised name is the name of that row. Every rule
+ * that names a parameter is therefore asked with two different names, and the sentence has
+ * to carry the name of the refusal it is about.
  *
  * ## Why the CONDITIONAL refusals have rows of their own
  *
@@ -230,6 +240,46 @@ class ParameterRefusalTest {
         assertRefusal(refusal, name = "dormant", authority = authority, value = SECRET)
     }
 
+    /**
+     * Every refusal that names a parameter names the one the authority refused.
+     *
+     * The rows below are the refusals that NAME a parameter, and every rule among them is
+     * asked twice with two different names. A sentence that carried a name MEMORISED per
+     * rule would pass a single row of each rule — the memorised name is the name that row
+     * asks for — and two rows with two names leave the memorised name without a row to
+     * answer for it.
+     *
+     * Every row is exercised through the authority that refuses: the word of the rule and
+     * the detail the sentence carries are read from it, and the name is the one the refusal
+     * carries.
+     */
+    @Test
+    fun `every refusal that names a parameter names the one the authority refused`() {
+        val rows = namedRefusals()
+
+        // Every row runs even when another one breaks: a guard that stops at the first
+        // broken row hides the rest of what the same defect breaks.
+        assertAll(
+            "the refusals that name a parameter",
+            rows.map { row ->
+                Executable {
+                    val authority = declarationRefusal(row.declaration, row.delivered)
+                    val refusal = capture {
+                        RunParameters.of(flags(parameters = row.delivered), row.declaration)
+                    }
+
+                    assertRefusal(
+                        refusal,
+                        name = row.name,
+                        authority = authority,
+                        value = row.value,
+                        subject = "the row of '${row.name}'",
+                    )
+                }
+            },
+        )
+    }
+
     @Test
     fun `the three routes that refuse the parameters answer with the same form and the same exit`(
         @TempDir root: Path,
@@ -336,38 +386,394 @@ class ParameterRefusalTest {
         name: String?,
         authority: Authority,
         value: String,
+        subject: String = "",
     ) {
+        val prefix = if (subject.isEmpty()) "" else "$subject: "
         assertInstanceOf(
             CliExit.InvalidArgument::class.java,
             refusal.exit,
-            "a request the product did not understand is the invalid-argument case",
+            "${prefix}a request the product did not understand is the invalid-argument case",
         )
-        assertEquals(2, refusal.exit.code, "the case of the taxonomy carries the code")
+        assertEquals(2, refusal.exit.code, "${prefix}the case of the taxonomy carries the code")
         assertTrue(
             refusal.stderr.contains(refusal.exit.message),
-            "the operator read no sentence: '${refusal.stderr}'",
+            "${prefix}the operator read no sentence: '${refusal.stderr}'",
         )
         val sentence = partsOf(refusal.exit.message)
         assertEquals(
             if (name == null) "parameters of the run" else "parameter '$name'",
             sentence.groupValues[1],
-            "the sentence does not talk about what the refusal is about: '${refusal.exit.message}'",
+            "${prefix}the sentence does not talk about what the refusal is about: '${refusal.exit.message}'",
         )
         assertEquals(
             authority.reason,
             sentence.groupValues[3],
-            "the sentence does not carry the word of the rule the authority declared",
+            "${prefix}the sentence does not carry the word of the rule the authority declared",
         )
         assertEquals(
             authority.detail,
             sentence.groupValues[4],
-            "the sentence does not carry the detail the authority declared",
+            "${prefix}the sentence does not carry the detail the authority declared",
         )
         assertFalse(
             refusal.stderr.contains(value),
-            "the refusal echoed the value the caller delivered: '${refusal.stderr}'",
+            "${prefix}the refusal echoed the value the caller delivered: '${refusal.stderr}'",
         )
     }
+
+    /**
+     * The refusals that NAME a parameter, one row per name the authority refused.
+     *
+     * The rows are grouped by the theme of the rule they break, and every rule among them
+     * is asked twice with two different names.
+     */
+    private fun namedRefusals(): List<NamedRefusal> =
+        refusalsOfDeliveredNames() +
+            refusalsOfUnknownParameters() +
+            refusalsOfValues() +
+            refusalsOfDeclarations() +
+            refusalsOfConditions()
+
+    /**
+     * The refusals of a NAME the caller delivered that the product may not accept.
+     *
+     * The name the caller delivered is the subject of the refusal: the one that is not the
+     * shape of a name, and the one that begins with a prefix the product owns.
+     */
+    private fun refusalsOfDeliveredNames(): List<NamedRefusal> = listOf(
+        // A name that begins with a digit is not the shape of a name.
+        NamedRefusal(
+            declaration = listOf(optional("target")),
+            delivered = mapOf("9mal" to SECRET),
+            name = "9mal",
+            value = SECRET,
+        ),
+        // A name that carries a dash is not the shape of a name either.
+        NamedRefusal(
+            declaration = listOf(optional("target")),
+            delivered = mapOf("with-dash" to SECRET),
+            name = "with-dash",
+            value = SECRET,
+        ),
+        // A name that begins with a prefix the product owns.
+        NamedRefusal(
+            declaration = listOf(optional("target")),
+            delivered = mapOf("PIPELINE_TARGET" to SECRET),
+            name = "PIPELINE_TARGET",
+            value = SECRET,
+        ),
+        // A name that begins with another one of those prefixes.
+        NamedRefusal(
+            declaration = listOf(optional("target")),
+            delivered = mapOf("DURABLE_SH_STATE" to SECRET),
+            name = "DURABLE_SH_STATE",
+            value = SECRET,
+        ),
+    )
+
+    /**
+     * The refusals of a parameter the declaration does not declare, and of one it requires.
+     *
+     * The first rule names the parameter the caller delivered that the declaration does
+     * not know, and the second names the parameter the declaration requires and nobody
+     * delivered.
+     */
+    private fun refusalsOfUnknownParameters(): List<NamedRefusal> = listOf(
+        // A name the declaration does not declare.
+        NamedRefusal(
+            declaration = listOf(optional("target")),
+            delivered = mapOf("stranger" to SECRET),
+            name = "stranger",
+            value = SECRET,
+        ),
+        // Another name the declaration does not declare.
+        NamedRefusal(
+            declaration = listOf(optional("target")),
+            delivered = mapOf("outsider" to SECRET),
+            name = "outsider",
+            value = SECRET,
+        ),
+        // A parameter the declaration requires and nobody delivered.
+        NamedRefusal(
+            declaration = listOf(mandatory("needed"), optional("sibling")),
+            delivered = mapOf("sibling" to SECRET),
+            name = "needed",
+            value = SECRET,
+        ),
+        // Another parameter the declaration requires, and nobody delivered.
+        NamedRefusal(
+            declaration = listOf(mandatory("essential"), optional("companion")),
+            delivered = mapOf("companion" to SECRET),
+            name = "essential",
+            value = SECRET,
+        ),
+    )
+
+    /**
+     * The refusals of a VALUE the caller delivered that the declaration does not accept.
+     *
+     * The first rule names the parameter whose value does not fit the type it declares,
+     * and the second names the parameter whose value does not satisfy the constraint it
+     * declares.
+     */
+    private fun refusalsOfValues(): List<NamedRefusal> = listOf(
+        // A value that does not fit the type of its parameter.
+        NamedRefusal(
+            declaration = listOf(optional("verbose", RunInputs.TYPE_BOOLEAN)),
+            delivered = mapOf("verbose" to NOT_A_BOOLEAN),
+            name = "verbose",
+            value = NOT_A_BOOLEAN,
+        ),
+        // Another value that does not fit the type of its parameter.
+        NamedRefusal(
+            declaration = listOf(optional("noisy", RunInputs.TYPE_BOOLEAN)),
+            delivered = mapOf("noisy" to NOT_A_BOOLEAN),
+            name = "noisy",
+            value = NOT_A_BOOLEAN,
+        ),
+        // A value shorter than the length the declaration states.
+        NamedRefusal(
+            declaration = listOf(
+                ParameterSpec(
+                    name = "label",
+                    type = RunInputs.TYPE_STRING,
+                    required = false,
+                    constraints = ParameterConstraints(minLength = 5),
+                ),
+            ),
+            delivered = mapOf("label" to "abc"),
+            name = "label",
+            value = "abc",
+        ),
+        // A value outside the closed set the declaration states.
+        NamedRefusal(
+            declaration = listOf(
+                ParameterSpec(
+                    name = "code",
+                    type = RunInputs.TYPE_STRING,
+                    required = false,
+                    constraints = ParameterConstraints(allowedValues = listOf("alpha", "beta")),
+                ),
+            ),
+            delivered = mapOf("code" to "gamma"),
+            name = "code",
+            value = "gamma",
+        ),
+    )
+
+    /**
+     * The refusals of a DECLARATION that the product cannot check against.
+     *
+     * The first rule names the parameter whose constraint does not apply to it, and the
+     * second names the parameter whose default breaks the constraint it declares.
+     */
+    private fun refusalsOfDeclarations(): List<NamedRefusal> = listOf(
+        // A length range whose lower bound is above its upper bound.
+        NamedRefusal(
+            declaration = listOf(
+                ParameterSpec(
+                    name = "bounded",
+                    type = RunInputs.TYPE_STRING,
+                    required = false,
+                    constraints = ParameterConstraints(minLength = 5, maxLength = 2),
+                ),
+            ),
+            delivered = mapOf("bounded" to SECRET),
+            name = "bounded",
+            value = SECRET,
+        ),
+        // A closed set that accepts no text at all.
+        NamedRefusal(
+            declaration = listOf(
+                ParameterSpec(
+                    name = "listed",
+                    type = RunInputs.TYPE_STRING,
+                    required = false,
+                    constraints = ParameterConstraints(allowedValues = emptyList()),
+                ),
+            ),
+            delivered = mapOf("listed" to SECRET),
+            name = "listed",
+            value = SECRET,
+        ),
+        // A default shorter than the length the same declaration states.
+        NamedRefusal(
+            declaration = listOf(
+                ParameterSpec(
+                    name = "tagged",
+                    type = RunInputs.TYPE_STRING,
+                    required = false,
+                    defaultValue = ParameterDefault.Text("ab"),
+                    constraints = ParameterConstraints(minLength = 4),
+                ),
+            ),
+            delivered = mapOf("tagged" to SECRET),
+            name = "tagged",
+            value = SECRET,
+        ),
+        // A default longer than the length the same declaration states.
+        NamedRefusal(
+            declaration = listOf(
+                ParameterSpec(
+                    name = "capped",
+                    type = RunInputs.TYPE_STRING,
+                    required = false,
+                    defaultValue = ParameterDefault.Text("abcd"),
+                    constraints = ParameterConstraints(maxLength = 2),
+                ),
+            ),
+            delivered = mapOf("capped" to SECRET),
+            name = "capped",
+            value = SECRET,
+        ),
+    )
+
+    /**
+     * The refusals of a CONDITION that cannot be interpreted, and of a parameter that is
+     * not part of the run.
+     *
+     * The three conditional rules name the parameter that DECLARES the condition, and the
+     * last one names the parameter the condition keeps out of the run.
+     */
+    private fun refusalsOfConditions(): List<NamedRefusal> = listOf(
+        // A condition that reads a parameter the declaration does not declare.
+        NamedRefusal(
+            declaration = listOf(
+                ParameterSpec(
+                    name = "selector",
+                    type = RunInputs.TYPE_STRING,
+                    required = false,
+                    activeIf = equals("phantom", "x"),
+                ),
+            ),
+            delivered = mapOf("selector" to SECRET),
+            name = "selector",
+            value = SECRET,
+        ),
+        // Another condition that reads a parameter the declaration does not declare.
+        NamedRefusal(
+            declaration = listOf(
+                ParameterSpec(
+                    name = "switcher",
+                    type = RunInputs.TYPE_STRING,
+                    required = false,
+                    activeIf = equals("shadow", "x"),
+                ),
+            ),
+            delivered = mapOf("switcher" to SECRET),
+            name = "switcher",
+            value = SECRET,
+        ),
+        // A comparison of a text with a boolean, which can never relate its two sides.
+        NamedRefusal(
+            declaration = listOf(
+                optional("toggle", RunInputs.TYPE_BOOLEAN),
+                ParameterSpec(
+                    name = "labelled",
+                    type = RunInputs.TYPE_STRING,
+                    required = false,
+                    activeIf = ParameterCondition.Comparison(
+                        left = ParameterOperand.Literal("yes"),
+                        operator = ParameterOperator.EQUALS,
+                        right = ParameterOperand.Field("toggle"),
+                    ),
+                ),
+            ),
+            delivered = mapOf("labelled" to SECRET),
+            name = "labelled",
+            value = SECRET,
+        ),
+        // A comparison of a text with a closed set it does not belong to.
+        NamedRefusal(
+            declaration = listOf(
+                ParameterSpec(
+                    name = "lever",
+                    type = RunInputs.TYPE_CHOICE,
+                    choices = listOf("up"),
+                    required = false,
+                ),
+                ParameterSpec(
+                    name = "marked",
+                    type = RunInputs.TYPE_STRING,
+                    required = false,
+                    activeIf = ParameterCondition.Comparison(
+                        left = ParameterOperand.Literal("yes"),
+                        operator = ParameterOperator.EQUALS,
+                        right = ParameterOperand.Field("lever"),
+                    ),
+                ),
+            ),
+            delivered = mapOf("marked" to SECRET),
+            name = "marked",
+            value = SECRET,
+        ),
+        // A parameter whose condition does not hold, with a value delivered for it.
+        NamedRefusal(
+            declaration = listOf(
+                ParameterSpec(
+                    name = "switch",
+                    type = RunInputs.TYPE_STRING,
+                    required = false,
+                    defaultValue = ParameterDefault.Text("off"),
+                ),
+                ParameterSpec(
+                    name = "asleep",
+                    type = RunInputs.TYPE_STRING,
+                    required = false,
+                    activeIf = equals("switch", "on"),
+                ),
+            ),
+            delivered = mapOf("switch" to "off", "asleep" to SECRET),
+            name = "asleep",
+            value = SECRET,
+        ),
+        // Another parameter whose condition does not hold, with a value delivered for it.
+        NamedRefusal(
+            declaration = listOf(
+                ParameterSpec(
+                    name = "curtain",
+                    type = RunInputs.TYPE_STRING,
+                    required = false,
+                    defaultValue = ParameterDefault.Text("closed"),
+                ),
+                ParameterSpec(
+                    name = "offstage",
+                    type = RunInputs.TYPE_STRING,
+                    required = false,
+                    activeIf = equals("curtain", "open"),
+                ),
+            ),
+            delivered = mapOf("curtain" to "closed", "offstage" to SECRET),
+            name = "offstage",
+            value = SECRET,
+        ),
+    )
+
+    /**
+     * A refusal that names a parameter, and the name it has to carry.
+     *
+     * The [declaration] and the [delivered] values are what the authority refuses, the
+     * [name] is the name the sentence has to carry, and the [value] is the text the caller
+     * delivered and the sentence must not echo.
+     */
+    private data class NamedRefusal(
+        val declaration: List<ParameterSpec>,
+        val delivered: Map<String, String>,
+        val name: String,
+        val value: String,
+    )
+
+    /**
+     * The declaration of a parameter of the type [type] that the run MAY leave out.
+     */
+    private fun optional(name: String, type: String = RunInputs.TYPE_STRING): ParameterSpec =
+        ParameterSpec(name = name, type = type, required = false)
+
+    /**
+     * The declaration of a parameter of the type [type] that the run HAS to deliver.
+     */
+    private fun mandatory(name: String, type: String = RunInputs.TYPE_STRING): ParameterSpec =
+        ParameterSpec(name = name, type = type, required = true)
 
     /**
      * The condition that holds when the parameter [field] carries the text [value].

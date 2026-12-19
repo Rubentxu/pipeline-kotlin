@@ -45,7 +45,9 @@ internal object RunParameters {
      *
      * They are the `--param` options the operator wrote, or the snapshot the service wrote for
      * the child it launched. A request that carries both is refused, because a run whose values
-     * came from two places has no single answer to "what were the parameters of this run".
+     * came from two places has no single answer to "what were the parameters of this run". The
+     * refusal is printed where it is decided, like every other refusal of the parameters of a
+     * run.
      *
      * ## Why it is read BEFORE the compilation
      *
@@ -58,12 +60,7 @@ internal object RunParameters {
         val fromSnapshot = RunInputsReader.read(config.runInputsPath)
         val fromOptions = config.parameters
         if (fromSnapshot.isNotEmpty() && fromOptions.isNotEmpty()) {
-            throw CommandRefused(
-                CliExit.InvalidArgument(
-                    message = "the run was given parameters twice: a snapshot and an option. " +
-                        "The values of a run come from one place.",
-                ),
-            )
+            ParameterRefusal.fromTwoPlaces()
         }
         return if (fromSnapshot.isNotEmpty()) fromSnapshot else fromOptions
     }
@@ -82,16 +79,16 @@ internal object RunParameters {
      *
      * It is the same check [of] applies, over the map that was read once and shared with the
      * compilation that built the plan.
+     *
+     * A value the declaration does not accept is REFUSED where it is decided: the refusal is
+     * printed by [ParameterRefusal] — with the name of the parameter and the word of the rule
+     * that broke, and without the value the caller delivered — and it unwinds as a
+     * [CommandRefused] that the branch owning the run turns into its exit code.
      */
     fun of(delivered: Map<String, String>, declaration: List<ParameterSpec>): RunInputs =
         when (val outcome = RunInputs.of(declaration, delivered)) {
             is RunInputsOutcome.Accepted -> outcome.inputs
-            is RunInputsOutcome.Refused -> throw CommandRefused(
-                CliExit.InvalidArgument(
-                    message = "the parameters of the run are refused: ${outcome.refusal.reason} " +
-                        "(${outcome.refusal.detail})",
-                ),
-            )
+            is RunInputsOutcome.Refused -> ParameterRefusal.againstDeclaration(outcome.refusal)
         }
 
     /**
@@ -139,14 +136,10 @@ internal object RunParameters {
         val values = RunParameterValues.of(inputs.values)
         when (val exported = ParameterEnvironment.export(values)) {
             is ParameterEnvironmentOutcome.Accepted -> return values
-            is ParameterEnvironmentOutcome.Refused -> {
+            is ParameterEnvironmentOutcome.Refused ->
                 // The operator is told the refusal HERE, before the unwinding: the branch that
                 // owns the run turns a CommandRefused into an exit code and prints nothing.
-                val message = "the parameter '${exported.parameter}' cannot be exported to the " +
-                    "environment of the run: ${exported.reason} (${exported.detail})"
-                System.err.println("Error: $message")
-                throw CommandRefused(CliExit.InvalidArgument(message = message))
-            }
+                ParameterRefusal.againstEnvironment(exported)
         }
     }
 }

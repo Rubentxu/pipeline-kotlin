@@ -7,6 +7,7 @@ import dev.rubentxu.pipeline.v2.domain.option.OptionResolution
 import dev.rubentxu.pipeline.v2.domain.option.OptionResolver
 import dev.rubentxu.pipeline.v2.domain.option.ResolvedOptions
 import dev.rubentxu.pipeline.v2.domain.step.RunParameterValues
+import dev.rubentxu.pipeline.v2.dsl.OptionParameters
 import dev.rubentxu.pipeline.v2.dsl.RunInputs
 import dev.rubentxu.pipeline.v2.dsl.RunInputsOutcome
 import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironment
@@ -131,7 +132,7 @@ internal object RunParameters {
         RunInputs.declarationRefusal(declaration)?.let { refusal ->
             ParameterRefusal.againstDeclaration(refusal)
         }
-        val effective = RunInputs.effectiveValues(declaration, delivered)
+        val effective = OptionParameters.effectiveValues(declaration, delivered)
         return when (val resolution = OptionResolver.resolveAll(declaration, effective, registry)) {
             is OptionResolution.Available -> resolution.options
             is OptionResolution.Refused -> ParameterRefusal.againstOptions(resolution.refusal)

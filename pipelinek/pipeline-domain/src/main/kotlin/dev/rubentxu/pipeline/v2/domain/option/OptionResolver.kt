@@ -1,6 +1,5 @@
 package dev.rubentxu.pipeline.v2.domain.option
 
-import dev.rubentxu.pipeline.v2.domain.ParameterOptionSource
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 
 /**

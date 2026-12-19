@@ -2,10 +2,8 @@ package dev.rubentxu.pipeline.v2.dsl
 
 import dev.rubentxu.pipeline.v2.domain.ClientInputRules
 import dev.rubentxu.pipeline.v2.domain.ParameterDefault
-import dev.rubentxu.pipeline.v2.domain.ParameterOptionSource
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.domain.option.ResolvedOptions
-import dev.rubentxu.pipeline.v2.domain.option.ResolvedParameterOptions
 
 /**
  * The parameters a run was started with, checked against the declaration of the pipeline.
@@ -183,7 +181,7 @@ class RunInputs private constructor(
                 if (!NAME_PATTERN.matches(name)) {
                     return RunInputsOutcome.Refused(RunInputsRefusal.TheNameIsNotLegal(name))
                 }
-                if (isReserved(name)) {
+                if (ClientInputRules.isReserved(name)) {
                     return RunInputsOutcome.Refused(RunInputsRefusal.TheNameIsReserved(name))
                 }
             }
@@ -239,102 +237,12 @@ class RunInputs private constructor(
                 }
             }
 
-            optionRefusal(declaration, effective, options)?.let {
+            OptionParameters.refusal(declaration, effective, options)?.let {
                 return RunInputsOutcome.Refused(it)
             }
 
             return RunInputsOutcome.Accepted(RunInputs(declaration.toList(), effective))
         }
-
-        /**
-         * The refusal of a value that the options in effect do not answer, or null when they
-         * do.
-         *
-         * A parameter that takes its texts from a provider is checked against the options
-         * that are in effect for it, and the options are checked against the values of the
-         * run they were resolved for: an answer that was given for other values is an answer
-         * this run cannot use.
-         *
-         * The value itself is never echoed: the refusal names the parameter and the rule, and
-         * the operator has to read the options to know what the parameter accepts.
-         */
-        private fun optionRefusal(
-            declaration: List<ParameterSpec>,
-            effective: Map<String, String>,
-            options: ResolvedOptions,
-        ): RunInputsRefusal? {
-            for (spec in declaration) {
-                val source = spec.options ?: continue
-                val value = effective[spec.name] ?: continue
-                val resolved = options.of(spec.name)
-                    ?: return RunInputsRefusal.TheOptionsWereNotResolved(
-                        spec.name,
-                        "no options in effect answer this declaration",
-                    )
-                if (resolved.providerId != source.providerId) {
-                    return RunInputsRefusal.TheOptionsWereNotResolved(
-                        spec.name,
-                        "the options in effect were resolved by the provider " +
-                            "'${resolved.providerId}'",
-                    )
-                }
-                val why = dependencyMismatch(source, resolved, effective)
-                if (why != null) {
-                    return RunInputsRefusal.TheOptionsWereNotResolved(spec.name, why)
-                }
-                if (value !in resolved.values) {
-                    return RunInputsRefusal.TheOptionIsStale(spec.name)
-                }
-            }
-            return null
-        }
-
-        /**
-         * The reason the options in effect do not answer this run, or null when they do.
-         *
-         * The options were resolved for the values the run carries, and the run carries the
-         * EFFECTIVE values: the value a caller delivered or the one the declaration carries
-         * by default. A dependency whose value is not the one the options were resolved for
-         * means the options answer another run.
-         */
-        private fun dependencyMismatch(
-            source: ParameterOptionSource,
-            resolved: ResolvedParameterOptions,
-            effective: Map<String, String>,
-        ): String? {
-            for (dependency in source.dependencies) {
-                val asked = resolved.dependencies
-                    .firstOrNull { it.parameter == dependency.parameter }
-                    ?: return "the options in effect were resolved without the dependency " +
-                        "'${dependency.parameter}'"
-                if (asked.type != dependency.type) {
-                    return "the options in effect were resolved with the dependency " +
-                        "'${dependency.parameter}' read as a '${asked.type}'"
-                }
-                if (asked.value != effective[dependency.parameter]) {
-                    return "the options in effect were resolved for another value of the " +
-                        "dependency '${dependency.parameter}'"
-                }
-            }
-            return null
-        }
-
-        /**
-         * The EFFECTIVE values of [declaration] for the values [raw] carries, by name.
-         *
-         * The effective values are the ones the run will carry: the value a caller delivered
-         * or the value the declaration carries by default, and the value of a parameter whose
-         * condition does not hold is not among them.
-         *
-         * They are published because the options of a parameter are resolved for them: a
-         * provider is asked with the values the run carries and not with the ones a caller
-         * happened to type, and a resolution made with the wrong values answers a run that
-         * is not this one.
-         */
-        fun effectiveValues(
-            declaration: List<ParameterSpec>,
-            raw: Map<String, String>,
-        ): Map<String, String> = ConditionalResolution.resolve(declaration, raw).values
 
         /**
          * The typed value of the parameter [name] while the plan is built.
@@ -452,7 +360,7 @@ class RunInputs private constructor(
                 if (!NAME_PATTERN.matches(spec.name)) {
                     return RunInputsRefusal.TheNameIsNotLegal(spec.name)
                 }
-                if (isReserved(spec.name)) {
+                if (ClientInputRules.isReserved(spec.name)) {
                     return RunInputsRefusal.TheNameIsReserved(spec.name)
                 }
                 if (!seen.add(spec.name)) {
@@ -508,48 +416,8 @@ class RunInputs private constructor(
                     defaultRefusal(spec, default)?.let { return it }
                 }
             }
-            optionSourceRefusal(declaration)?.let { return it }
+            OptionParameters.sourceRefusal(declaration)?.let { return it }
             return ConditionalParameters.refusal(declaration)
-        }
-
-        /**
-         * The refusal of a declaration whose option sources do not answer the declaration,
-         * or null when they do.
-         *
-         * A source depends on other parameters of the same declaration, and a dependency
-         * that names a parameter nobody declared is a question nobody can answer. A
-         * dependency that expects a type the parameter does not declare is a question whose
-         * operands have another shape than the one the provider would be asked with.
-         */
-        private fun optionSourceRefusal(declaration: List<ParameterSpec>): RunInputsRefusal? {
-            val declared = declaration.associateBy { it.name }
-            for (spec in declaration) {
-                val source = spec.options ?: continue
-                for (dependency in source.dependencies) {
-                    if (dependency.parameter == spec.name) {
-                        return RunInputsRefusal.TheDeclarationIsNotLegal(
-                            "the options of the parameter '${spec.name}' depend on the " +
-                                "parameter '${dependency.parameter}', which is the parameter " +
-                                "itself",
-                        )
-                    }
-                    val other = declared[dependency.parameter]
-                        ?: return RunInputsRefusal.TheDeclarationIsNotLegal(
-                            "the options of the parameter '${spec.name}' depend on the " +
-                                "parameter '${dependency.parameter}', which the declaration " +
-                                "does not declare",
-                        )
-                    if (other.type != dependency.type) {
-                        return RunInputsRefusal.TheDeclarationIsNotLegal(
-                            "the options of the parameter '${spec.name}' depend on the " +
-                                "parameter '${dependency.parameter}' as a " +
-                                "'${dependency.type}', and it is declared as a " +
-                                "'${other.type}'",
-                        )
-                    }
-                }
-            }
-            return null
         }
 
         /**
@@ -647,20 +515,6 @@ class RunInputs private constructor(
 
                 is ParameterDefault.Flag -> spec.type == TYPE_BOOLEAN
             }
-
-        /**
-         * Whether [name] begins with one of the product's own prefixes.
-         *
-         * A loop and not `any { }`: the rule is about EVERY prefix, and `any { }` is a
-         * function the compiler inlines into the caller, so the branch it introduces is not a
-         * line of this file.
-         */
-        private fun isReserved(name: String): Boolean {
-            for (prefix in RESERVED_PREFIXES) {
-                if (name.startsWith(prefix)) return true
-            }
-            return false
-        }
 
         /**
          * The canonical text of a [declaration] and the [values] delivered against it, the one

@@ -59,4 +59,22 @@ object ClientInputRules {
         "PIPELINEK_",
         "DURABLE_SH_",
     )
+
+    /**
+     * Whether [name] begins with one of the product's own prefixes.
+     *
+     * The rule lives HERE and not in the checker that applies it, because the prefixes live
+     * here and the two must not disagree: a name the product owns is refused the same way
+     * in the configuration and in the parameters.
+     *
+     * A loop and not `any { }`: the rule is about EVERY prefix, and `any { }` is a
+     * function the compiler inlines into the caller, so the branch it introduces is not a
+     * line of the file that asks.
+     */
+    fun isReserved(name: String): Boolean {
+        for (prefix in RESERVED_PREFIXES) {
+            if (name.startsWith(prefix)) return true
+        }
+        return false
+    }
 }

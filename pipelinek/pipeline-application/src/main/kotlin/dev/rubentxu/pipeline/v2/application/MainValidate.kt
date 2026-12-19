@@ -9,6 +9,7 @@ import dev.rubentxu.pipeline.v2.dsl.ParameterDescription
 import dev.rubentxu.pipeline.v2.dsl.RunInputs
 import dev.rubentxu.pipeline.v2.dsl.RunInputsRefusal
 import dev.rubentxu.pipeline.v2.events.durable.InMemoryEventStore
+import dev.rubentxu.pipeline.v2.runtime.RuntimeApiVersion
 import dev.rubentxu.pipeline.v2.runtime.SystemRuntimeConfig
 import dev.rubentxu.pipeline.v2.scripting.CompiledScriptCache
 import dev.rubentxu.pipeline.v2.scripting.ScriptCompilationResult
@@ -100,14 +101,15 @@ internal fun validateScript(
     // submission is refused. The refusal is named by its reason code and its detail, and
     // no schema is printed.
     if (config.describeParameters && compileResult.isSuccess) {
-        val declaration = pipelineSpecOf(compileResult)?.parameters.orEmpty()
+        val spec = pipelineSpecOf(compileResult)
+        val declaration = spec?.parameters.orEmpty()
         RunInputs.declarationRefusal(declaration)?.let { refusal ->
             return declarationRefused(err, "no parameter description", refusal)
         }
         out.println(
             Json.encodeToString(
                 JsonObject.serializer(),
-                ParameterDescription.of(declaration),
+                ParameterDescription.of(declaration, spec?.form),
             ),
         )
         return CliExit.SUCCESS
@@ -199,7 +201,8 @@ internal fun validateScript(
  * a manifest is what the service describes the script with, and a description whose every
  * submission is refused is no description. Refused too when the script's bytes are not the
  * ones digested before the compilation, because then the manifest would name bytes nobody
- * compiled.
+ * compiled, and when the running engine names no version, because a manifest that names no
+ * engine leaves the link between the declaration and the engine that wrote it pending.
  */
 private fun printParameterManifest(
     scriptPath: Path,
@@ -214,7 +217,16 @@ private fun printParameterManifest(
     if (digestOrNull(scriptPath) != scriptSha256) {
         return manifestRefused(err, "the script changed while it was compiled, so no manifest names its bytes")
     }
-    out.println(ParameterManifest.encode(scriptSha256, declaration))
+    val engineVersion = try {
+        RuntimeApiVersion.current().toString()
+    } catch (refused: IllegalStateException) {
+        return manifestRefused(
+            err,
+            "the running engine names no version, so no manifest can name the engine that wrote it: " +
+                refused.message,
+        )
+    }
+    out.println(ParameterManifest.encode(scriptSha256, declaration, engineVersion))
     return CliExit.SUCCESS
 }
 

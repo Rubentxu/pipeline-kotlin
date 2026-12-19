@@ -41,6 +41,13 @@ import kotlinx.serialization.json.buildJsonObject
  * tool. A shape the product invented would need a reader invented too, and the reader would
  * know nothing about anything else. JSON Schema is a shape other tools already read.
  *
+ * ## What the PRESENTATION is and is not
+ *
+ * The presentation a pipeline declares is a SECTION of this document, under the product keyword
+ * `x-pipelinek-form`: the pages and groups the fields sit in, the label each one carries and
+ * the widget that edits it. It is optional, a standard reader ignores it, and a document
+ * without it is the descriptor every consumer already reads.
+ *
  * ## Why the required ones are the ones the declaration marks as required
  *
  * Because that is the same rule the validator applies: a parameter is required when the
@@ -78,10 +85,30 @@ object ParameterDescription {
      * [RunInputs.declarationRefusal], the same one [RunInputs.of] applies, so the projection
      * and the run cannot disagree about what is admissible.
      *
+     * The document is the LEGACY descriptor: it carries the values and no presentation, and a
+     * consumer that reads it is reading the document it already reads. The presentation a
+     * pipeline declares is a section of the same document, and its absence is not a gap.
+     *
      * @throws IllegalArgumentException when [RunInputs.declarationRefusal] refuses
      *   [declaration]; the message carries the reason code and the detail of the refusal.
      */
-    fun of(declaration: List<ParameterSpec>): JsonObject {
+    fun of(declaration: List<ParameterSpec>): JsonObject = of(declaration, null)
+
+    /**
+     * The description of [declaration], with the presentation [form] the pipeline declares.
+     *
+     * The description is the JSON Schema of the values, and the presentation is a SECTION of
+     * it: the section a consumer reads to draw the form, and the part of the document a
+     * standard reader ignores. A pipeline that declares no form is described by the values
+     * alone, and that document is the one every consumer already reads: the section is
+     * optional, never a replacement.
+     *
+     * @param declaration the parameters the pipeline declares
+     * @param form the presentation the pipeline declares, or null when it declares none
+     * @throws IllegalArgumentException when [RunInputs.declarationRefusal] refuses
+     *   [declaration]; the message carries the reason code and the detail of the refusal.
+     */
+    fun of(declaration: List<ParameterSpec>, form: dev.rubentxu.pipeline.v2.domain.FormDescriptor?): JsonObject {
         RunInputs.declarationRefusal(declaration)?.let { refusal ->
             throw IllegalArgumentException(
                 "the declaration is one a run refuses (${refusal.reason}): ${refusal.detail}",
@@ -98,6 +125,9 @@ object ParameterDescription {
                 put(ConditionalProjection.DECLARED_CONDITIONAL, it)
             }
             ConditionalProjection.standardObligations(declaration)?.let { put("allOf", it) }
+            FormDescription.uiSchemaOf(declaration, form)?.let {
+                put(FormDescription.DECLARED_FORM, it)
+            }
         }
     }
 

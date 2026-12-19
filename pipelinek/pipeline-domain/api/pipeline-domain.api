@@ -322,9 +322,10 @@ public final class dev/rubentxu/pipeline/v2/domain/CompiledExecutionUnit$Single 
 
 public final class dev/rubentxu/pipeline/v2/domain/CompiledPipeline {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/CompiledPipeline$Companion;
-	public synthetic fun <init> (Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1-GV7yv6Y ()Ljava/lang/String;
+	public final fun component10 ()Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;
 	public final fun component2 ()Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;
 	public final fun component3 ()Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;
 	public final fun component4 ()Ljava/util/List;
@@ -333,10 +334,11 @@ public final class dev/rubentxu/pipeline/v2/domain/CompiledPipeline {
 	public final fun component7 ()Ljava/util/List;
 	public final fun component8 ()Ldev/rubentxu/pipeline/v2/domain/PostSpec;
 	public final fun component9-mHb7fao ()Ljava/lang/String;
-	public final fun copy-_tr2vc0 (Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/CompiledPipeline;
-	public static synthetic fun copy-_tr2vc0$default (Ldev/rubentxu/pipeline/v2/domain/CompiledPipeline;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/CompiledPipeline;
+	public final fun copy-zsM2k5Y (Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;)Ldev/rubentxu/pipeline/v2/domain/CompiledPipeline;
+	public static synthetic fun copy-zsM2k5Y$default (Ldev/rubentxu/pipeline/v2/domain/CompiledPipeline;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/CompiledPipeline;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getEnvironment ()Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;
+	public final fun getForm ()Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;
 	public final fun getId-GV7yv6Y ()Ljava/lang/String;
 	public final fun getOptions ()Ljava/util/List;
 	public final fun getParameters ()Ljava/util/List;
@@ -1186,6 +1188,152 @@ public final class dev/rubentxu/pipeline/v2/domain/FailureKind : java/lang/Enum 
 public final class dev/rubentxu/pipeline/v2/domain/FailureKind$Companion {
 	public final fun getSupportedTokens ()Ljava/util/Set;
 	public final fun parse (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/FormDescriptor {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/FormDescriptor$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/util/List;Ljava/util/List;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;Ljava/util/List;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;Ljava/util/List;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFields ()Ljava/util/List;
+	public final fun getGroups ()Ljava/util/List;
+	public final fun getPages ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/FormDescriptor$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/FormDescriptor$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/FormDescriptor$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/FormField {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/FormField$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/FormWidget;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/FormWidget;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ldev/rubentxu/pipeline/v2/domain/FormWidget;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/FormWidget;)Ldev/rubentxu/pipeline/v2/domain/FormField;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/FormField;Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/FormWidget;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/FormField;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getWidget ()Ldev/rubentxu/pipeline/v2/domain/FormWidget;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/FormField$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/FormField$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/FormField;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/FormField;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/FormField$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/FormGroup {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/FormGroup$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/FormGroup;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/FormGroup;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/FormGroup;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFields ()Ljava/util/List;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/FormGroup$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/FormGroup$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/FormGroup;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/FormGroup;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/FormGroup$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/FormPage {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/FormPage$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/FormPage;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/FormPage;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/FormPage;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFields ()Ljava/util/List;
+	public final fun getGroups ()Ljava/util/List;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/FormPage$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/FormPage$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/FormPage;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/FormPage;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/FormPage$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/FormWidget : java/lang/Enum {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/FormWidget$Companion;
+	public static final field SELECT Ldev/rubentxu/pipeline/v2/domain/FormWidget;
+	public static final field TEXT Ldev/rubentxu/pipeline/v2/domain/FormWidget;
+	public static final field TEXTAREA Ldev/rubentxu/pipeline/v2/domain/FormWidget;
+	public static final field TOGGLE Ldev/rubentxu/pipeline/v2/domain/FormWidget;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/FormWidget;
+	public static fun values ()[Ldev/rubentxu/pipeline/v2/domain/FormWidget;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/FormWidget$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 

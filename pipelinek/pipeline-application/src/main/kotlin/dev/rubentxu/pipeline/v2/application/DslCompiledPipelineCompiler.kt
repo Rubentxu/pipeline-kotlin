@@ -118,6 +118,7 @@ object DslCompiledPipelineCompiler {
             id = definitionId,
             source = SourceDescriptor(sourcePath, Digest(sha256(sourceContent))),
             parameters = spec.parameters,
+            form = spec.form,
             stages = stages,
             // The variables the pipeline declares are the pipeline's own. The
             // stages carry them as their default, but the parts of the run that

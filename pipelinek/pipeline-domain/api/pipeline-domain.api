@@ -1410,6 +1410,141 @@ public final class dev/rubentxu/pipeline/v2/domain/OptionSpec$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public abstract interface class dev/rubentxu/pipeline/v2/domain/ParameterCondition {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Companion;
+	public abstract fun canonicalText ()Ljava/lang/String;
+	public abstract fun referencedParameters ()Ljava/util/Set;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$All : dev/rubentxu/pipeline/v2/domain/ParameterCondition {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$All$Companion;
+	public fun <init> (Ljava/util/List;)V
+	public fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$All;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$All;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$All;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getConditions ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun referencedParameters ()Ljava/util/Set;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterCondition$All$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$All$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$All;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$All;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$All$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Any : dev/rubentxu/pipeline/v2/domain/ParameterCondition {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Any$Companion;
+	public fun <init> (Ljava/util/List;)V
+	public fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Any;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Any;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Any;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getConditions ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun referencedParameters ()Ljava/util/Set;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Any$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Any$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Any;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Any;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Any$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison : dev/rubentxu/pipeline/v2/domain/ParameterCondition {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison$Companion;
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;)V
+	public fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;
+	public final fun component2 ()Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+	public final fun component3 ()Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison;Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLeft ()Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;
+	public final fun getOperator ()Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+	public final fun getRight ()Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;
+	public fun hashCode ()I
+	public fun referencedParameters ()Ljava/util/Set;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$DefaultImpls {
+	public static fun canonicalText (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;)Ljava/lang/String;
+	public static fun referencedParameters (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;)Ljava/util/Set;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Not : dev/rubentxu/pipeline/v2/domain/ParameterCondition {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Not$Companion;
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;)V
+	public fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Not;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Not;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Not;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCondition ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
+	public fun hashCode ()I
+	public fun referencedParameters ()Ljava/util/Set;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Not$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Not$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Not;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Not;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Not$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class dev/rubentxu/pipeline/v2/domain/ParameterConstraints {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints$Companion;
 	public fun <init> ()V
@@ -1456,11 +1591,13 @@ public final class dev/rubentxu/pipeline/v2/domain/ParameterConstraints$Companio
 
 public abstract interface class dev/rubentxu/pipeline/v2/domain/ParameterDefault {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Companion;
+	public abstract fun canonicalText ()Ljava/lang/String;
 	public abstract fun textOrNull ()Ljava/lang/String;
 }
 
 public final class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Absent : dev/rubentxu/pipeline/v2/domain/ParameterDefault {
 	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Absent;
+	public fun canonicalText ()Ljava/lang/String;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
@@ -1472,13 +1609,48 @@ public final class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public final class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional : dev/rubentxu/pipeline/v2/domain/ParameterDefault {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional$Companion;
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;)V
+	public fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
+	public final fun component2 ()Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;
+	public final fun component3 ()Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;)Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCondition ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
+	public final fun getWhenFalse ()Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;
+	public final fun getWhenTrue ()Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;
+	public fun hashCode ()I
+	public fun textOrNull ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class dev/rubentxu/pipeline/v2/domain/ParameterDefault$DefaultImpls {
+	public static fun canonicalText (Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;)Ljava/lang/String;
 	public static fun textOrNull (Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;)Ljava/lang/String;
 }
 
 public final class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Flag : dev/rubentxu/pipeline/v2/domain/ParameterDefault {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Flag$Companion;
 	public fun <init> (Z)V
+	public fun canonicalText ()Ljava/lang/String;
 	public final fun component1 ()Z
 	public final fun copy (Z)Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Flag;
 	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Flag;ZILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Flag;
@@ -1507,6 +1679,7 @@ public final class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Flag$Compani
 public final class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Text : dev/rubentxu/pipeline/v2/domain/ParameterDefault {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Text$Companion;
 	public fun <init> (Ljava/lang/String;)V
+	public fun canonicalText ()Ljava/lang/String;
 	public final fun component1 ()Ljava/lang/String;
 	public final fun copy (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Text;
 	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Text;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Text;
@@ -1550,10 +1723,100 @@ public final class dev/rubentxu/pipeline/v2/domain/ParameterFormat$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public abstract interface class dev/rubentxu/pipeline/v2/domain/ParameterOperand {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Companion;
+	public abstract fun canonicalText ()Ljava/lang/String;
+	public abstract fun referencedParameters ()Ljava/util/Set;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOperand$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOperand$DefaultImpls {
+	public static fun canonicalText (Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;)Ljava/lang/String;
+	public static fun referencedParameters (Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;)Ljava/util/Set;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOperand$Field : dev/rubentxu/pipeline/v2/domain/ParameterOperand {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Field$Companion;
+	public fun <init> (Ljava/lang/String;)V
+	public fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Field;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Field;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Field;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun referencedParameters ()Ljava/util/Set;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterOperand$Field$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Field$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Field;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Field;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOperand$Field$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal : dev/rubentxu/pipeline/v2/domain/ParameterOperand {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal$Companion;
+	public fun <init> (Ljava/lang/String;)V
+	public fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun referencedParameters ()Ljava/util/Set;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOperator : java/lang/Enum {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterOperator$Companion;
+	public static final field EQUALS Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+	public static final field GREATER_OR_EQUAL Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+	public static final field GREATER_THAN Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+	public static final field LESS_OR_EQUAL Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+	public static final field LESS_THAN Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+	public static final field NOT_EQUALS Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+	public static fun values ()[Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOperator$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class dev/rubentxu/pipeline/v2/domain/ParameterSpec {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterSpec$Companion;
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;
@@ -1561,15 +1824,19 @@ public final class dev/rubentxu/pipeline/v2/domain/ParameterSpec {
 	public final fun component5 ()Z
 	public final fun component6 ()Ljava/lang/String;
 	public final fun component7 ()Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;
-	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;
+	public final fun component8 ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
+	public final fun component9 ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActiveIf ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
 	public final fun getChoices ()Ljava/util/List;
 	public final fun getConstraints ()Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;
 	public final fun getDefaultValue ()Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;
 	public final fun getDescription ()Ljava/lang/String;
 	public final fun getName ()Ljava/lang/String;
 	public final fun getRequired ()Z
+	public final fun getRequiredIf ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
 	public final fun getType ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;

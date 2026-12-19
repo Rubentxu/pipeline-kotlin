@@ -8,7 +8,7 @@ package dev.rubentxu.pipeline.v2.dsl
  * Because the declaration says which shape a parameter has, and the shape is what a script
  * branches on. A boolean answered as the text `"true"` would be a value every script parses
  * its own way; the cases are therefore the three types the product knows — [Text], [Flag] and
- * [Choice] — plus [Absent], which is a state of its own.
+ * [Choice] — plus [Absent], which is a state of its own, and [Inactive], which is another.
  *
  * ## Why ABSENT is a case and not the empty text
  *
@@ -17,12 +17,19 @@ package dev.rubentxu.pipeline.v2.dsl
  * absent is [Absent]; the empty text is `Text("")`. A script that needs to tell the two apart
  * can, and one that does not still has a case for each.
  *
+ * ## Why INACTIVE is a case and not ABSENT
+ *
+ * Because a parameter whose condition does not hold is not part of THIS run: it is not a
+ * parameter nobody provisioned, it is a parameter the run does not have. It carries no value,
+ * it is not exported to the environment of the steps, and its obligation is suspended. A
+ * script that asks for it is answered [Inactive] and can tell the two states apart.
+ *
  * ## What it is NOT
  *
  * It is not the refusal of a required parameter that was not delivered: that refusal is
  * decided when the run starts, against the same declaration, by [RunInputs]. Reading a
- * required parameter that no one delivered answers [Absent], and the run is refused before
- * any step of it executes.
+ * required parameter that no one delivered answers [Absent], and the run is refused before any
+ * step of it executes.
  */
 sealed interface ParameterValue {
 
@@ -60,4 +67,14 @@ sealed interface ParameterValue {
      * step of it executes, and the read still answers this case and not an invented value.
      */
     data object Absent : ParameterValue
+
+    /**
+     * The parameter is not part of this run, because its condition does not hold.
+     *
+     * An inactive parameter carries no value and is not exported to the environment of the
+     * steps, and its obligation is suspended. It is NOT [Absent]: a parameter nobody
+     * provisioned is a parameter of the signature that carries nothing, while an inactive
+     * parameter is not part of the signature at all.
+     */
+    data object Inactive : ParameterValue
 }

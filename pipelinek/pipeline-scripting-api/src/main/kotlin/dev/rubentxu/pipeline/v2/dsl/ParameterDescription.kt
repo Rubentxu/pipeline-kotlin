@@ -94,6 +94,10 @@ object ParameterDescription {
             put("required", requiredOf(declaration))
             put("propertyNames", propertyNames())
             put("additionalProperties", JsonPrimitive(false))
+            ConditionalProjection.conditionalRules(declaration)?.let {
+                put(ConditionalProjection.DECLARED_CONDITIONAL, it)
+            }
+            ConditionalProjection.standardObligations(declaration)?.let { put("allOf", it) }
         }
     }
 
@@ -202,10 +206,15 @@ object ParameterDescription {
      * It is the obligation the declaration states, and not a reading of the default: a
      * required parameter is listed even when it carries a default, and an optional parameter
      * that declares none is not listed.
+     *
+     * A parameter whose obligation is CONDITIONAL is not listed here: the obligation of a
+     * parameter is the conjunction of its being part of the run, of its being required and of
+     * its conditional obligation holding, and the conditional rules that carry that
+     * conjunction are the ones that list it.
      */
     private fun requiredOf(declaration: List<ParameterSpec>): JsonArray = buildJsonArray {
         for (spec in declaration) {
-            if (spec.required) {
+            if (spec.required && spec.requiredIf == null && spec.activeIf == null) {
                 add(JsonPrimitive(spec.name))
             }
         }

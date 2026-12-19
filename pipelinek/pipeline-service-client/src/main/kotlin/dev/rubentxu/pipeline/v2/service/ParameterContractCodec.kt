@@ -2,6 +2,7 @@ package dev.rubentxu.pipeline.v2.service
 
 import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -74,6 +75,19 @@ object ParameterContractCodec {
                 if (!spec.constraints.isEmpty) {
                     put("constraints", ParameterConstraintsWire.encode(spec.constraints))
                 }
+                spec.activeIf?.let { put("activeIf", ParameterConditionalWire.conditionJson(it)) }
+                spec.requiredIf?.let { put("requiredIf", ParameterConditionalWire.conditionJson(it)) }
+                val conditional = spec.defaultValue as? ParameterDefault.Conditional
+                if (conditional != null) {
+                    put(
+                        "defaultWhen",
+                        buildJsonObject {
+                            put("condition", ParameterConditionalWire.conditionJson(conditional.condition))
+                            put("whenTrue", ParameterConditionalWire.defaultJson(conditional.whenTrue))
+                            put("whenFalse", ParameterConditionalWire.defaultJson(conditional.whenFalse))
+                        },
+                    )
+                }
             }
         })
 
@@ -123,7 +137,11 @@ object ParameterContractCodec {
             text.append(spec.choices.size).append(';')
             spec.choices.forEach { field(it) }
             val derivedRequired = spec.defaultValue == ParameterDefault.Absent
-            if (spec.required != derivedRequired || spec.description != null || !spec.constraints.isEmpty) {
+            val conditional = spec.defaultValue as? ParameterDefault.Conditional
+            if (spec.required != derivedRequired || spec.description != null ||
+                !spec.constraints.isEmpty || conditional != null ||
+                spec.activeIf != null || spec.requiredIf != null
+            ) {
                 text.append('!')
                 if (spec.required != derivedRequired) {
                     text.append(if (spec.required) 'r' else 'o')
@@ -135,6 +153,18 @@ object ParameterContractCodec {
                 if (!spec.constraints.isEmpty) {
                     text.append('c')
                     field(spec.constraints.canonicalText())
+                }
+                if (conditional != null) {
+                    text.append('w')
+                    field(conditional.canonicalText())
+                }
+                spec.activeIf?.let {
+                    text.append('i')
+                    field(it.canonicalText())
+                }
+                spec.requiredIf?.let {
+                    text.append('q')
+                    field(it.canonicalText())
                 }
             }
         }
@@ -195,8 +225,19 @@ object ParameterContractCodec {
         val name = textField(entry["name"], requireTextPrimitives)?.takeIf { it.isNotBlank() } ?: return null
         val type = textField(entry["type"], requireTextPrimitives)?.takeIf { it.isNotBlank() } ?: return null
         val choices = choicesField(entry["choices"], requireTextPrimitives) ?: return null
+        val conditionality = try {
+            ParameterConditionalWire.readConditionality(entry)
+        } catch (_: SerializationException) {
+            return null
+        } catch (_: IllegalArgumentException) {
+            return null
+        } ?: return null
         val defaultValue = defaultValueField(entry["defaultValue"], type, requireTextPrimitives) ?: return null
-        val required = requiredField(entry["required"], defaultValue) ?: return null
+        // The obligation the first version derived is the one of a parameter that declares NO
+        // default, and a conditional default IS a default: a parameter that chooses one is
+        // not the parameter that has to be delivered.
+        val declaresNoDefault = defaultValue == ParameterDefault.Absent && conditionality.defaultWhen == null
+        val required = requiredField(entry["required"], declaresNoDefault) ?: return null
         val descriptionElement = entry["description"]
         val description = when {
             descriptionElement == null || descriptionElement is JsonNull -> null
@@ -206,17 +247,30 @@ object ParameterContractCodec {
         return ParameterSpec(
             name = name,
             type = type,
-            defaultValue = defaultValue,
+            defaultValue = conditionality.defaultWhen ?: defaultValue,
             choices = choices,
             required = required,
             description = description,
             constraints = constraints,
+            activeIf = conditionality.activeIf,
+            requiredIf = conditionality.requiredIf,
         )
     }
 
     /** The fields a declaration travels with, and no others. */
     private val DECLARATION_FIELDS: Set<String> =
-        setOf("name", "type", "defaultValue", "choices", "required", "description", "constraints")
+        setOf(
+            "name",
+            "type",
+            "defaultValue",
+            "choices",
+            "required",
+            "description",
+            "constraints",
+            "activeIf",
+            "requiredIf",
+            "defaultWhen",
+        )
 
     /**
      * The name of the boolean type on the wire.
@@ -284,8 +338,8 @@ object ParameterContractCodec {
      * The obligation [element] declares, the derivation of the first version when the field is
      * absent, or null when the field is present and is not a JSON boolean.
      */
-    private fun requiredField(element: JsonElement?, defaultValue: ParameterDefault): Boolean? {
-        if (element == null) return defaultValue == ParameterDefault.Absent
+    private fun requiredField(element: JsonElement?, declaresNoDefault: Boolean): Boolean? {
+        if (element == null) return declaresNoDefault
         val primitive = element as? JsonPrimitive ?: return null
         if (primitive.isString) return null
         return when (primitive.content) {

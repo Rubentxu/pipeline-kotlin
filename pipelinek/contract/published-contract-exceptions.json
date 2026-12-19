@@ -3080,7 +3080,7 @@
       "module": "pipeline-domain",
       "sha": "533de296c54497233d7f5c1c149e50432054c3fd",
       "surface": "the class ParameterSpec, the declaration of ONE parameter of a pipeline: its constructor, copy and default-marker overloads gain the trailing ParameterOptionSource field, and the new declarations ParameterOptionSource and OptionDependency, and the new function isReserved of ClientInputRules",
-      "change": "ParameterSpec gains a tenth component, options: ParameterOptionSource, with default null, so a declaration that names no provider keeps its shape and its meaning. The nine-argument constructor <init>(String,String,ParameterDefault,List,boolean,String,ParameterConstraints,ParameterCondition,ParameterCondition)V, its synthetic default-marker overload, copy(...) and copy$default(...) are replaced by ten-argument forms that carry the source last; component10() and getOptions() are added, and the classes ParameterOptionSource and OptionDependency are published beside the class. The nine-argument shape was introduced in the unpublished commit a3a2abc29ce959ab49eccb54ac46a051b2d770a3 and disappears at the SHA this entry names; no release tag carries it, so this entry names no published version for THAT removal and approves no removal. The published-version removals the tree still carries belong to the entry for 1351b8d226d2adf50c5fd3359d8ea515e90bb01a, which approves the four-argument shape for the versions 0.96.0 through 0.109.0. The class ClientInputRules gains the function isReserved, which answers whether a name begins with one of the prefixes the class already declares: the rule moves to the place that holds the list it reads, so the two checkers of the channel cannot disagree about it. The declaration of a parameter that takes its texts from a provider is a NEW declaration: nothing published wrote one, because the vocabulary of the options did not exist.",
+      "change": "ParameterSpec gains a tenth component, options: ParameterOptionSource, with default null, so a declaration that names no provider keeps its shape and its meaning. The nine-argument constructor <init>(String,String,ParameterDefault,List,boolean,String,ParameterConstraints,ParameterCondition,ParameterCondition)V, its synthetic default-marker overload, copy(...) and copy$default(...) are replaced by ten-argument forms that carry the source last; component10() and getOptions() are added, and the classes ParameterOptionSource and OptionDependency are published beside the class. The nine-argument shape was introduced in the unpublished commit a3a2abc29ce959ab49eccb54ac46a051b2d770a3 and disappears at the SHA this entry names; no release tag carries it, so this entry approves no removal of it. The versions this entry names are the ones whose published surface declares the class ParameterSpec, measured with git show <tag>:pipelinek/pipeline-domain/api/pipeline-domain.api over the tags v0.96.0 through v0.109.0: every one of them publishes the FOUR-argument shape. The removal of THAT shape belongs to the entry for 1351b8d226d2adf50c5fd3359d8ea515e90bb01a, which approves it for those same versions; this entry approves no removal. The class ClientInputRules gains the function isReserved, which answers whether a name begins with one of the prefixes the class already declares: the rule moves to the place that holds the list it reads, so the two checkers of the channel cannot disagree about it. The declaration of a parameter that takes its texts from a provider is a NEW declaration: nothing published wrote one, because the vocabulary of the options did not exist.",
       "permitting_maturity": "EXPERIMENTAL",
       "reasoning": [
         "LA DECLARACION NO PODIA LLEVAR EL ORIGEN DE SUS TEXTOS. The declaration of a parameter carried a name, a type, a default, a choice set, an obligation, a description, constraints and two conditions, and nothing said where a set of texts that is not written in the script comes from. A caller that had to be told the texts by hand would receive a set frozen at the moment the script was written, and the answer of a provider is a fact of the moment it was asked for.",
@@ -3091,7 +3091,22 @@
       ],
       "removal_boundary": "the published surface keeps ParameterSpec with its name, type, defaultValue, choices, required, description, constraints, activeIf and requiredIf, and gains the source of the options as its tenth component; ParameterOptionSource and OptionDependency are published beside it. What this entry does NOT authorize: a second way to carry the source, a change of the meaning of the nine components the declaration already carried, the removal of any other published member of pipeline-domain, or these removals for any version not named in this entry.",
       "supersedes": null,
-      "applies_to_versions": [],
+      "applies_to_versions": [
+        "0.96.0",
+        "0.97.0",
+        "0.98.0",
+        "0.99.0",
+        "0.99.1",
+        "0.100.0",
+        "0.101.0",
+        "0.101.1",
+        "0.102.0",
+        "0.103.0",
+        "0.104.0",
+        "0.105.0",
+        "0.108.0",
+        "0.109.0"
+      ],
       "authorized_removals": [],
       "evidence": "Measured on the tree at commit 533de296c54497233d7f5c1c149e50432054c3fd: the regenerated baseline of pipeline-domain removes exactly the four nine-argument members of ParameterSpec (the constructor, its synthetic default-marker constructor, copy and copy$default) and adds the ten-argument forms, component10 and getOptions, together with the new ParameterOptionSource and OptionDependency declarations and their serializers; together with the new function isReserved of ClientInputRules; :pipeline-domain:apiCheck reads the regenerated baseline green. MEASURED OVER THE PUBLISHED HISTORY: git show <tag>:pipelinek/pipeline-domain/api/pipeline-domain.api over the release tags of this clone declares the FOUR-argument shape of ParameterSpec at every tag from v0.96.0 to v0.109.0 and never the nine-argument one, which the unpublished commit a3a2abc29ce959ab49eccb54ac46a051b2d770a3 introduced; the removal the comparison against the published artifact sees is therefore the four-argument one, which the entry for 1351b8d226d2adf50c5fd3359d8ea515e90bb01a already approves, and this entry approves no removal."
     },
@@ -3170,7 +3185,7 @@
     },
     {
       "module": "pipeline-service-client",
-      "sha": "533de296c54497233d7f5c1c149e50432054c3fd",
+      "sha": "c5758fc9679677efa489f8d896f4f5f1f7872dd9",
       "surface": "the wire shape of a declaration in parameterContract (ServiceCodec.encodeParameterContract), its reading by ServiceCodec/ParameterContractCodec, and the digest parameterContractDigest",
       "change": "A declaration on the wire gains an optional field, options, and only when the declaration names a provider: an object whose fields are provider and dependencies, where each dependency names a parameter and the type it is read as. The vocabulary of the type of a parameter gains the word dynamic, for a parameter whose accepted set a provider decides. READING IS FAIL-CLOSED: a source whose provider is blank, whose dependencies are not a list of objects, or whose dependency names no parameter or no type refuses the whole declaration as a malformed line. The digest of a declaration that names no provider keeps its bytes, and a declaration that names one appends the mark of its source after the ones it already carried, so two declarations that differ only in the provider they name do not share the digest that names them. The wire schema stays pipelinek.service/2 and no published member is removed.",
       "permitting_maturity": "EXPERIMENTAL",
@@ -3199,7 +3214,7 @@
         "0.109.0"
       ],
       "authorized_removals": [],
-      "evidence": "Measured on the tree at commit 533de296c54497233d7f5c1c149e50432054c3fd: ServiceOptionParametersTest in pipelinek/pipeline-service-client/src/test/kotlin/dev/rubentxu/pipeline/v2/service/ServiceOptionParametersTest.kt pins the round trip of a declaration that names a provider, that the wire carries the reference and not the texts, and that two declarations that differ only in the provider do not share the digest; :pipeline-service-client:apiCheck reads the unchanged baseline green, because no published member of the module changed. The versions this entry names are the ones whose published surface declares the class ServiceCodec, measured with git show <tag>:pipelinek/pipeline-service-client/api/pipeline-service-client.api over the tags v0.96.0 through v0.109.0: the class is declared from v0.96.0 on."
+      "evidence": "Measured on the tree at commit c5758fc9679677efa489f8d896f4f5f1f7872dd9, which is the commit that MADE this change in this module: git show --stat c5758fc9679677efa489f8d896f4f5f1f7872dd9 -- pipelinek/pipeline-service-client names the file ParameterContractCodec.kt and the test ServiceOptionParametersTest.kt, and no other commit of this change touches this module. ServiceOptionParametersTest in pipelinek/pipeline-service-client/src/test/kotlin/dev/rubentxu/pipeline/v2/service/ServiceOptionParametersTest.kt pins the round trip of a declaration that names a provider, that the wire carries the reference and not the texts, and that two declarations that differ only in the provider do not share the digest; :pipeline-service-client:apiCheck reads the unchanged baseline green, because no published member of the module changed. The commit b53a15e3adaa750a8d4fe0a56c4a71d22d145605 refined the condition of the digest AFTERWARDS and changed no behaviour: the condition it replaced already carried spec.options != null, which git show b53a15e3adaa750a8d4fe0a56c4a71d22d145605 -- pipelinek/pipeline-service-client shows in the lines it removed. The versions this entry names are the ones whose published surface declares the class ServiceCodec, measured with git show <tag>:pipelinek/pipeline-service-client/api/pipeline-service-client.api over the tags v0.96.0 through v0.109.0: the class is declared from v0.96.0 on."
     }
   ]
 }

@@ -121,7 +121,10 @@ class ApprovedManifestDescriberTest {
     fun `a name a start refuses is refused here with the same refusal`() {
         approved(SCRIPT, BODY, CONTRACT)
         val outside = Files.writeString(root.resolve("outside.kts"), BODY)
-        Files.writeString(root.resolve("outside.kts" + ParameterManifest.SUFFIX), ParameterManifest.encode(ParameterManifest.digestOf(outside), CONTRACT, ENGINE_VERSION))
+        Files.writeString(
+            root.resolve("outside.kts" + ParameterManifest.SUFFIX),
+            ParameterManifest.encode(ParameterManifest.digestOf(outside), CONTRACT, ENGINE_VERSION),
+        )
 
         for (name in listOf("../outside.kts", outside.toString(), "", "missing.kts")) {
             assertEquals(

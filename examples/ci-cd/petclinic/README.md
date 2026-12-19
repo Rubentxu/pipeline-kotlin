@@ -111,8 +111,13 @@ corrida empiece, y contesta por su nombre (código de salida 2):
 | Lo que se entrega | La razón que contesta |
 |---|---|
 | un nombre que el pipeline no declara | `the-parameter-is-unknown` |
-| un valor que no encaja en el tipo declarado | `the-parameter-has-the-wrong-type` (un texto que no es uno de los perfiles, por ejemplo) |
-| un valor que rompe el rango declarado | `the-parameter-value-breaks-a-constraint` (el piso fuera de 0..100, el puerto fuera de 1..65535) |
+| un nombre reservado (`PIPELINE_FOO`) | `the-parameter-name-is-reserved` |
+| un nombre que no es un nombre (`not-a-name`) | `the-parameter-name-is-not-legal` |
+| un valor que rompe el rango declarado | `the-parameter-value-breaks-a-constraint` (`COVERAGE_MIN` fuera de 0..100, `STAGING_PORT` fuera de 1..65535) |
+
+Los once parámetros que declara este guion son texto, y un texto siempre encaja en un texto: el
+motivo `the-parameter-has-the-wrong-type` es el de los parámetros que se declaran con otro tipo
+(un interruptor o un conjunto cerrado), y este guion no declara ninguno.
 
 El canal del entorno NO contrasta el valor: comprueba el nombre (que sea legal, que no esté
 reservado) y deja el valor como llegó. Medido: con `COVERAGE_MIN=abc` en el entorno la
@@ -242,8 +247,13 @@ starts, and answers by its name (exit code 2):
 | What is delivered | The reason that answers |
 |---|---|
 | a name the pipeline does not declare | `the-parameter-is-unknown` |
-| a value that does not fit the declared type | `the-parameter-has-the-wrong-type` (a text that is not one of the profiles, for instance) |
-| a value that breaks the declared range | `the-parameter-value-breaks-a-constraint` (the floor outside 0..100, the port outside 1..65535) |
+| a reserved name (`PIPELINE_FOO`) | `the-parameter-name-is-reserved` |
+| a name that is not a name (`not-a-name`) | `the-parameter-name-is-not-legal` |
+| a value that breaks the declared range | `the-parameter-value-breaks-a-constraint` (`COVERAGE_MIN` outside 0..100, `STAGING_PORT` outside 1..65535) |
+
+The eleven parameters this script declares are text, and a text always fits a text: the reason
+`the-parameter-has-the-wrong-type` is the one of the parameters declared with another type (a
+switch or a closed set), and this script declares none.
 
 The environment channel does NOT compare the value: it checks the name (that it is legal, that
 it is not reserved) and leaves the value as it arrived. Measured: with `COVERAGE_MIN=abc` in the

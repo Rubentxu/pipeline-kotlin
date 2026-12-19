@@ -1,6 +1,8 @@
 package dev.rubentxu.pipeline.v2.service
 
+import dev.rubentxu.pipeline.v2.domain.OptionDependency
 import dev.rubentxu.pipeline.v2.domain.ParameterDefault
+import dev.rubentxu.pipeline.v2.domain.ParameterOptionSource
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
@@ -77,6 +79,7 @@ object ParameterContractCodec {
                 }
                 spec.activeIf?.let { put("activeIf", ParameterConditionalWire.conditionJson(it)) }
                 spec.requiredIf?.let { put("requiredIf", ParameterConditionalWire.conditionJson(it)) }
+                spec.options?.let { put("options", optionSourceJson(it)) }
                 val conditional = spec.defaultValue as? ParameterDefault.Conditional
                 if (conditional != null) {
                     put(
@@ -90,6 +93,28 @@ object ParameterContractCodec {
                 }
             }
         })
+
+    /**
+     * The source of the texts a parameter accepts, as the wire carries it.
+     *
+     * The wire carries the REFERENCE and never the texts the provider offers: the texts are
+     * resolved when a run is admitted, and a contract that carried them would be a contract
+     * with one answer frozen in it.
+     */
+    private fun optionSourceJson(source: ParameterOptionSource): JsonObject = buildJsonObject {
+        put("provider", JsonPrimitive(source.providerId))
+        put(
+            "dependencies",
+            JsonArray(
+                source.dependencies.map { dependency ->
+                    buildJsonObject {
+                        put("parameter", JsonPrimitive(dependency.parameter))
+                        put("type", JsonPrimitive(dependency.type))
+                    }
+                },
+            ),
+        )
+    }
 
     /**
      * The identity of [contract]: the SHA-256, in lowercase hexadecimal, of its declaration in
@@ -140,7 +165,7 @@ object ParameterContractCodec {
             val conditional = spec.defaultValue as? ParameterDefault.Conditional
             if (spec.required != derivedRequired || spec.description != null ||
                 !spec.constraints.isEmpty || conditional != null ||
-                spec.activeIf != null || spec.requiredIf != null
+                spec.activeIf != null || spec.requiredIf != null || spec.options != null
             ) {
                 text.append('!')
                 if (spec.required != derivedRequired) {
@@ -164,6 +189,10 @@ object ParameterContractCodec {
                 }
                 spec.requiredIf?.let {
                     text.append('q')
+                    field(it.canonicalText())
+                }
+                spec.options?.let {
+                    text.append('p')
                     field(it.canonicalText())
                 }
             }
@@ -244,6 +273,12 @@ object ParameterContractCodec {
             else -> textField(descriptionElement, requireTextPrimitives) ?: return null
         }
         val constraints = ParameterConstraintsWire.decode(entry["constraints"], requireTextPrimitives) ?: return null
+        val optionsElement = entry["options"]
+        val options = if (optionsElement == null || optionsElement is JsonNull) {
+            null
+        } else {
+            optionSourceField(optionsElement, requireTextPrimitives) ?: return null
+        }
         return ParameterSpec(
             name = name,
             type = type,
@@ -254,6 +289,7 @@ object ParameterContractCodec {
             constraints = constraints,
             activeIf = conditionality.activeIf,
             requiredIf = conditionality.requiredIf,
+            options = options,
         )
     }
 
@@ -270,6 +306,7 @@ object ParameterContractCodec {
             "activeIf",
             "requiredIf",
             "defaultWhen",
+            "options",
         )
 
     /**
@@ -281,6 +318,35 @@ object ParameterContractCodec {
      * is interpreted.
      */
     private const val BOOLEAN_TYPE_NAME: String = "boolean"
+
+    /**
+     * The source of the texts a parameter accepts, read from the shape this codec writes, or
+     * null when it is not that shape.
+     *
+     * The shape is closed: a source names a provider and a list of dependencies, and each
+     * dependency names a parameter and the type it is read as. A field outside the shape is
+     * not a field a source carries, so the whole declaration is refused instead of being
+     * read with the field ignored.
+     */
+    private fun optionSourceField(
+        element: JsonElement,
+        requireTextPrimitives: Boolean,
+    ): ParameterOptionSource? {
+        val source = element as? JsonObject ?: return null
+        val provider = textField(source["provider"], requireTextPrimitives)
+            ?.takeIf { it.isNotBlank() } ?: return null
+        val entries = source["dependencies"] as? JsonArray ?: return null
+        val dependencies = ArrayList<OptionDependency>()
+        for (entry in entries) {
+            val dependency = entry as? JsonObject ?: return null
+            val parameter = textField(dependency["parameter"], requireTextPrimitives)
+                ?.takeIf { it.isNotBlank() } ?: return null
+            val type = textField(dependency["type"], requireTextPrimitives)
+                ?.takeIf { it.isNotBlank() } ?: return null
+            dependencies += OptionDependency(parameter, type)
+        }
+        return ParameterOptionSource(provider, dependencies)
+    }
 
     /** The text [element] carries, or null when it carries none or is not a text it admits. */
     private fun textField(element: JsonElement?, requireTextPrimitives: Boolean): String? {

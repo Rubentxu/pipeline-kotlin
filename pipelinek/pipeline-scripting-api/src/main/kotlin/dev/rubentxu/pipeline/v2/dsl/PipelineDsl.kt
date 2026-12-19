@@ -515,6 +515,7 @@ annotation class ParametersDslMarker
 @ParametersDslMarker
 class ParametersScope {
     private val specs = mutableListOf<dev.rubentxu.pipeline.v2.domain.ParameterSpec>()
+    private val optionDependencies = mutableMapOf<String, List<String>>()
 
     /**
      * A parameter that accepts any text.
@@ -742,6 +743,48 @@ class ParametersScope {
     }
 
     /**
+     * A parameter whose texts come from an authorized option provider.
+     *
+     * The declaration names the provider and the parameters the question depends on, and it
+     * carries no text of its own: the texts are resolved when a run is admitted, and the run
+     * is refused when the value it carries is not among the ones the provider offers.
+     *
+     * The dependencies are NAMED here and their types are the types the declaration gives
+     * those parameters: the provider is asked with the values the run carries, each read as
+     * the type the declaration states.
+     *
+     * @param name the name of the parameter, as the declaration spells it
+     * @param providerId the id of the provider that answers for this parameter
+     * @param defaultValue the text a caller receives when it delivers nothing
+     * @param required whether a caller has to deliver the parameter
+     * @param description the text a form shows for the parameter
+     * @param dependsOn the parameters the question depends on
+     */
+    fun dynamic(
+        name: String,
+        providerId: String,
+        defaultValue: String? = null,
+        required: Boolean = defaultValue == null,
+        description: String? = null,
+        dependsOn: OptionDependenciesScope.() -> Unit = {},
+    ) {
+        val scope = OptionDependenciesScope()
+        scope.dependsOn()
+        declare(
+            name = name,
+            type = RunInputs.TYPE_DYNAMIC,
+            defaultValue = textOrAbsent(defaultValue),
+            required = required,
+            description = description,
+            options = dev.rubentxu.pipeline.v2.domain.ParameterOptionSource(providerId),
+        )
+        val names = scope.build()
+        if (names.isNotEmpty()) {
+            optionDependencies[name] = names
+        }
+    }
+
+    /**
      * The declaration every spelling of a parameter ends in.
      *
      * The spellings differ in what the author writes, not in what the run receives: one
@@ -756,6 +799,7 @@ class ParametersScope {
         choices: List<String>? = null,
         constraints: dev.rubentxu.pipeline.v2.domain.ParameterConstraints =
             dev.rubentxu.pipeline.v2.domain.ParameterConstraints.NONE,
+        options: dev.rubentxu.pipeline.v2.domain.ParameterOptionSource? = null,
     ) {
         specs.add(
             dev.rubentxu.pipeline.v2.domain.ParameterSpec(
@@ -766,6 +810,7 @@ class ParametersScope {
                 required = required,
                 description = description,
                 constraints = constraints,
+                options = options,
             ),
         )
     }
@@ -874,7 +919,61 @@ class ParametersScope {
         return index
     }
 
-    fun build(): List<dev.rubentxu.pipeline.v2.domain.ParameterSpec> = specs.toList()
+    /**
+     * The declaration this scope collected.
+     *
+     * The dependencies of an option source are resolved HERE and not in the block that
+     * declares them: the type of a dependency is the type the declaration gives that
+     * parameter, and the declaration is whole only when the block ends.
+     *
+     * @throws IllegalArgumentException when a dependency names a parameter the declaration
+     *   does not declare.
+     */
+    fun build(): List<dev.rubentxu.pipeline.v2.domain.ParameterSpec> {
+        if (optionDependencies.isEmpty()) return specs.toList()
+        val declared = specs.associateBy { it.name }
+        return specs.map { spec ->
+            val names = optionDependencies[spec.name] ?: return@map spec
+            val source = spec.options ?: return@map spec
+            spec.copy(
+                options = source.copy(
+                    dependencies = names.map { name ->
+                        val type = declared[name]?.type
+                            ?: throw IllegalArgumentException(
+                                "the options of the parameter '${spec.name}' depend on the " +
+                                    "parameter '$name', which the declaration does not " +
+                                    "declare",
+                            )
+                        dev.rubentxu.pipeline.v2.domain.OptionDependency(name, type)
+                    },
+                ),
+            )
+        }
+    }
+}
+
+/**
+ * Receiver scope for the dependencies of an option source.
+ *
+ * The scope collects the parameters the question depends on. The TYPE of each dependency is
+ * not written here: it is the type the declaration gives that parameter, and a dependency
+ * that named a type of its own would be a second spelling of the same fact.
+ */
+@ParametersDslMarker
+class OptionDependenciesScope {
+    private val names = mutableListOf<String>()
+
+    /**
+     * The question depends on the parameter [parameter].
+     *
+     * @param parameter the name of the parameter, as the declaration spells it
+     */
+    fun dependsOn(parameter: String) {
+        names += parameter
+    }
+
+    /** The names of the parameters the question depends on, in the order they were written. */
+    fun build(): List<String> = names.toList()
 }
 
 /**

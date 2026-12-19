@@ -52,6 +52,24 @@ internal object ParameterConstraintDeclaration {
                 )
             }
         }
+        if (spec.type == RunInputs.TYPE_DYNAMIC) {
+            if (constraints.allowedValues != null) {
+                return RunInputsRefusal.TheConstraintIsNotLegal(
+                    spec.name,
+                    "enum",
+                    "a parameter that takes its texts from a provider has no closed set of " +
+                        "its own to declare",
+                )
+            }
+            if (constraints.minimum != null || constraints.maximum != null) {
+                return RunInputsRefusal.TheConstraintIsNotLegal(
+                    spec.name,
+                    "range",
+                    "a parameter that takes its texts from a provider is not a numeric text " +
+                        "and declares no range",
+                )
+            }
+        }
         return null
     }
 

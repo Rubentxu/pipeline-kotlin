@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.application
 
+import dev.rubentxu.pipeline.v2.domain.option.OptionRefusal
 import dev.rubentxu.pipeline.v2.dsl.RunInputsRefusal
 import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironmentOutcome
 
@@ -51,6 +52,21 @@ internal object ParameterRefusal {
      * the rule that broke.
      */
     fun againstEnvironment(refusal: ParameterEnvironmentOutcome.Refused): Nothing =
+        refuse(
+            parameter = refusal.parameter,
+            reason = refusal.reason,
+            detail = refusal.detail,
+        )
+
+    /**
+     * The refusal of the options of a parameter.
+     *
+     * The [OptionRefusal] is the TYPED answer of the resolution that asked a provider, and
+     * its [OptionRefusal.reason] is the WORD of the rule that broke. The refusal names the
+     * parameter and never the value: an option that went stale is a value the caller
+     * delivered, and the sentence that refuses it must not publish it.
+     */
+    fun againstOptions(refusal: OptionRefusal): Nothing =
         refuse(
             parameter = refusal.parameter,
             reason = refusal.reason,
@@ -125,5 +141,7 @@ internal object ParameterRefusal {
         is RunInputsRefusal.TheConditionComparesIncompatibleTypes -> parameter
         is RunInputsRefusal.TheConditionFormsACycle -> null
         is RunInputsRefusal.TheParameterIsInactive -> parameter
+        is RunInputsRefusal.TheOptionsWereNotResolved -> parameter
+        is RunInputsRefusal.TheOptionIsStale -> parameter
     }
 }

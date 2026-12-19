@@ -39,9 +39,9 @@ import java.io.PrintStream
  * Because the word is the authority's: the judge declares it, the session carries it, and a
  * row that froze the word would protect the spelling of a rule instead of the rule.
  *
- * The word that is read is never empty: an empty word is in every text, so a row that
- * compares with one would hold whatever the refusal printed and would prove nothing about
- * the rule that broke.
+ * The word that is read is never blank: a blank word carries no information and every text
+ * holds one, so a row that compares with one would hold whatever the refusal printed and
+ * would prove nothing about the rule that broke.
  */
 class InteractiveParametersTest {
 
@@ -416,10 +416,10 @@ class InteractiveParametersTest {
      * a row that froze the word would protect the spelling of a rule instead of the rule.
      * That is why the word is READ here and not written in the row.
      *
-     * The word it hands back is never empty. An empty word is in every text, so a row that
-     * compares with one would hold whatever the refusal printed and would prove nothing
-     * about the rule that broke: the helper refuses to hand back a word it cannot compare
-     * with.
+     * The word it hands back is never blank. A blank word carries no information and every
+     * text holds one, so a row that compares with one would hold whatever the refusal
+     * printed and would prove nothing about the rule that broke: the helper refuses to hand
+     * back a word it cannot compare with.
      */
     private fun declaredWord(authority: RunInputsRefusal): String = declaredWord(authority.reason)
 
@@ -432,15 +432,16 @@ class InteractiveParametersTest {
     private fun declaredWord(authority: OptionRefusal): String = declaredWord(authority.reason)
 
     /**
-     * The WORD an authority declared, and never an empty one.
+     * The WORD an authority declared, and never a blank one.
      *
-     * An empty word is in every text, so a row that compares with one would hold whatever
-     * the refusal printed and would prove nothing about the rule that broke.
+     * The word carries at least one character that is not a blank. A word made only of
+     * blanks is carried by the text of every refusal, so a row that compares with one would
+     * hold whatever the refusal printed and would prove nothing about the rule that broke.
      */
     private fun declaredWord(reason: String): String {
         assertTrue(
-            reason.isNotEmpty(),
-            "the authority declared no word: the row would hold whatever the refusal printed",
+            reason.isNotBlank(),
+            "the authority declared a blank word: the row would hold whatever the refusal printed",
         )
         return reason
     }

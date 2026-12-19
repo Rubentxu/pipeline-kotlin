@@ -1,6 +1,8 @@
 package dev.rubentxu.pipeline.v2.service
 
+import dev.rubentxu.pipeline.v2.domain.ParameterConstraints
 import dev.rubentxu.pipeline.v2.domain.ParameterDefault
+import dev.rubentxu.pipeline.v2.domain.ParameterFormat
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -8,6 +10,7 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -318,6 +321,93 @@ class ServiceParametersProtocolTest {
                     """"parameterContract":[$entry]}""",
             )
 
+            val refused = assertInstanceOf(ServiceDecoding.Refused::class.java, decoded, "the entry $entry")
+            assertEquals(ServiceRefusal.MalformedRequest, refused.refusal, "the entry $entry")
+        }
+    }
+
+    @Test
+    fun `the declarative constraints travel with the declaration and come back whole`() {
+        val contract = listOf(
+            ParameterSpec(
+                name = "service",
+                type = "string",
+                defaultValue = ParameterDefault.Text("api"),
+                required = false,
+                constraints = ParameterConstraints(
+                    pattern = "^[a-z][a-z0-9-]*\$",
+                    minLength = 2,
+                    maxLength = 20,
+                    minimum = 0,
+                    maximum = 99,
+                    allowedValues = listOf("api", "web"),
+                    format = ParameterFormat.UUID,
+                ),
+            ),
+        )
+
+        val encoded = ServiceCodec.encodeParameterContract(contract).jsonArray.single().jsonObject
+        assertEquals(setOf("name", "type", "defaultValue", "constraints"), encoded.keys)
+        val constraints = encoded["constraints"]!!.jsonObject
+        assertEquals(
+            setOf("pattern", "minLength", "maxLength", "minimum", "maximum", "enum", "format"),
+            constraints.keys,
+        )
+        assertEquals(JsonPrimitive("^[a-z][a-z0-9-]*\$"), constraints["pattern"])
+        assertEquals(JsonPrimitive(2), constraints["minLength"])
+        assertEquals(JsonPrimitive(20), constraints["maxLength"])
+        assertEquals(JsonPrimitive(0), constraints["minimum"])
+        assertEquals(JsonPrimitive(99), constraints["maximum"])
+        assertEquals(JsonPrimitive("uuid"), constraints["format"])
+        assertEquals(
+            contract,
+            ParameterContractCodec.decodeParameterContract(ServiceCodec.encodeParameterContract(contract)),
+        )
+    }
+
+    @Test
+    fun `a declaration without constraints keeps the shape and the digest of the first wire`() {
+        val legacy = ParameterSpec(
+            name = "target",
+            type = "string",
+            defaultValue = ParameterDefault.Text("staging"),
+            required = false,
+        )
+        val encoded = ServiceCodec.encodeParameterContract(listOf(legacy)).jsonArray.single().jsonObject
+        assertFalse(encoded.containsKey("constraints"), "the empty constraints were written: $encoded")
+        assertEquals(
+            listOf(legacy),
+            ParameterContractCodec.decodeParameterContract(ServiceCodec.encodeParameterContract(listOf(legacy))),
+        )
+
+        val constrained = legacy.copy(constraints = ParameterConstraints(pattern = "[a-z]+"))
+        assertNotEquals(
+            ServiceCodec.parameterContractDigest(listOf(legacy)),
+            ServiceCodec.parameterContractDigest(listOf(constrained)),
+        )
+        assertEquals(
+            listOf(constrained),
+            ParameterContractCodec.decodeParameterContract(ServiceCodec.encodeParameterContract(listOf(constrained))),
+            "a constraints object without the format field is a declaration this build reads",
+        )
+    }
+
+    @Test
+    fun `a constraints object outside the closed shape is a malformed line`() {
+        for (entry in listOf(
+            """{"name":"target","type":"string","constraints":"strict"}""",
+            """{"name":"target","type":"string","constraints":[]}""",
+            """{"name":"target","type":"string","constraints":{"secret":"x"}}""",
+            """{"name":"target","type":"string","constraints":{"minLength":"3"}}""",
+            """{"name":"target","type":"string","constraints":{"minimum":1.5}}""",
+            """{"name":"target","type":"string","constraints":{"pattern":{"x":1}}}""",
+            """{"name":"target","type":"string","constraints":{"enum":[{"x":1}]}}""",
+            """{"name":"target","type":"string","constraints":{"format":"uri"}}""",
+        )) {
+            val decoded = ServiceCodec.decode(
+                """{"schema":"pipelinek.service/2","op":"run.start","script":"build.kts",""" +
+                    """"parameterContract":[$entry]}""",
+            )
             val refused = assertInstanceOf(ServiceDecoding.Refused::class.java, decoded, "the entry $entry")
             assertEquals(ServiceRefusal.MalformedRequest, refused.refusal, "the entry $entry")
         }

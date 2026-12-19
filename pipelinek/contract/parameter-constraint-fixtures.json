@@ -1,0 +1,528 @@
+{
+  "schema": "pipelinek.parameter-constraint-fixtures/1",
+  "dialect": "pipelinek-bounded-regex/1",
+  "fullMatch": true,
+  "unicodeFlag": true,
+  "limits": {
+    "maxPatternLength": 256,
+    "maxRepetition": 100
+  },
+  "regex": [
+    {
+      "pattern": "a",
+      "valid": true,
+      "accept": [
+        "a"
+      ],
+      "reject": [
+        "ba",
+        "ab",
+        "a\n"
+      ]
+    },
+    {
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "valid": true,
+      "accept": [
+        "a",
+        "service-1",
+        "x9"
+      ],
+      "reject": [
+        "",
+        "Service",
+        "1a",
+        "a_b"
+      ]
+    },
+    {
+      "pattern": "\\d{2,4}",
+      "valid": true,
+      "accept": [
+        "12",
+        "1234"
+      ],
+      "reject": [
+        "1",
+        "12345",
+        "ab"
+      ]
+    },
+    {
+      "pattern": "(foo|bar)+(baz)?",
+      "valid": true,
+      "accept": [
+        "foo",
+        "foobar",
+        "barbaz",
+        "foobarbaz"
+      ],
+      "reject": [
+        "",
+        "foob",
+        "baz"
+      ]
+    },
+    {
+      "pattern": ".",
+      "valid": true,
+      "accept": [
+        "x",
+        "é",
+        "😀"
+      ],
+      "reject": [
+        "",
+        "\n",
+        "\r",
+        "\u2028",
+        "\u2029"
+      ]
+    },
+    {
+      "pattern": "\\s",
+      "valid": true,
+      "accept": [
+        " ",
+        "\t",
+        "\u00a0",
+        "\u2028",
+        "\ufeff"
+      ],
+      "reject": [
+        "",
+        "x",
+        "\u200b",
+        "\u0085"
+      ]
+    },
+    {
+      "pattern": "\\S",
+      "valid": true,
+      "accept": [
+        "x",
+        "😀"
+      ],
+      "reject": [
+        " ",
+        "\u00a0",
+        "\u2028"
+      ]
+    },
+    {
+      "pattern": "[^a-c]+",
+      "valid": true,
+      "accept": [
+        "xyz",
+        "d"
+      ],
+      "reject": [
+        "abc",
+        "a"
+      ]
+    },
+    {
+      "pattern": "[a-z0-9-]+",
+      "valid": true,
+      "accept": [
+        "a-1"
+      ],
+      "reject": [
+        "A"
+      ]
+    },
+    {
+      "pattern": "[-a]+",
+      "valid": true,
+      "accept": [
+        "-a"
+      ],
+      "reject": [
+        "b"
+      ]
+    },
+    {
+      "pattern": "a?b*c+",
+      "valid": true,
+      "accept": [
+        "c",
+        "bc",
+        "ac",
+        "abcc"
+      ],
+      "reject": [
+        "b",
+        "aa",
+        "d"
+      ]
+    },
+    {
+      "pattern": "\\w+\\s\\d+",
+      "valid": true,
+      "accept": [
+        "id 42",
+        "id\u00a042"
+      ],
+      "reject": [
+        "id42",
+        "id  42",
+        "id\u200b42",
+        "id\u008542"
+      ]
+    },
+    {
+      "pattern": "\\S+",
+      "valid": true,
+      "accept": [
+        "x",
+        "😀"
+      ],
+      "reject": [
+        "x y",
+        "x\t",
+        "x\u00a0",
+        "x\u2028"
+      ]
+    },
+    {
+      "pattern": "a\\.b-c",
+      "valid": true,
+      "accept": [
+        "a.b-c"
+      ],
+      "reject": [
+        "axb-c"
+      ]
+    },
+    {
+      "pattern": "[\\-a]+",
+      "valid": true,
+      "accept": [
+        "-a"
+      ],
+      "reject": [
+        "b"
+      ]
+    },
+    {
+      "pattern": "a{2,}",
+      "valid": true,
+      "accept": [
+        "aa",
+        "aaaa"
+      ],
+      "reject": [
+        "a"
+      ]
+    },
+    {
+      "pattern": "a{3}",
+      "valid": true,
+      "accept": [
+        "aaa"
+      ],
+      "reject": [
+        "aa",
+        "aaaa"
+      ]
+    },
+    {
+      "pattern": "(a)\\1",
+      "valid": false
+    },
+    {
+      "pattern": "(?=a)",
+      "valid": false
+    },
+    {
+      "pattern": "(?:a)",
+      "valid": false
+    },
+    {
+      "pattern": "a*?",
+      "valid": false
+    },
+    {
+      "pattern": "a++",
+      "valid": false
+    },
+    {
+      "pattern": "a^b",
+      "valid": false
+    },
+    {
+      "pattern": "a$b",
+      "valid": false
+    },
+    {
+      "pattern": "[z-a]",
+      "valid": false
+    },
+    {
+      "pattern": "[]",
+      "valid": false
+    },
+    {
+      "pattern": "[^]",
+      "valid": false
+    },
+    {
+      "pattern": "[a-",
+      "valid": false
+    },
+    {
+      "pattern": "a{3,2}",
+      "valid": false
+    },
+    {
+      "pattern": "a{101}",
+      "valid": false
+    },
+    {
+      "pattern": "\\p{L}",
+      "valid": false
+    },
+    {
+      "pattern": "\\bword",
+      "valid": false
+    },
+    {
+      "pattern": "[\\D]",
+      "valid": false
+    },
+    {
+      "pattern": "a{",
+      "valid": false
+    },
+    {
+      "pattern": "a\\.b\\-c",
+      "valid": false
+    }
+  ],
+  "formats": [
+    {
+      "format": "uuid",
+      "accept": [
+        "123e4567-e89b-12d3-a456-426614174000",
+        "123E4567-E89B-12D3-A456-426614174000"
+      ],
+      "reject": [
+        "",
+        "123e4567e89b12d3a456426614174000",
+        "123e4567-e89b-12d3-a456-42661417400",
+        "123e4567-e89b-12d3-a456-4266141740000"
+      ]
+    },
+    {
+      "format": "ipv4",
+      "accept": [
+        "0.0.0.0",
+        "127.0.0.1",
+        "255.255.255.255",
+        "10.0.0.1"
+      ],
+      "reject": [
+        "",
+        "256.0.0.1",
+        "01.0.0.1",
+        "1.2.3",
+        "1.2.3.4.5",
+        "a.b.c.d"
+      ]
+    },
+    {
+      "format": "date",
+      "accept": [
+        "2024-02-29",
+        "0001-01-01",
+        "9999-12-31"
+      ],
+      "reject": [
+        "2023-02-29",
+        "2024-13-01",
+        "2024-00-10",
+        "2024-1-1",
+        "2024-01-01T00:00:00Z"
+      ]
+    },
+    {
+      "format": "date-time",
+      "accept": [
+        "2024-01-02T03:04:05Z",
+        "2024-01-02T03:04:05.123+02:00",
+        "2024-01-02T03:04:05-05:30"
+      ],
+      "reject": [
+        "2024-01-02 03:04:05Z",
+        "2024-01-02t03:04:05z",
+        "2024-01-02T03:04:05",
+        "2024-02-30T00:00:00Z"
+      ]
+    },
+    {
+      "format": "email",
+      "accept": [
+        "user@example.com",
+        "first.last+tag@sub.example.org"
+      ],
+      "reject": [
+        "",
+        "user",
+        "@example.com",
+        "user@",
+        "user@@example.com",
+        "user..name@example.com",
+        ".user@example.com",
+        "user.@example.com",
+        "user@example",
+        "user@-example.com",
+        "user@example-.com"
+      ]
+    }
+  ],
+  "constraintValues": [
+    {
+      "name": "pattern",
+      "constraints": {
+        "pattern": "^[a-z][a-z0-9-]*$"
+      },
+      "accept": [
+        "a",
+        "service-1"
+      ],
+      "reject": [
+        "A",
+        "1a",
+        "a_b",
+        "x a"
+      ]
+    },
+    {
+      "name": "length",
+      "constraints": {
+        "minLength": 2,
+        "maxLength": 4
+      },
+      "accept": [
+        "ab",
+        "abcd",
+        "éé"
+      ],
+      "reject": [
+        "a",
+        "abcde"
+      ]
+    },
+    {
+      "name": "length counts code points",
+      "constraints": {
+        "maxLength": 1
+      },
+      "accept": [
+        "é",
+        "😀"
+      ],
+      "reject": [
+        "ab"
+      ]
+    },
+    {
+      "name": "range",
+      "constraints": {
+        "minimum": -10,
+        "maximum": 100
+      },
+      "accept": [
+        "-10",
+        "0",
+        "100",
+        "50"
+      ],
+      "reject": [
+        "-11",
+        "101",
+        "1.5",
+        "abc",
+        "010",
+        "-0",
+        ""
+      ]
+    },
+    {
+      "name": "enum",
+      "constraints": {
+        "enum": [
+          "fast",
+          "safe"
+        ]
+      },
+      "accept": [
+        "fast",
+        "safe"
+      ],
+      "reject": [
+        "",
+        "FAST",
+        "slow"
+      ]
+    },
+    {
+      "name": "format",
+      "constraints": {
+        "format": "uuid"
+      },
+      "accept": [
+        "123e4567-e89b-12d3-a456-426614174000"
+      ],
+      "reject": [
+        "not-a-uuid"
+      ]
+    }
+  ],
+  "invalidDeclarations": [
+    {
+      "name": "pattern outside dialect",
+      "type": "string",
+      "constraints": {
+        "pattern": "(a)\\1"
+      }
+    },
+    {
+      "name": "negative lower length",
+      "type": "string",
+      "constraints": {
+        "minLength": -1
+      }
+    },
+    {
+      "name": "crossed length bounds",
+      "type": "string",
+      "constraints": {
+        "minLength": 4,
+        "maxLength": 2
+      }
+    },
+    {
+      "name": "crossed range bounds",
+      "type": "string",
+      "constraints": {
+        "minimum": 9,
+        "maximum": 2
+      }
+    },
+    {
+      "name": "empty closed set",
+      "type": "string",
+      "constraints": {
+        "enum": []
+      }
+    },
+    {
+      "name": "constraint on boolean",
+      "type": "boolean",
+      "constraints": {
+        "pattern": "true"
+      }
+    }
+  ]
+}

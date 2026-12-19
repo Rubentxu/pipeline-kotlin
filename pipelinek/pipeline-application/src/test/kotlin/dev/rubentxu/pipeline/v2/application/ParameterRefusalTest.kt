@@ -13,7 +13,10 @@ import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.domain.SourceDescriptor
 import dev.rubentxu.pipeline.v2.domain.option.OptionProviderRegistry
 import dev.rubentxu.pipeline.v2.domain.option.OptionRefusal
+import dev.rubentxu.pipeline.v2.domain.option.OptionResolution
+import dev.rubentxu.pipeline.v2.domain.option.OptionResolver
 import dev.rubentxu.pipeline.v2.domain.step.RunParameterValues
+import dev.rubentxu.pipeline.v2.dsl.OptionParameters
 import dev.rubentxu.pipeline.v2.dsl.RunInputs
 import dev.rubentxu.pipeline.v2.dsl.RunInputsOutcome
 import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironment
@@ -110,6 +113,14 @@ import java.nio.file.Path
  * carries —the part that differs from route to route— and keeps the words that say what the
  * refusal is about, so two routes share a form only when they say the same thing in the same
  * shape.
+ *
+ * ## Why every route that names a parameter answers with the WORDS its authority declared
+ *
+ * Because the FORM of a sentence masks the word of the rule and the detail, and a route that
+ * carried a DIFFERENT prose would answer with the same form and pass. Every route that names
+ * a parameter is therefore asked with the word and the detail its own authority declared: the
+ * declaration and the export by the rows that refuse them, the options by the row that
+ * compares the routes, and the snapshot by the rows of the reader that read it.
  *
  * ## What this does not freeze
  *
@@ -321,13 +332,24 @@ class ParameterRefusalTest {
      * subject that names one. A route that DOES name a parameter has to enter it: that is the
      * rule the KDoc of the carrier states, and it is what says which route belongs here.
      *
+     * ## Why the options route answers with the WORDS its authority declared
+     *
+     * Because the form masks the word of the rule and the detail, and a route that carried a
+     * DIFFERENT prose would answer with the same form and pass. The options route is tied to
+     * its authority the way the declaration and the snapshot are tied to theirs: the row asks
+     * the authority that refused the same question the route asked it, and compares the word
+     * and the detail in the SLOTS the sentence declares for them. The word is asked for in its
+     * slot and not by presence, so a sentence that carried the word anywhere else —in the
+     * detail, say— does not answer for it.
+     *
      * ## What the row asserts
      *
      * That every route it exercises answers with the FORM of a refusal —the subject, the
      * verb, the word of the rule and the detail— and with the same exit; that the routes that
      * name a parameter answer with the SAME form among themselves, after the parts that
-     * differ are replaced by markers; and that the routes it exercises and that name none do
-     * not borrow the name of a parameter.
+     * differ are replaced by markers; that the options route answers with the word and the
+     * detail the authority that refused them declared; and that the routes it exercises and
+     * that name none do not borrow the name of a parameter.
      */
     @Test
     fun `the routes that name a parameter answer with the same form and the same exit, and the ones that name none do not borrow a parameter`(
@@ -350,8 +372,9 @@ class ParameterRefusalTest {
                 options = ParameterOptionSource(providerId = "git-repository"),
             ),
         )
+        val optionsValues = mapOf("branch" to "main")
         val refusedOptions = capture {
-            RunParameters.of(mapOf("branch" to "main"), withOptions, OptionProviderRegistry.EMPTY)
+            RunParameters.of(optionsValues, withOptions, OptionProviderRegistry.EMPTY)
         }
 
         val snapshot = root.resolve("run-inputs.json")
@@ -392,11 +415,21 @@ class ParameterRefusalTest {
             )
         }
 
-        // The options route refused the OPTIONS: it carries the word of the rule that refuses
-        // a provider nobody registered, read from the authority that declares it.
-        assertTrue(
-            refusedOptions.exit.message.contains(RULE_OF_THE_UNREGISTERED_PROVIDER),
+        // The options route refused the OPTIONS: the word of the rule and the detail it
+        // carries are the ones the authority that refused them declared, read from that
+        // authority and never written here. The word is asked for in the SLOT the sentence
+        // declares for it, so a sentence that carried it anywhere else does not answer for it.
+        val optionsAuthority = optionsRefusal(withOptions, optionsValues, OptionProviderRegistry.EMPTY)
+        val optionsSentence = partsOf(refusedOptions.exit.message)
+        assertEquals(
+            optionsAuthority.reason,
+            optionsSentence.groupValues[3],
             "the options route did not answer with the rule that refused it: '${refusedOptions.exit.message}'",
+        )
+        assertEquals(
+            optionsAuthority.detail,
+            optionsSentence.groupValues[4],
+            "the options route did not answer with the detail that refused it: '${refusedOptions.exit.message}'",
         )
 
         // The three routes that NAME a parameter answer with the SAME form: the subject with
@@ -896,6 +929,33 @@ class ParameterRefusalTest {
     }
 
     /**
+     * The refusal the authority that resolves the options gives.
+     *
+     * The authority is asked the SAME question the route asked it, with the same values, so
+     * the word of the rule and the detail the sentence has to carry are read from the
+     * decision that refused and never written by hand.
+     *
+     * Which rule broke is a property of the FIXTURE —a provider nobody registered— and the
+     * row is the one that builds it: the authority is asked to decide that case, and the
+     * words come from its decision.
+     */
+    private fun optionsRefusal(
+        declaration: List<ParameterSpec>,
+        delivered: Map<String, String>,
+        registry: OptionProviderRegistry,
+    ): Authority {
+        val effective = OptionParameters.effectiveValues(declaration, delivered)
+        val resolution = OptionResolver.resolveAll(declaration, effective, registry)
+        val refusal = assertInstanceOf(OptionResolution.Refused::class.java, resolution).refusal
+        assertInstanceOf(
+            OptionRefusal.TheProviderIsNotAuthorized::class.java,
+            refusal,
+            "the authority decided another rule than the one this fixture breaks",
+        )
+        return Authority(refusal.reason, refusal.detail)
+    }
+
+    /**
      * The WORD and the DETAIL that the authority that decided a refusal declared.
      */
     private data class Authority(val reason: String, val detail: String)
@@ -1015,16 +1075,6 @@ class ParameterRefusalTest {
          * that carry it are what the routes have to share.
          */
         private val NAME_IN_A_SUBJECT: Regex = Regex("'[^']+'")
-
-        /**
-         * The WORD of the rule that refuses a provider nobody registered.
-         *
-         * The word is read from the authority that declares it —the domain's own case of that
-         * refusal— so a rule that is renamed is renamed in the guard on the same day, and a
-         * refusal that came from anywhere else does not answer with it.
-         */
-        private val RULE_OF_THE_UNREGISTERED_PROVIDER: String =
-            OptionRefusal.TheProviderIsNotAuthorized("branch", "git-repository").reason
 
         /**
          * The FORM of the sentence of a refusal.

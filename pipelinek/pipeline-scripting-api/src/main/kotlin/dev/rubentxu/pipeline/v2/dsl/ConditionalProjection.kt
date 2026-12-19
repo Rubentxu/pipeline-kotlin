@@ -23,6 +23,16 @@ import kotlinx.serialization.serializer
  * what the obligation is while it holds, and the else of a parameter that is not part of
  * the run while its condition fails says that it may not be delivered at all.
  *
+ * ## The obligation is carried WHOLE or not at all
+ *
+ * The engine obliges a parameter when THREE things hold at once: the parameter is part of
+ * the run (its activity condition holds), the declaration says it is required, and its
+ * conditional obligation holds. The projection carries that conjunction as the engine
+ * applies it: the then of the activity carries the conditional obligation NESTED, so the
+ * parameter is required only while it is part of the run AND its obligation holds. A rule
+ * that carried one conjunct and left the other out would promise an obligation the engine
+ * does not apply, and it would refuse a submission the engine accepts.
+ *
  * ## What it CANNOT carry
  *
  * A comparison between two parameters, and an ordering between two texts: JSON Schema
@@ -34,25 +44,31 @@ import kotlinx.serialization.serializer
  */
 internal object ConditionalProjection {
     /**
-     * The standard form of the conditions of the declaration, or null when there is none to
+     * The standard form of the obligations of the declaration, or null when there is none to
      * carry.
+     *
+     * The obligation of a parameter is the conjunction of its being part of the run, of its
+     * being required and of its conditional obligation holding. It is projected when that
+     * conjunction can be carried WHOLE: the activity opens the rule, its else says that a
+     * parameter that is not part of the run may not be delivered, and its then carries the
+     * conditional obligation nested, so the parameter is required only while it is part of
+     * the run AND its obligation holds. When one of the conditions that govern the
+     * obligation cannot be carried, NO rule is projected for that parameter: a rule that
+     * promised the obligation without the conjunct that governs it would refuse a
+     * submission the engine accepts.
      */
-    fun standardConditions(declaration: List<ParameterSpec>): JsonArray? {
+    fun standardObligations(declaration: List<ParameterSpec>): JsonArray? {
         val declared = declaration.associateBy { it.name }
         val entries = buildJsonArray {
             for (spec in declaration) {
-                val activity = spec.activeIf
-                if (activity != null) {
-                    val condition = standardOf(activity, declared)
-                    if (condition != null) {
+                val activity = spec.activeIf?.let { standardOf(it, declared) }
+                val obligation = spec.requiredIf?.let { standardOf(it, declared) }
+                when {
+                    spec.activeIf != null && activity != null -> {
                         add(
                             buildJsonObject {
-                                put("if", condition)
-                                if (spec.required) {
-                                    put("then", buildJsonObject {
-                                        put("required", JsonArray(listOf(JsonPrimitive(spec.name))))
-                                    })
-                                }
+                                put("if", activity)
+                                obligationBranch(spec, obligation)?.let { put("then", it) }
                                 put("else", buildJsonObject {
                                     put("not", buildJsonObject {
                                         put("required", JsonArray(listOf(JsonPrimitive(spec.name))))
@@ -61,24 +77,49 @@ internal object ConditionalProjection {
                             },
                         )
                     }
-                }
-                val obligation = spec.requiredIf
-                if (obligation != null && spec.required) {
-                    val condition = standardOf(obligation, declared)
-                    if (condition != null) {
+
+                    spec.activeIf == null && spec.required && obligation != null -> {
                         add(
                             buildJsonObject {
-                                put("if", condition)
+                                put("if", obligation)
                                 put("then", buildJsonObject {
                                     put("required", JsonArray(listOf(JsonPrimitive(spec.name))))
                                 })
                             },
                         )
                     }
+
+                    else -> Unit
                 }
             }
         }
         return if (entries.isEmpty()) null else entries
+    }
+
+    /**
+     * The branch that carries the obligation of [spec] while it is part of the run, or null
+     * when the standard vocabulary cannot carry it.
+     *
+     * The branch carries the obligation WHOLE: a parameter that is not required carries
+     * none, a parameter whose conditional obligation holds only sometimes carries it
+     * nested, and a parameter whose conditional obligation cannot be carried carries NONE,
+     * because promising the obligation without the conjunct that governs it would refuse a
+     * submission the engine accepts.
+     */
+    private fun obligationBranch(spec: ParameterSpec, obligation: JsonObject?): JsonObject? {
+        if (!spec.required) return null
+        if (spec.requiredIf == null) {
+            return buildJsonObject {
+                put("required", JsonArray(listOf(JsonPrimitive(spec.name))))
+            }
+        }
+        if (obligation == null) return null
+        return buildJsonObject {
+            put("if", obligation)
+            put("then", buildJsonObject {
+                put("required", JsonArray(listOf(JsonPrimitive(spec.name))))
+            })
+        }
     }
 
     /**
@@ -240,6 +281,10 @@ internal object ConditionalProjection {
             "value a caller delivered, or the default the declaration names when nothing was " +
             "delivered. A JSON Schema validator sees only the submission, so a condition that " +
             "reads a parameter with a declared default is carried here and not in the standard " +
-            "keywords, and a comparison between two parameters or an ordering between two " +
-            "texts is carried here because JSON Schema relates a property with a constant."
+            "keywords. A comparison between two parameters and an ordering between two texts " +
+            "are carried here too, because JSON Schema relates a property with a constant. " +
+            "The obligation of a " +
+            "parameter is the conjunction of its being part of the run, of its being required " +
+            "and of its conditional obligation holding: it is projected only when that " +
+            "conjunction can be carried whole, and it is carried here when it cannot."
 }

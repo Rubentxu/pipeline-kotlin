@@ -2906,24 +2906,9 @@
       ],
       "removal_boundary": "the published class keeps the declaration of a parameter with its typed default, its obligation, its description, its constraints and the two conditions that make it conditional; ParameterDefault keeps its three states and gains the conditional one. What this entry does NOT authorize: the removal of any member against a published version, a second spelling of the condition, or a further shape change of ParameterSpec without its own recorded entry.",
       "supersedes": null,
-      "applies_to_versions": [
-        "0.96.0",
-        "0.97.0",
-        "0.98.0",
-        "0.99.0",
-        "0.99.1",
-        "0.100.0",
-        "0.101.0",
-        "0.101.1",
-        "0.102.0",
-        "0.103.0",
-        "0.104.0",
-        "0.105.0",
-        "0.108.0",
-        "0.109.0"
-      ],
+      "applies_to_versions": [],
       "authorized_removals": [],
-      "evidence": "Measured on the tree at commit a3a2abc29ce959ab49eccb54ac46a051b2d770a3: the regenerated baseline of pipeline-domain removes exactly the four seven-argument members of ParameterSpec (the constructor, its synthetic default-marker constructor, copy and copy$default) and adds the nine-argument forms, component8, component9, getActiveIf and getRequiredIf, together with the new ParameterCondition, ParameterOperand and ParameterOperator declarations and the new ParameterDefault$Conditional case; :pipeline-domain:apiCheck reads the regenerated baseline green. No release tag publishes the seven-argument shape: measured with git show <tag>:pipelinek/pipeline-domain/api/pipeline-domain.api over the tags v0.96.0 through v0.109.0, every one of them carries the four-argument String constructor that the entry for 1351b8d226d2adf50c5fd3359d8ea515e90bb01a already approves, and the seven-argument shape was introduced by the unpublished commit ff3191101ae032c2c6180a643bbf960aae3db4bc. The versions this entry names are the ones whose published surface declares ParameterDefault, measured the same way over the same tags: ParameterDefault is declared from v0.96.0 on, and it is not declared before it. ParameterConditionTest in the tree of the SHA pins the round trip of every shape of the expression and the text that names two conditions that differ apart."
+      "evidence": "Measured on the tree at commit a3a2abc29ce959ab49eccb54ac46a051b2d770a3: the regenerated baseline of pipeline-domain removes exactly the four seven-argument members of ParameterSpec (the constructor, its synthetic default-marker constructor, copy and copy$default) and adds the nine-argument forms, component8, component9, getActiveIf and getRequiredIf, together with the new ParameterCondition, ParameterOperand and ParameterOperator declarations and the new ParameterDefault$Conditional case; :pipeline-domain:apiCheck reads the regenerated baseline green. MEASURED OVER THE PUBLISHED HISTORY: over the 209 release tags of this clone (248 tags in all), no published .api dump of pipeline-domain, pipeline-scripting-api or pipeline-service-client declares ParameterDefault at all - the type this entry adds was never published - and no published dump carries the seven-argument shape either, the shape having been introduced by the unpublished commit ff3191101ae032c2c6180a643bbf960aae3db4bc and disappearing at the SHA this entry names. The published ParameterSpec of the 28 tags of the versions 0.96.0 through 0.109.0 (14 versions and their candidates) carries the FOUR-argument shape with defaultValue: String, copy(String,String,String,List), which is the shape the entry for 1351b8d226d2adf50c5fd3359d8ea515e90bb01a already approves, and the 114 earlier tags that publish a dump carry the three-argument shape. THIS ENTRY THEREFORE NAMES NO PUBLISHED VERSION AND APPROVES NO REMOVAL: no consumer of any published version compiled against a surface this change withdraws, and the approval of the four-argument shape against the versions 0.96.0 through 0.109.0 belongs to the entry for 1351b8d226d2adf50c5fd3359d8ea515e90bb01a. ParameterConditionTest in the tree of the SHA pins the round trip of every shape of the expression and the text that names two conditions that differ apart."
     },
     {
       "module": "pipeline-scripting-api",

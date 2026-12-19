@@ -766,15 +766,23 @@ class ParametersScope {
     /**
      * The obligation of the parameter [name] holds ONLY while the condition holds.
      *
-     * The obligation of a parameter is the conjunction of its own and its conditional one: a
-     * parameter that is not required is never required, and a required parameter with a
-     * conditional obligation is required exactly while the condition holds. An obligation that
-     * does not hold is not a refusal: the parameter stays part of the run and keeps whatever
-     * value it was given.
+     * The obligation of a parameter is the conjunction of THREE things: the parameter is part
+     * of the run, the declaration says it is required, and this conditional obligation holds.
+     * A parameter that is not required is never required, and a required parameter with a
+     * conditional obligation is required exactly while the condition holds.
+     *
+     * The first conjunct is the one that decides what an obligation that does not hold
+     * means. While the parameter is part of the run, an obligation that does not hold is not
+     * a refusal: the parameter stays part of the run and keeps whatever value it was given.
+     * But a parameter that declares an activity condition with [activeIf] and whose activity
+     * does not hold is INACTIVE: it is not part of this run at all, its obligation is
+     * suspended, it carries no value, it is not among the effective values and it is not
+     * exported.
      *
      * @param name the name of the parameter, as the declaration spells it
      * @param condition the condition that says when the obligation holds
      * @throws IllegalArgumentException when the declaration does not declare [name]
+     * @see activeIf
      */
     fun requiredIf(name: String, condition: ParameterConditionScope.() -> ParameterCondition) {
         val index = indexOf(name)

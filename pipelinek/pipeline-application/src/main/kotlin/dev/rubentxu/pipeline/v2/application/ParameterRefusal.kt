@@ -5,19 +5,36 @@ import dev.rubentxu.pipeline.v2.dsl.RunInputsRefusal
 import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironmentOutcome
 
 /**
- * The refusal of the parameters of a run, said ONCE, in the words the operator reads.
+ * The refusals of an invocation, said ONCE, in the words the operator reads.
  *
  * ## What this is
  *
- * The ONE place where a refusal of the parameters of a run becomes a sentence: what the
- * refusal is ABOUT, the WORD of the rule that broke, and the sentence that says which rule
- * it was.
+ * The ONE place where a refusal of an invocation becomes a sentence: what the refusal is
+ * ABOUT, the WORD of the rule that broke, and the sentence that says which rule it was.
  *
- * Three routes refuse the parameters of a run, and they refuse for different reasons: the
- * check of the delivered values against the DECLARATION of the pipeline, the export of the
- * effective values to the ENVIRONMENT of the steps, and the reading of the SNAPSHOT that
- * carries the values. All of them go through here, so they cannot answer the same question
- * with two different sentences.
+ * SEVEN routes refuse here, and they refuse for different reasons: the check of the
+ * delivered values against the DECLARATION of the pipeline, the export of the effective
+ * values to the ENVIRONMENT of the steps, the resolution of the OPTIONS of a parameter, the
+ * arrival of the values from two places at once, the reading of the SNAPSHOT that carries
+ * the values, the answer of the INTERACTIVE session that could not answer for them, and the
+ * DESCRIPTION of the parameters of the script. All of them go through here, so they cannot
+ * answer the same question with two different sentences.
+ *
+ * ## Which of them NAME a parameter
+ *
+ * Three of the seven name the parameter the refusal is about: the declaration —when the
+ * refusal it carries names one— the export and the options. The other four —the two places,
+ * the snapshot, the interactive session and the description of the script— name none: their
+ * subject is the run or the snapshot that carries it, and never the name of a parameter they
+ * are not refusing.
+ *
+ * ## Why the routes that NAME a parameter say the same thing
+ *
+ * Because a refusal that names a parameter is read as a sentence ABOUT that parameter, and
+ * two sentences about the same kind of thing that say it in two ways leave the reader
+ * guessing which one is the rule. The routes that name a parameter build the same subject —
+ * the parameter and its name— and the same verb, and the sentence around them is the one
+ * every refusal is built from.
  *
  * ## Why the refusal is PRINTED here
  *

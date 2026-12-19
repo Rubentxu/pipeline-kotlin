@@ -39,6 +39,10 @@ class ResolvedOptions private constructor(
     /** The names of the parameters whose options are in effect. */
     val parameters: Set<String> get() = byParameter.keys
 
+    /**
+     * The ways the options in effect are built: the ones that carry no parameter at all and
+     * the ones that carry the options of a run.
+     */
     companion object {
 
         /** The options in effect for no parameter at all. */

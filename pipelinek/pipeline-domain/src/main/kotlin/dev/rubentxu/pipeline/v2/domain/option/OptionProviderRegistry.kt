@@ -32,6 +32,10 @@ class OptionProviderRegistry private constructor(
     /** The ids this registry authorizes. */
     val authorizedIds: Set<String> get() = providers.keys
 
+    /**
+     * The ways the registry is built: the one that authorizes no provider at all and the
+     * one that authorizes the providers it is given.
+     */
     companion object {
 
         /** The registry that authorizes no provider at all. */

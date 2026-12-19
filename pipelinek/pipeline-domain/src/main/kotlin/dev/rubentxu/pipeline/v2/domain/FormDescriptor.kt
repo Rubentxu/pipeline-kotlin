@@ -24,8 +24,8 @@ import kotlinx.serialization.Serializable
  * pages, no groups and no fields presents NO field: an empty form is a form that shows
  * nothing, and it is not an error. A form may also present a SUBSET of the declared
  * parameters: the fields it declares are the ones it presents, and a parameter it does not
- * mention keeps being governed by the descriptor of the values, never by the form. Neither of
- * them is a wizard: a page is a group of fields a consumer MAY show one at a time, and a
+ * mention keeps being governed by the descriptor of the values, never by the form. None of
+ * these is a wizard: a page is a group of fields a consumer MAY show one at a time, and a
  * consumer that shows them all at once is showing the same descriptor.
  */
 @Serializable

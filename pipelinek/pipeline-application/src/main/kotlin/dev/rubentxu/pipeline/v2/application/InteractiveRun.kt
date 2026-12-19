@@ -24,9 +24,9 @@ import java.nio.file.Path
  * form**: the one the session reads the name, the explanation and the accepted texts of a
  * parameter from, and therefore the one the session asks without a label.
  *
- * It is the SAME document the service publishes for the same script: the answer to
- * `describe-parameters` is the descriptor of the contract the service admitted, built the
- * same way, and a form is not part of that contract.
+ * It is the SAME document the service publishes for the same script: the DESCRIPTOR IN
+ * THE ANSWER to `describe-parameters` is the descriptor of the contract the service
+ * admitted, built the same way, and a form is not part of that contract.
  *
  * The ONE document that carries the form is the one `validate --describe-parameters` prints:
  * a validation compiles the script, so it knows the form the pipeline declares, and it is

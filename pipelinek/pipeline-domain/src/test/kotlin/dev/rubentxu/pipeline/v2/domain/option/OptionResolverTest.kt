@@ -103,6 +103,46 @@ class OptionResolverTest {
     }
 
     @Test
+    fun `a provider nobody registered is refused before the dependencies are read`() {
+        val provider = RecordingProvider("other-provider", OptionAnswer.Offered(listOf("main")))
+        val registry = OptionProviderRegistry.of(provider)
+
+        val resolution = OptionResolver.resolveAll(
+            declaration(source()),
+            mapOf("branch" to "main"),
+            registry,
+        )
+
+        val refused = assertInstanceOf(OptionResolution.Refused::class.java, resolution)
+        assertEquals(
+            "the-option-provider-is-not-authorized",
+            refused.refusal.reason,
+            "the dependency was read before the provider was looked up",
+        )
+        assertEquals(0, provider.questions, "the provider was asked and it is not authorized")
+    }
+
+    @Test
+    fun `a provider nobody registered is refused even when the run carries no value for it`() {
+        val provider = RecordingProvider("other-provider", OptionAnswer.Offered(listOf("main")))
+        val registry = OptionProviderRegistry.of(provider)
+
+        val resolution = OptionResolver.resolveAll(
+            declaration(source()),
+            mapOf("repo" to "acme/app"),
+            registry,
+        )
+
+        val refused = assertInstanceOf(OptionResolution.Refused::class.java, resolution)
+        assertEquals(
+            "the-option-provider-is-not-authorized",
+            refused.refusal.reason,
+            "the authorization depends on the values the run carries",
+        )
+        assertEquals(0, provider.questions, "the provider was asked and it is not authorized")
+    }
+
+    @Test
     fun `the provider is asked with the typed values of the dependencies`() {
         val provider = RecordingProvider("git-repository", OptionAnswer.Offered(listOf("main")))
         val registry = OptionProviderRegistry.of(provider)

@@ -107,6 +107,27 @@ class OptionParameterRefusalTest {
         )
     }
 
+    @Test
+    fun `a provider nobody registered is refused even when the run carries no value for it`() {
+        val declaration = listOf(
+            ParameterSpec(
+                name = "branch",
+                type = RunInputs.TYPE_DYNAMIC,
+                required = false,
+                options = ParameterOptionSource(providerId = "git-repository"),
+            ),
+        )
+
+        val refusal = capture {
+            RunParameters.of(emptyMap(), declaration, OptionProviderRegistry.EMPTY)
+        }
+
+        assertTrue(
+            refusal.stderr.contains("the-option-provider-is-not-authorized"),
+            "the refusal did not name the rule",
+        )
+    }
+
     /**
      * The refusal the call raised, and what the operator read while it was raised.
      */

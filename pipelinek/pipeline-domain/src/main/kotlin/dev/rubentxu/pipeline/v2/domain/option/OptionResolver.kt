@@ -40,17 +40,17 @@ object OptionResolver {
      * one the declaration carries by default — because that is the value the question is
      * about.
      *
-     * ## The order of the two refusals that need no question
+     * ## The order of the checks
      *
      * The AUTHORIZATION is asked FIRST, because it is a fact about the DECLARATION and not
      * about the run: a provider nobody registered is refused the same way whatever values
      * the run carries, and the provider is not asked either way.
      *
-     * ## What is not resolved
+     * ## What is not asked about
      *
-     * A parameter the run carries no value for is not resolved. The judge skips it too,
-     * and a provider that refused about a parameter this run does not carry must not
-     * refuse the run.
+     * A parameter the run carries no value for is not ASKED about, once its provider is
+     * known to be authorized. The judge skips it too, and a provider that refused about a
+     * parameter this run does not carry must not refuse the run.
      *
      * Every failure is a refusal and never an exception: an id nobody registered, a
      * dependency the run carries no value for, an answer that breaks a limit and a provider
@@ -65,11 +65,11 @@ object OptionResolver {
         val resolved = ArrayList<ResolvedParameterOptions>()
         for (spec in declaration) {
             val source = spec.options ?: continue
-            if (!values.containsKey(spec.name)) continue
             val provider = registry.providerOf(source.providerId)
                 ?: return OptionResolution.Refused(
                     OptionRefusal.TheProviderIsNotAuthorized(spec.name, source.providerId),
                 )
+            if (!values.containsKey(spec.name)) continue
             val dependencies = ArrayList<OptionDependencyValue>()
             for (dependency in source.dependencies) {
                 val value = values[dependency.parameter]

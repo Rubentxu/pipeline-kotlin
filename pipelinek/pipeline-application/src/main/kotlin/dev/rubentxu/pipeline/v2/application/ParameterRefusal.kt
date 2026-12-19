@@ -8,13 +8,15 @@ import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironmentOutcome
  *
  * ## What this is
  *
- * The ONE place where a refusal of the parameters of a run becomes a sentence: the NAME of the
- * parameter, the WORD of the rule that broke, and the sentence that says which rule it was.
+ * The ONE place where a refusal of the parameters of a run becomes a sentence: what the
+ * refusal is ABOUT, the WORD of the rule that broke, and the sentence that says which rule
+ * it was.
  *
- * Two routes refuse the parameters of a run, and they refuse for different reasons: the check
- * of the delivered values against the DECLARATION of the pipeline, and the export of the
- * effective values to the ENVIRONMENT of the steps. Both go through here, so the two cannot
- * answer the same question with two different sentences.
+ * Three routes refuse the parameters of a run, and they refuse for different reasons: the
+ * check of the delivered values against the DECLARATION of the pipeline, the export of the
+ * effective values to the ENVIRONMENT of the steps, and the reading of the SNAPSHOT that
+ * carries the values. All of them go through here, so they cannot answer the same question
+ * with two different sentences.
  *
  * ## Why the refusal is PRINTED here
  *
@@ -24,9 +26,11 @@ import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironmentOutcome
  *
  * ## What the sentence does NOT carry
  *
- * The VALUE the caller delivered. The value is the caller's own text, and a refusal that echoed
- * it would publish it to whoever reads the refusal. The NAME of the parameter and the WORD of
- * the rule are what the operator needs to fix the request.
+ * The VALUE the caller delivered, and the CONTENT of the snapshot that carries it: neither
+ * the values the snapshot delivers nor the schema it speaks. The value is the caller's own
+ * text, and a refusal that echoed it would publish it to whoever reads the refusal. The NAME
+ * of the parameter, the WORD of the rule and the FILE the operator has to fix are what the
+ * operator needs.
  */
 internal object ParameterRefusal {
 
@@ -36,12 +40,14 @@ internal object ParameterRefusal {
      * The [RunInputsRefusal] is the TYPED answer of the authority that checked the values, and
      * its [RunInputsRefusal.reason] is the WORD of the rule that broke.
      */
-    fun againstDeclaration(refusal: RunInputsRefusal): Nothing =
-        refuse(
-            parameter = refusal.parameterName(),
+    fun againstDeclaration(refusal: RunInputsRefusal): Nothing {
+        val name = refusal.parameterName()
+        return refuse(
+            head = if (name == null) HEAD_OF_THE_PARAMETERS else "the parameter '$name' is",
             reason = refusal.reason,
             detail = refusal.detail,
         )
+    }
 
     /**
      * The refusal of the export of a parameter to the ENVIRONMENT of the steps.
@@ -52,7 +58,7 @@ internal object ParameterRefusal {
      */
     fun againstEnvironment(refusal: ParameterEnvironmentOutcome.Refused): Nothing =
         refuse(
-            parameter = refusal.parameter,
+            head = "the parameter '${refusal.parameter}' is",
             reason = refusal.reason,
             detail = refusal.detail,
         )
@@ -67,28 +73,52 @@ internal object ParameterRefusal {
      */
     fun fromTwoPlaces(): Nothing =
         refuse(
-            parameter = null,
+            head = HEAD_OF_THE_PARAMETERS,
             reason = "the-parameters-were-given-twice",
             detail = "a snapshot and an option both carry parameters, and the values of a run " +
                 "come from one place",
         )
 
     /**
+     * The refusal of the SNAPSHOT that carries the parameters of a run.
+     *
+     * The snapshot is read before the run starts, and a snapshot this build cannot read
+     * refuses the run: the word of the rule and the file the operator has to fix are what the
+     * operator reads, and the content of the snapshot is not among them.
+     */
+    fun againstSnapshot(refusal: RunInputsSnapshotRefusal): Nothing =
+        refuse(
+            head = HEAD_OF_THE_SNAPSHOT,
+            reason = refusal.reason,
+            detail = refusal.detail,
+        )
+
+    /**
      * The sentence the operator reads, and the exit the refusal means.
      *
+     * The head is what the refusal is ABOUT —the parameter it names, the parameters of the
+     * run, or the snapshot of the parameters— and it carries the verb that agrees with it.
      * The exit is the case of the taxonomy that owns a request the product did not understand,
-     * and the sentence carries the name of the parameter and the word of the rule: the two facts
-     * the operator needs to fix the request, and neither of them is the value.
+     * and the sentence carries the word of the rule and the detail that says which rule it was:
+     * the facts the operator needs to fix the request, and none of them is a value.
      */
-    private fun refuse(parameter: String?, reason: String, detail: String): Nothing {
-        val message = if (parameter == null) {
-            "the parameters of the run are refused: $reason ($detail)"
-        } else {
-            "the parameter '$parameter' is refused: $reason ($detail)"
-        }
+    private fun refuse(head: String, reason: String, detail: String): Nothing {
+        val message = "$head refused: $reason ($detail)"
         System.err.println("Error: $message")
         throw CommandRefused(CliExit.InvalidArgument(message = message))
     }
+
+    /**
+     * The head of the sentence of a refusal about the parameters of the run as a whole.
+     *
+     * The verb belongs to the head because the head is the subject of the sentence and the
+     * subject decides the verb: the parameters of a run are refused, a parameter is refused,
+     * and the snapshot of the parameters is refused.
+     */
+    private const val HEAD_OF_THE_PARAMETERS: String = "the parameters of the run are"
+
+    /** The head of the sentence of a refusal about the snapshot that carries the parameters. */
+    private const val HEAD_OF_THE_SNAPSHOT: String = "the snapshot of the parameters is"
 
     /**
      * The NAME of the parameter the refusal names, or null when it names none.

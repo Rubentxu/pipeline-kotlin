@@ -281,7 +281,7 @@ class ParameterRefusalTest {
     }
 
     @Test
-    fun `the three routes that refuse the parameters answer with the same form and the same exit`(
+    fun `the four routes that refuse the parameters answer with the same form and the same exit`(
         @TempDir root: Path,
     ) {
         val declaration = listOf(ParameterSpec(name = "target", type = RunInputs.TYPE_STRING, required = false))
@@ -303,10 +303,16 @@ class ParameterRefusalTest {
             )
         }
 
+        val absent = root.resolve("absent.json")
+        val unreadable = capture {
+            RunInputsReader.read(absent.toString())
+        }
+
         val routes = listOf(
             "the declaration route" to checked,
             "the export route" to exportedRefusal,
             "the two-places route" to twice,
+            "the snapshot route" to unreadable,
         )
         for ((route, refusal) in routes) {
             assertInstanceOf(
@@ -918,8 +924,8 @@ class ParameterRefusalTest {
          * routes share; the subject and the words are what each route fills in.
          */
         private val SENTENCE: Regex = Regex(
-            "^the (parameter '[^']+'|parameters of the run) (is|are) refused: " +
-                "([a-z0-9-]+) \\((.+)\\)$",
+            "^the (parameter '[^']+'|parameters of the run|snapshot of the parameters) " +
+                "(is|are) refused: ([a-z0-9-]+) \\((.+)\\)$",
         )
     }
 }

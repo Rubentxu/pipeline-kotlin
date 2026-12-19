@@ -8,11 +8,14 @@ import dev.rubentxu.pipeline.v2.domain.durable.OutputChunk
 import dev.rubentxu.pipeline.v2.domain.durable.TaskExecutionRequest
 import dev.rubentxu.pipeline.v2.domain.durable.TaskSpec
 import dev.rubentxu.pipeline.v2.domain.durable.TaskStream
+import dev.rubentxu.pipeline.v2.domain.step.RunParameterValues
 import dev.rubentxu.pipeline.v2.events.DomainEvent
 import dev.rubentxu.pipeline.v2.events.StageStarted
 import dev.rubentxu.pipeline.v2.events.durable.EventStoreAdmission
 import dev.rubentxu.pipeline.v2.events.durable.EventStorePurpose
 import dev.rubentxu.pipeline.v2.events.durable.admitEventStore
+import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironment
+import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironmentOutcome
 import dev.rubentxu.pipeline.v2.sdk.runtime.durable.task.ProcessDurableTaskRuntime
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -20,6 +23,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -55,9 +59,10 @@ import java.util.concurrent.TimeUnit
  *
  * ## What this does not freeze
  *
- * How long a child takes, and the wording around the values: the facts are the words the body
- * and the step printed, the stage the resumed invocation announced, and the refusal naming the
- * parameter the environment cannot carry.
+ * How long a child takes, and the wording around the values and around a refusal: the facts
+ * are the words the body and the step printed, the stage the resumed invocation announced,
+ * and the refusal naming the parameter the environment cannot carry together with the word of
+ * the rule that refused it.
  */
 @Timeout(value = 600, unit = TimeUnit.SECONDS)
 class DeclaredParameterEnvironmentIntegrationTest {
@@ -204,7 +209,7 @@ class DeclaredParameterEnvironmentIntegrationTest {
 
     @Test
     fun `a declared parameter the environment cannot carry is refused by name`() {
-        val script = writeScript(scriptWithParameter("PATH", "/the/author/value"))
+        val script = writeScript(scriptWithParameter(PATH_ANCHOR, AUTHOR_VALUE))
 
         val finished = runCli(
             listOf("run", "--workspace", workspace.toString(), script.toString()),
@@ -217,17 +222,40 @@ class DeclaredParameterEnvironmentIntegrationTest {
                 finished.output,
         )
         assertTrue(
-            finished.output.contains("PATH"),
+            finished.output.contains(PATH_ANCHOR),
             "the refusal does not name the parameter it refuses: ${finished.output}",
         )
         assertTrue(
-            finished.output.contains("cannot be exported"),
+            finished.output.contains(ruleOfTheExport()),
             "the refusal is not the export's own: ${finished.output}",
         )
         assertFalse(
-            finished.output.contains("/the/author/value"),
+            finished.output.contains(AUTHOR_VALUE),
             "the refusal repeated the value of the parameter: ${finished.output}",
         )
+    }
+
+    /**
+     * The WORD of the rule that refuses the export of [PATH_ANCHOR], read from the authority
+     * that refuses it.
+     *
+     * The refusal the CLI prints is a sentence AROUND the word the authority declared, and
+     * the sentence changes whenever the wording changes; the word is the rule itself, and
+     * the rule is what the refusal has to carry. The row therefore asks for the word and
+     * not for the sentence around it, and it reads the word from the authority on every run:
+     * neither a rewording nor a rename of the rule turns the row red, while a refusal that
+     * comes from anywhere else does.
+     */
+    private fun ruleOfTheExport(): String {
+        val outcome = ParameterEnvironment.export(
+            RunParameterValues.of(mapOf(PATH_ANCHOR to AUTHOR_VALUE)),
+        )
+        val refusal = assertInstanceOf(
+            ParameterEnvironmentOutcome.Refused::class.java,
+            outcome,
+            "the environment carried a parameter the launcher owns: there is no rule to ask for",
+        )
+        return refusal.reason
     }
 
     /** Writes a script that declares one string parameter and prints both views of its value. */
@@ -346,5 +374,11 @@ class DeclaredParameterEnvironmentIntegrationTest {
 
         /** How long one CLI child may take: it compiles the script and runs it. */
         const val CLI_DEADLINE_SECONDS: Long = 240
+
+        /** The name of the parameter the launcher owns: the environment cannot carry it. */
+        const val PATH_ANCHOR: String = "PATH"
+
+        /** The value the declaration of that parameter carries. */
+        const val AUTHOR_VALUE: String = "/the/author/value"
     }
 }

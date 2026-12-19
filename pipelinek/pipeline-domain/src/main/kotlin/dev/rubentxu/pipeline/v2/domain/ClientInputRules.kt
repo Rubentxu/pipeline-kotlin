@@ -59,4 +59,22 @@ object ClientInputRules {
         "PIPELINEK_",
         "DURABLE_SH_",
     )
+
+    /**
+     * Whether [name] begins with one of the product's own prefixes.
+     *
+     * The rule reads the prefixes HERE, next to the list they are declared in: a name the
+     * product owns is refused wherever that list is read, and the checkers of the channel
+     * cannot disagree about WHICH names are reserved.
+     *
+     * A loop and not `any { }`: the rule is about EVERY prefix, and `any { }` is a
+     * function the compiler inlines into the caller, so the branch it introduces is not a
+     * line of the file that asks.
+     */
+    fun isReserved(name: String): Boolean {
+        for (prefix in RESERVED_PREFIXES) {
+            if (name.startsWith(prefix)) return true
+        }
+        return false
+    }
 }

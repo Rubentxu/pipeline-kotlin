@@ -64,6 +64,7 @@ internal object FormRules {
     fun impliedWidget(type: String): FormWidget? = when (type) {
         RunInputs.TYPE_BOOLEAN -> FormWidget.TOGGLE
         RunInputs.TYPE_CHOICE -> FormWidget.SELECT
+        RunInputs.TYPE_DYNAMIC -> FormWidget.SELECT
         RunInputs.TYPE_STRING -> FormWidget.TEXT
         else -> null
     }
@@ -78,6 +79,7 @@ internal object FormRules {
     private fun honours(type: String, widget: FormWidget): Boolean = when (type) {
         RunInputs.TYPE_BOOLEAN -> widget == FormWidget.TOGGLE
         RunInputs.TYPE_CHOICE -> widget == FormWidget.SELECT
+        RunInputs.TYPE_DYNAMIC -> widget == FormWidget.SELECT
         RunInputs.TYPE_STRING -> widget == FormWidget.TEXT || widget == FormWidget.TEXTAREA
         else -> false
     }

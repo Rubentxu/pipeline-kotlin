@@ -224,6 +224,7 @@ data class ParameterSpec(
     val constraints: ParameterConstraints = ParameterConstraints.NONE,
     val activeIf: ParameterCondition? = null,
     val requiredIf: ParameterCondition? = null,
+    val options: ParameterOptionSource? = null,
 ) {
     init {
         require(name.isNotBlank()) { "ParameterSpec.name must not be blank" }

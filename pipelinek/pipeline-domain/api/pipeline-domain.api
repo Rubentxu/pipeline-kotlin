@@ -235,6 +235,7 @@ public final class dev/rubentxu/pipeline/v2/domain/ClientInputRules {
 	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ClientInputRules;
 	public final fun getNAME_PATTERN ()Lkotlin/text/Regex;
 	public final fun getRESERVED_PREFIXES ()Ljava/util/List;
+	public final fun isReserved (Ljava/lang/String;)Z
 }
 
 public abstract interface class dev/rubentxu/pipeline/v2/domain/CompileResult {
@@ -1528,6 +1529,35 @@ public final class dev/rubentxu/pipeline/v2/domain/OperationId$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public final class dev/rubentxu/pipeline/v2/domain/OptionDependency {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/OptionDependency$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/OptionDependency;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/OptionDependency;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/OptionDependency;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getParameter ()Ljava/lang/String;
+	public final fun getType ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/OptionDependency$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/OptionDependency$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/OptionDependency;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/OptionDependency;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/OptionDependency$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class dev/rubentxu/pipeline/v2/domain/OptionSpec {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/OptionSpec$Companion;
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
@@ -1961,11 +1991,43 @@ public final class dev/rubentxu/pipeline/v2/domain/ParameterOperator$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOptionSource {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDependencies ()Ljava/util/List;
+	public final fun getProviderId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterOptionSource$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOptionSource$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class dev/rubentxu/pipeline/v2/domain/ParameterSpec {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterSpec$Companion;
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;
 	public final fun component4 ()Ljava/util/List;
@@ -1974,8 +2036,8 @@ public final class dev/rubentxu/pipeline/v2/domain/ParameterSpec {
 	public final fun component7 ()Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;
 	public final fun component8 ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
 	public final fun component9 ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;
-	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getActiveIf ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
 	public final fun getChoices ()Ljava/util/List;
@@ -1983,6 +2045,7 @@ public final class dev/rubentxu/pipeline/v2/domain/ParameterSpec {
 	public final fun getDefaultValue ()Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;
 	public final fun getDescription ()Ljava/lang/String;
 	public final fun getName ()Ljava/lang/String;
+	public final fun getOptions ()Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;
 	public final fun getRequired ()Z
 	public final fun getRequiredIf ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
 	public final fun getType ()Ljava/lang/String;
@@ -6607,6 +6670,194 @@ public final class dev/rubentxu/pipeline/v2/domain/isolation/TrustIntent : java/
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/isolation/TrustIntent;
 	public static fun values ()[Ldev/rubentxu/pipeline/v2/domain/isolation/TrustIntent;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/domain/option/OptionAnswer {
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionAnswer$Offered : dev/rubentxu/pipeline/v2/domain/option/OptionAnswer {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/option/OptionAnswer$Offered;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/OptionAnswer$Offered;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/OptionAnswer$Offered;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValues ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionAnswer$Refused : dev/rubentxu/pipeline/v2/domain/option/OptionAnswer {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;)Ldev/rubentxu/pipeline/v2/domain/option/OptionAnswer$Refused;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/OptionAnswer$Refused;Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/OptionAnswer$Refused;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRefusal ()Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionDependencyValue {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/option/OptionDependencyValue;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/OptionDependencyValue;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/OptionDependencyValue;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getParameter ()Ljava/lang/String;
+	public final fun getType ()Ljava/lang/String;
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/domain/option/OptionProvider {
+	public abstract fun getProviderId ()Ljava/lang/String;
+	public abstract fun options (Ljava/lang/String;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/option/OptionAnswer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionProviderRegistry {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/option/OptionProviderRegistry$Companion;
+	public synthetic fun <init> (Ljava/util/Map;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getAuthorizedIds ()Ljava/util/Set;
+	public final fun providerOf (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/option/OptionProvider;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionProviderRegistry$Companion {
+	public final fun getEMPTY ()Ldev/rubentxu/pipeline/v2/domain/option/OptionProviderRegistry;
+	public final fun of ([Ldev/rubentxu/pipeline/v2/domain/option/OptionProvider;)Ldev/rubentxu/pipeline/v2/domain/option/OptionProviderRegistry;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/domain/option/OptionRefusal {
+	public abstract fun getDetail ()Ljava/lang/String;
+	public abstract fun getParameter ()Ljava/lang/String;
+	public abstract fun getReason ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheDependencyIsMissing : dev/rubentxu/pipeline/v2/domain/option/OptionRefusal {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheDependencyIsMissing;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheDependencyIsMissing;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheDependencyIsMissing;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDependency ()Ljava/lang/String;
+	public fun getDetail ()Ljava/lang/String;
+	public fun getParameter ()Ljava/lang/String;
+	public fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheOptionsAreNotBounded : dev/rubentxu/pipeline/v2/domain/option/OptionRefusal {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheOptionsAreNotBounded;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheOptionsAreNotBounded;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheOptionsAreNotBounded;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getDetail ()Ljava/lang/String;
+	public final fun getLimit ()Ljava/lang/String;
+	public fun getParameter ()Ljava/lang/String;
+	public final fun getProviderId ()Ljava/lang/String;
+	public fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheProviderIsNotAuthorized : dev/rubentxu/pipeline/v2/domain/option/OptionRefusal {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheProviderIsNotAuthorized;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheProviderIsNotAuthorized;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheProviderIsNotAuthorized;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getDetail ()Ljava/lang/String;
+	public fun getParameter ()Ljava/lang/String;
+	public final fun getProviderId ()Ljava/lang/String;
+	public fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheProviderRefused : dev/rubentxu/pipeline/v2/domain/option/OptionRefusal {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheProviderRefused;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheProviderRefused;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheProviderRefused;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getDetail ()Ljava/lang/String;
+	public fun getParameter ()Ljava/lang/String;
+	public final fun getProviderId ()Ljava/lang/String;
+	public fun getReason ()Ljava/lang/String;
+	public final fun getWhy ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/domain/option/OptionResolution {
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionResolution$Available : dev/rubentxu/pipeline/v2/domain/option/OptionResolution {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/option/ResolvedOptions;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/option/ResolvedOptions;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/option/ResolvedOptions;)Ldev/rubentxu/pipeline/v2/domain/option/OptionResolution$Available;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/OptionResolution$Available;Ldev/rubentxu/pipeline/v2/domain/option/ResolvedOptions;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/OptionResolution$Available;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getOptions ()Ldev/rubentxu/pipeline/v2/domain/option/ResolvedOptions;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionResolution$Refused : dev/rubentxu/pipeline/v2/domain/option/OptionResolution {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;)Ldev/rubentxu/pipeline/v2/domain/option/OptionResolution$Refused;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/OptionResolution$Refused;Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/OptionResolution$Refused;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRefusal ()Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionResolver {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/option/OptionResolver;
+	public static final field MAX_OPTIONS I
+	public static final field MAX_VALUE_LENGTH I
+	public final fun resolveAll (Ljava/util/List;Ljava/util/Map;Ldev/rubentxu/pipeline/v2/domain/option/OptionProviderRegistry;)Ldev/rubentxu/pipeline/v2/domain/option/OptionResolution;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/ResolvedOptions {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/option/ResolvedOptions$Companion;
+	public synthetic fun <init> (Ljava/util/Map;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getParameters ()Ljava/util/Set;
+	public final fun of (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/option/ResolvedParameterOptions;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/ResolvedOptions$Companion {
+	public final fun getEMPTY ()Ldev/rubentxu/pipeline/v2/domain/option/ResolvedOptions;
+	public final fun of (Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/option/ResolvedOptions;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/ResolvedParameterOptions {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/option/ResolvedParameterOptions;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/ResolvedParameterOptions;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/ResolvedParameterOptions;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDependencies ()Ljava/util/List;
+	public final fun getParameter ()Ljava/lang/String;
+	public final fun getProviderId ()Ljava/lang/String;
+	public final fun getValues ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class dev/rubentxu/pipeline/v2/domain/post/PostCondition : java/lang/Enum {

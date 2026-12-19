@@ -2,7 +2,12 @@ package dev.rubentxu.pipeline.v2.application
 
 import dev.rubentxu.pipeline.v2.domain.CompiledPipeline
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
+import dev.rubentxu.pipeline.v2.domain.option.OptionProviderRegistry
+import dev.rubentxu.pipeline.v2.domain.option.OptionResolution
+import dev.rubentxu.pipeline.v2.domain.option.OptionResolver
+import dev.rubentxu.pipeline.v2.domain.option.ResolvedOptions
 import dev.rubentxu.pipeline.v2.domain.step.RunParameterValues
+import dev.rubentxu.pipeline.v2.dsl.OptionParameters
 import dev.rubentxu.pipeline.v2.dsl.RunInputs
 import dev.rubentxu.pipeline.v2.dsl.RunInputsOutcome
 import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironment
@@ -86,10 +91,53 @@ internal object RunParameters {
      * [CommandRefused] that the branch owning the run turns into its exit code.
      */
     fun of(delivered: Map<String, String>, declaration: List<ParameterSpec>): RunInputs =
-        when (val outcome = RunInputs.of(declaration, delivered)) {
+        of(delivered, declaration, OptionProviderRegistry.EMPTY)
+
+    /**
+     * The parameters of the run whose values were already read as [delivered], checked
+     * against the options the [registry] may resolve.
+     *
+     * The options are resolved BEFORE the admission and not during it: the admission checks
+     * the values against the options that are in effect, and the options that are in effect
+     * are the ones a provider answered for the values this run carries.
+     */
+    fun of(
+        delivered: Map<String, String>,
+        declaration: List<ParameterSpec>,
+        registry: OptionProviderRegistry,
+    ): RunInputs {
+        val options = resolveOptions(declaration, delivered, registry)
+        return when (val outcome = RunInputs.of(declaration, delivered, options)) {
             is RunInputsOutcome.Accepted -> outcome.inputs
             is RunInputsOutcome.Refused -> ParameterRefusal.againstDeclaration(outcome.refusal)
         }
+    }
+
+    /**
+     * The options in effect for the parameters of [declaration] that take them from a
+     * provider.
+     *
+     * The resolution asks the providers the [registry] authorizes, and it asks them with the
+     * EFFECTIVE values of the run — the value a caller delivered or the one the declaration
+     * carries by default — because that is the value the question is about. A provider that
+     * is not authorized, a provider that refused and an answer that breaks a limit are
+     * refused by name, and the refusal is printed here, where the refusal of the parameters
+     * of a run is printed.
+     */
+    private fun resolveOptions(
+        declaration: List<ParameterSpec>,
+        delivered: Map<String, String>,
+        registry: OptionProviderRegistry,
+    ): ResolvedOptions {
+        RunInputs.declarationRefusal(declaration)?.let { refusal ->
+            ParameterRefusal.againstDeclaration(refusal)
+        }
+        val effective = OptionParameters.effectiveValues(declaration, delivered)
+        return when (val resolution = OptionResolver.resolveAll(declaration, effective, registry)) {
+            is OptionResolution.Available -> resolution.options
+            is OptionResolution.Refused -> ParameterRefusal.againstOptions(resolution.refusal)
+        }
+    }
 
     /**
      * The EFFECTIVE values of the parameters this run was started with.

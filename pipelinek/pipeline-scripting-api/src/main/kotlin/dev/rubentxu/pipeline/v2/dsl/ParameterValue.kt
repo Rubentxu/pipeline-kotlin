@@ -54,7 +54,9 @@ sealed interface ParameterValue {
      * A choice parameter with one of the texts its declaration accepts.
      *
      * The declaration's type is `choice` and the value is one of the texts the declaration
-     * names; a text outside the set never reaches a script.
+     * names; a text outside the set never reaches a script. The type `dynamic` answers this
+     * case too: its set is the one the provider offers, and the run is refused before a
+     * value outside that set reaches a script.
      */
     data class Choice(val value: String) : ParameterValue
 

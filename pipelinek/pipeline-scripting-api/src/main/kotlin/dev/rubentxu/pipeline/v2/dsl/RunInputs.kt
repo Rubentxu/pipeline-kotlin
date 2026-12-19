@@ -3,6 +3,7 @@ package dev.rubentxu.pipeline.v2.dsl
 import dev.rubentxu.pipeline.v2.domain.ClientInputRules
 import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
+import dev.rubentxu.pipeline.v2.domain.option.ResolvedOptions
 
 /**
  * The parameters a run was started with, checked against the declaration of the pipeline.
@@ -95,6 +96,16 @@ class RunInputs private constructor(
         /** The type of a parameter that accepts one of a closed set of texts. */
         const val TYPE_CHOICE: String = "choice"
 
+        /**
+         * The type of a parameter whose accepted set is decided by an authorized provider.
+         *
+         * The word names the SET and not the shape of the declaration: the shape of a
+         * declaration never depends on the values of a run. The texts this parameter accepts
+         * are the ones the provider named in its declaration offers, and the run is refused
+         * when the value it carries is not among them.
+         */
+        const val TYPE_DYNAMIC: String = "dynamic"
+
         /** The inputs that carry nothing: no declaration and no values. */
         val EMPTY: RunInputs = RunInputs(emptyList(), emptyMap())
 
@@ -142,14 +153,35 @@ class RunInputs private constructor(
          *  5. whether every effective value fits the type of its parameter;
          *  6. whether every effective value satisfies the constraints its parameter declares.
          */
-        fun of(declaration: List<ParameterSpec>, raw: Map<String, String>): RunInputsOutcome {
+        fun of(declaration: List<ParameterSpec>, raw: Map<String, String>): RunInputsOutcome =
+            of(declaration, raw, ResolvedOptions.EMPTY)
+
+        /**
+         * The inputs of [declaration] and [raw], checked against the options [options] that
+         * are in effect.
+         *
+         * The [options] are the ones a provider answered for the values this run carries, and
+         * they are what a parameter that takes its texts from a provider is checked against.
+         * A parameter that declares a provider and has no options in effect is REFUSED: a
+         * run whose values are not checked against the set that is in effect is a run whose
+         * set nobody knows.
+         *
+         * The checks are the ones [of] applies, in the same order, and the options are the
+         * LAST thing that is checked: a value that does not fit its type is refused before
+         * anybody asks a provider whether the value is one of the options it offers.
+         */
+        fun of(
+            declaration: List<ParameterSpec>,
+            raw: Map<String, String>,
+            options: ResolvedOptions,
+        ): RunInputsOutcome {
             declarationRefusal(declaration)?.let { return RunInputsOutcome.Refused(it) }
 
             for (name in raw.keys) {
                 if (!NAME_PATTERN.matches(name)) {
                     return RunInputsOutcome.Refused(RunInputsRefusal.TheNameIsNotLegal(name))
                 }
-                if (isReserved(name)) {
+                if (ClientInputRules.isReserved(name)) {
                     return RunInputsOutcome.Refused(RunInputsRefusal.TheNameIsReserved(name))
                 }
             }
@@ -203,6 +235,10 @@ class RunInputs private constructor(
                         ),
                     )
                 }
+            }
+
+            OptionParameters.refusal(declaration, effective, options)?.let {
+                return RunInputsOutcome.Refused(it)
             }
 
             return RunInputsOutcome.Accepted(RunInputs(declaration.toList(), effective))
@@ -270,6 +306,11 @@ class RunInputs private constructor(
                 ParameterValue.Choice(text)
             }
 
+            TYPE_DYNAMIC -> {
+                if (!valueFits(spec, text)) throw valueDoesNotFit(spec)
+                ParameterValue.Choice(text)
+            }
+
             else -> throw IllegalArgumentException(
                 "the parameter '${spec.name}' declares the type '${spec.type}', which this " +
                     "product does not know",
@@ -319,7 +360,7 @@ class RunInputs private constructor(
                 if (!NAME_PATTERN.matches(spec.name)) {
                     return RunInputsRefusal.TheNameIsNotLegal(spec.name)
                 }
-                if (isReserved(spec.name)) {
+                if (ClientInputRules.isReserved(spec.name)) {
                     return RunInputsRefusal.TheNameIsReserved(spec.name)
                 }
                 if (!seen.add(spec.name)) {
@@ -346,6 +387,15 @@ class RunInputs private constructor(
                         }
                     }
 
+                    TYPE_DYNAMIC -> {
+                        if (spec.options == null) {
+                            return RunInputsRefusal.TheDeclarationIsNotLegal(
+                                "the parameter '${spec.name}' is of the type '$TYPE_DYNAMIC' and " +
+                                    "has to declare the provider its options come from",
+                            )
+                        }
+                    }
+
                     else -> {
                         return RunInputsRefusal.TheDeclarationIsNotLegal(
                             "the parameter '${spec.name}' declares the type '${spec.type}', which " +
@@ -353,12 +403,20 @@ class RunInputs private constructor(
                         )
                     }
                 }
+                if (spec.options != null && spec.type != TYPE_DYNAMIC) {
+                    return RunInputsRefusal.TheDeclarationIsNotLegal(
+                        "the parameter '${spec.name}' declares the provider its options come " +
+                            "from and is of the type '${spec.type}', which takes its texts " +
+                            "from its own declaration",
+                    )
+                }
                 ParameterConstraintDeclaration.refusal(spec)?.let { return it }
                 val default = spec.defaultValue
                 if (default != ParameterDefault.Absent) {
                     defaultRefusal(spec, default)?.let { return it }
                 }
             }
+            OptionParameters.sourceRefusal(declaration)?.let { return it }
             return ConditionalParameters.refusal(declaration)
         }
 
@@ -420,13 +478,16 @@ class RunInputs private constructor(
          * A text fits a text. A text fits a boolean when it is `true` or `false`, and the
          * spelling is EXACT: a value that said `True` would be a text the caller can read but
          * the type cannot hold, and the run would have to guess which one the caller meant.
-         * A text fits a closed set when it is one of the texts of the set.
+         * A text fits a closed set when it is one of the texts of the set. A text fits a
+         * parameter whose set is decided by a provider, and whether it is one of the offered
+         * texts is checked against the options in effect.
          */
         private fun valueFits(spec: ParameterSpec, value: String): Boolean =
             when (spec.type) {
                 TYPE_STRING -> true
                 TYPE_BOOLEAN -> value == "true" || value == "false"
                 TYPE_CHOICE -> value in spec.choices
+                TYPE_DYNAMIC -> true
                 else -> false
             }
 
@@ -448,25 +509,12 @@ class RunInputs private constructor(
                 is ParameterDefault.Text -> when (spec.type) {
                     TYPE_STRING -> true
                     TYPE_CHOICE -> default.value in spec.choices
+                    TYPE_DYNAMIC -> true
                     else -> false
                 }
 
                 is ParameterDefault.Flag -> spec.type == TYPE_BOOLEAN
             }
-
-        /**
-         * Whether [name] begins with one of the product's own prefixes.
-         *
-         * A loop and not `any { }`: the rule is about EVERY prefix, and `any { }` is a
-         * function the compiler inlines into the caller, so the branch it introduces is not a
-         * line of this file.
-         */
-        private fun isReserved(name: String): Boolean {
-            for (prefix in RESERVED_PREFIXES) {
-                if (name.startsWith(prefix)) return true
-            }
-            return false
-        }
 
         /**
          * The canonical text of a [declaration] and the [values] delivered against it, the one
@@ -813,5 +861,39 @@ sealed interface RunInputsRefusal {
         override val reason: String = "the-parameter-value-breaks-a-constraint"
         override val detail: String =
             "the value of the parameter '$parameter' breaks the constraint '$constraint': expected $expected"
+    }
+
+    /**
+     * A parameter takes its texts from a provider and no options in effect answer it.
+     *
+     * The options of a parameter that declares a provider are the ones a provider answered
+     * for the values this run carries, and a run whose values are not checked against the
+     * options in effect is a run whose set nobody knows. The [why] names which case it was:
+     * that no options answer the declaration, that they were resolved by another provider,
+     * or that they were resolved for other values of a dependency.
+     */
+    data class TheOptionsWereNotResolved(
+        val parameter: String,
+        val why: String,
+    ) : RunInputsRefusal {
+        override val reason: String = "the-options-were-not-resolved"
+        override val detail: String =
+            "the parameter '$parameter' takes its texts from an option provider, and the " +
+                "options in effect do not answer it: $why"
+    }
+
+    /**
+     * The value of a parameter is not one of the options in effect.
+     *
+     * The options in effect are the ones the provider offers NOW, and a value outside them
+     * is an option that went stale: it was offered before and is not offered any more, or it
+     * was never offered at all. The value itself is not echoed, so the refusal cannot
+     * publish what the caller delivered.
+     */
+    data class TheOptionIsStale(val parameter: String) : RunInputsRefusal {
+        override val reason: String = "the-option-is-stale"
+        override val detail: String =
+            "the value of the parameter '$parameter' is not one of the options in effect, so " +
+                "the option it names is stale"
     }
 }

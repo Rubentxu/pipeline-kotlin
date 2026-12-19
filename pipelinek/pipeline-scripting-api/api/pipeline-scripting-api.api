@@ -96,6 +96,17 @@ public final class dev/rubentxu/pipeline/v2/dsl/JUnitPublicationPayload {
 	public final fun getSTEP_KEY-GfyuE-w ()Ljava/lang/String;
 }
 
+public final class dev/rubentxu/pipeline/v2/dsl/OptionDependenciesScope {
+	public fun <init> ()V
+	public final fun build ()Ljava/util/List;
+	public final fun dependsOn (Ljava/lang/String;)V
+}
+
+public final class dev/rubentxu/pipeline/v2/dsl/OptionParameters {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/dsl/OptionParameters;
+	public final fun effectiveValues (Ljava/util/List;Ljava/util/Map;)Ljava/util/Map;
+}
+
 public final class dev/rubentxu/pipeline/v2/dsl/OptionsScope {
 	public fun <init> ()V
 	public final fun build ()Ldev/rubentxu/pipeline/v2/dsl/OptionsSpec;
@@ -233,6 +244,8 @@ public final class dev/rubentxu/pipeline/v2/dsl/ParametersScope {
 	public static synthetic fun choice$default (Ldev/rubentxu/pipeline/v2/dsl/ParametersScope;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ZLjava/lang/String;ILjava/lang/Object;)V
 	public static synthetic fun choice$default (Ldev/rubentxu/pipeline/v2/dsl/ParametersScope;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ZLjava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
 	public final fun defaultWhen (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
+	public final fun dynamic (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;Lkotlin/jvm/functions/Function1;)V
+	public static synthetic fun dynamic$default (Ldev/rubentxu/pipeline/v2/dsl/ParametersScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
 	public final fun requiredIf (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
 	public final fun string (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)V
 	public final fun string (Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)V
@@ -364,6 +377,7 @@ public final class dev/rubentxu/pipeline/v2/dsl/RunInputs {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/dsl/RunInputs$Companion;
 	public static final field TYPE_BOOLEAN Ljava/lang/String;
 	public static final field TYPE_CHOICE Ljava/lang/String;
+	public static final field TYPE_DYNAMIC Ljava/lang/String;
 	public static final field TYPE_STRING Ljava/lang/String;
 	public synthetic fun <init> (Ljava/util/List;Ljava/util/Map;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
@@ -382,6 +396,7 @@ public final class dev/rubentxu/pipeline/v2/dsl/RunInputs$Companion {
 	public final fun getNAME_PATTERN ()Lkotlin/text/Regex;
 	public final fun getRESERVED_PREFIXES ()Ljava/util/List;
 	public final fun of (Ljava/util/List;Ljava/util/Map;)Ldev/rubentxu/pipeline/v2/dsl/RunInputsOutcome;
+	public final fun of (Ljava/util/List;Ljava/util/Map;Ldev/rubentxu/pipeline/v2/domain/option/ResolvedOptions;)Ldev/rubentxu/pipeline/v2/dsl/RunInputsOutcome;
 }
 
 public abstract interface class dev/rubentxu/pipeline/v2/dsl/RunInputsOutcome {
@@ -526,6 +541,34 @@ public final class dev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheNameIsReserv
 	public fun getDetail ()Ljava/lang/String;
 	public final fun getParameter ()Ljava/lang/String;
 	public fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheOptionIsStale : dev/rubentxu/pipeline/v2/dsl/RunInputsRefusal {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheOptionIsStale;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheOptionIsStale;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheOptionIsStale;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getDetail ()Ljava/lang/String;
+	public final fun getParameter ()Ljava/lang/String;
+	public fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheOptionsWereNotResolved : dev/rubentxu/pipeline/v2/dsl/RunInputsRefusal {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheOptionsWereNotResolved;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheOptionsWereNotResolved;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/dsl/RunInputsRefusal$TheOptionsWereNotResolved;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getDetail ()Ljava/lang/String;
+	public final fun getParameter ()Ljava/lang/String;
+	public fun getReason ()Ljava/lang/String;
+	public final fun getWhy ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

@@ -2,6 +2,7 @@ package dev.rubentxu.pipeline.v2.dsl
 
 import dev.rubentxu.pipeline.v2.domain.BoundedRegex
 import dev.rubentxu.pipeline.v2.domain.ParameterConstraints
+import dev.rubentxu.pipeline.v2.domain.ParameterOptionSource
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -74,6 +75,15 @@ object ParameterDescription {
      * to apply.
      */
     private const val DECLARED_CONSTRAINTS: String = "x-pipelinek-constraints"
+
+    /**
+     * The keyword that carries the provider a parameter takes its texts from.
+     *
+     * It is a vendor keyword and not a standard one: JSON Schema has no vocabulary for a
+     * set that a provider decides, and a standard reader ignores the value instead of
+     * applying a rule this product never meant it to apply.
+     */
+    private const val DECLARED_OPTIONS: String = "x-pipelinek-options"
 
     /**
      * The description of [declaration].
@@ -193,6 +203,30 @@ object ParameterDescription {
         constraints.maxLength?.let { put("maxLength", JsonPrimitive(it)) }
         declaredConstraintsOf(constraints)?.let { put(DECLARED_CONSTRAINTS, it) }
         spec.defaultValue.textOrNull()?.let { put("default", JsonPrimitive(it)) }
+        spec.options?.let { put(DECLARED_OPTIONS, declaredOptionsOf(it)) }
+    }
+
+    /**
+     * The reference to the provider a parameter takes its texts from.
+     *
+     * The document carries the REFERENCE and never the texts the provider offers: the texts
+     * are resolved when a run is admitted, and a descriptor that carried them would be a
+     * document with one answer frozen in it. A consumer that reads the reference knows which
+     * provider to ask and what the question depends on, and asks it itself.
+     */
+    private fun declaredOptionsOf(source: ParameterOptionSource): JsonObject = buildJsonObject {
+        put("provider", JsonPrimitive(source.providerId))
+        put(
+            "dependencies",
+            JsonArray(
+                source.dependencies.map { dependency ->
+                    buildJsonObject {
+                        put("parameter", JsonPrimitive(dependency.parameter))
+                        put("type", JsonPrimitive(dependency.type))
+                    }
+                },
+            ),
+        )
     }
 
     /**
@@ -227,6 +261,7 @@ object ParameterDescription {
         when (spec.type) {
             RunInputs.TYPE_BOOLEAN -> listOf("true", "false")
             RunInputs.TYPE_CHOICE -> spec.choices
+            RunInputs.TYPE_DYNAMIC -> emptyList()
             else -> spec.constraints.allowedValues.orEmpty()
         }
 

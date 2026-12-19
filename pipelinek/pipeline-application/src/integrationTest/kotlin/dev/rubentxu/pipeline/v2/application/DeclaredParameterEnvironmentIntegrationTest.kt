@@ -245,6 +245,11 @@ class DeclaredParameterEnvironmentIntegrationTest {
      * not for the sentence around it, and it reads the word from the authority on every run:
      * neither a rewording nor a rename of the rule turns the row red, while a refusal that
      * comes from anywhere else does.
+     *
+     * The word it hands back is never empty. An empty word is carried by every text, so a
+     * row that compares with one would hold whatever the CLI printed, and the row would
+     * prove nothing about the refusal: the helper refuses to hand back a word it cannot
+     * compare with.
      */
     private fun ruleOfTheExport(): String {
         val outcome = ParameterEnvironment.export(
@@ -254,6 +259,11 @@ class DeclaredParameterEnvironmentIntegrationTest {
             ParameterEnvironmentOutcome.Refused::class.java,
             outcome,
             "the environment carried a parameter the launcher owns: there is no rule to ask for",
+        )
+        assertTrue(
+            refusal.reason.isNotEmpty(),
+            "the rule the authority declared carries no word: the row would hold " +
+                "whatever the CLI printed",
         )
         return refusal.reason
     }

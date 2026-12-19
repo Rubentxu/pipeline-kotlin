@@ -342,8 +342,6 @@ class PipelineScope(
      * a form that cannot be honoured is not a form.
      *
      * @param block the declaration, written with [FormScope]
-     * @throws IllegalArgumentException when the declared form cannot be honoured against the
-     *   declaration of the parameters; the message carries the reason and the detail.
      */
     fun form(block: FormScope.() -> Unit) {
         val scope = FormScope()

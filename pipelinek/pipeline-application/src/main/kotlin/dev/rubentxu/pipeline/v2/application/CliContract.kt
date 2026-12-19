@@ -221,6 +221,23 @@ data class CliFlags(
      */
     val stashImports: List<String> = emptyList(),
     /**
+     * Whether the operator asked the invocation to ASK for the values the run needs.
+     *
+     * FALSE by default, and the default is the safe one: a run that asks a question nobody
+     * can answer is a run that waits for ever. The question is asked only when the operator
+     * asks for it, and the values are delivered when they cannot be asked for.
+     */
+    val interactive: Boolean = false,
+    /**
+     * The values the interactive session produced: the ones the invocation delivered plus
+     * the answers the operator gave.
+     *
+     * NULL when no session ran, and then the values of the run come from the snapshot or
+     * from the options, exactly as they did before. The field carries the WHOLE set, so
+     * the values of the run are read once and in one place.
+     */
+    val interactiveParameters: Map<String, String>? = null,
+    /**
      * Whether the operator asked for the DESCRIPTION of the parameters instead of a run.
      *
      * The description is a product of the compilation, and `validate` is the verb that

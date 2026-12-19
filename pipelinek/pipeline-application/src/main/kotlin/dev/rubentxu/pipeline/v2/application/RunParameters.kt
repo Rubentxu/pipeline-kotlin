@@ -62,6 +62,11 @@ internal object RunParameters {
      * built from two different readings of the run's own inputs.
      */
     fun delivered(config: CliFlags): Map<String, String> {
+        // The values an interactive session produced are the values of the run, and they
+        // were read ONCE: the session read the snapshot, asked the operator, and joined
+        // the answers to them. Reading the snapshot again here would read it a second time
+        // and could answer with a different set.
+        config.interactiveParameters?.let { return it }
         val fromSnapshot = RunInputsReader.read(config.runInputsPath)
         val fromOptions = config.parameters
         if (fromSnapshot.isNotEmpty() && fromOptions.isNotEmpty()) {

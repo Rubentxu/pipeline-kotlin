@@ -563,6 +563,12 @@ DECLARED_TREE_BOOT_CHECKS = {
         "carrier over the process environment, in a fresh run and in a "
         "resumed one"
     ),
+    "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/InteractiveSessionExitIntegrationTest.kt": (
+        "the rows that start the CLI's own entry over a script that declares "
+        "a parameter, and check that the refusal of the interactive session "
+        "leaves the PROCESS with the code of the taxonomy and without a "
+        "stack trace"
+    ),
     "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/CloseOnTailWindowRedactionIntegrationTest.kt": (
         "the rows that start the CLI's own entry over a shared store and check "
         "that a channel which closes on a pending piece of the secret "

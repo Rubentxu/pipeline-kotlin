@@ -189,6 +189,7 @@ internal object CliExecutionParser {
                 credentialBrokerPath = state.credentialBrokerPath,
                 toolBrokerPath = state.toolBrokerPath,
                 parameters = state.parameterValues.toMap(),
+                interactive = state.interactive,
                 stashImports = state.stashImports.toList(),
                 describeParameters = state.describeParameters,
                 parameterManifest = state.parameterManifest,
@@ -233,6 +234,8 @@ internal object CliExecutionParser {
             CliError.OptionBelongsToVerb("--describe-parameters", "validate", DESCRIBE_BELONGS_TO_VALIDATE)
         state.parameterManifest && command == CliCommand.RUN ->
             CliError.OptionBelongsToVerb("--parameter-manifest", "validate", MANIFEST_BELONGS_TO_VALIDATE)
+        state.interactive && command == CliCommand.VALIDATE ->
+            CliError.OptionBelongsToVerb("--interactive", "run", INTERACTIVE_BELONGS_TO_RUN)
         else -> null
     }
 
@@ -321,6 +324,10 @@ internal object CliExecutionParser {
     private const val MANIFEST_BELONGS_TO_VALIDATE =
         "'run' executes the script, so writing the manifest of its parameters is " +
             "'validate --parameter-manifest'."
+
+    /** Why `--interactive` is refused by the verb that runs no step. */
+    private const val INTERACTIVE_BELONGS_TO_RUN =
+        "'validate' compiles a script and runs no step, so it has no parameters to ask for."
 
     private const val DESCRIBE_NEEDS_THE_BODY =
         "--describe-parameters prints the declaration the script's body builds, and " +

@@ -270,6 +270,29 @@ fun main(args: Array<String>) {
         return
     }
 
+    // The interactive session answers the parameters of the run BEFORE the run starts:
+    // the plan of a run is built while the script is evaluated, from the values the
+    // invocation delivered, so the questions have to be asked before the compilation that
+    // builds it.
+    //
+    // The session refuses what it cannot do — a script it cannot describe, an invocation with
+    // no terminal to ask on, a value the judge refuses — and the refusal unwinds as the exit
+    // of the taxonomy that owns it.
+    val runConfig = try {
+        if (config.interactive) {
+            config.copy(interactiveParameters = InteractiveRun.answer(config))
+        } else {
+            config
+        }
+    } catch (refused: CommandRefused) {
+        // The refusal of the session is the answer the PROCESS gives. The carrier that
+        // refused already printed the sentence on stderr, and the code is the one the
+        // taxonomy owns, so the process ends here with it and WITHOUT a trace: a trace
+        // would say that the product failed where it did not understand a request.
+        System.exit(refused.exit.code)
+        return
+    }
+
     // "run" command. The world is decided here and only here: without `--db`
     // the run is volatile, with it the run is durable. Both worlds reach the
     // SAME canonical run; what changes is the durability of the promise, not
@@ -277,12 +300,12 @@ fun main(args: Array<String>) {
     // world also resolves the scripted-frontend form, and it binds a credential
     // provider where the volatile one does not. `runVolatilePipeline` says
     // which.)
-    if (config.dbPath == null) {
+    if (runConfig.dbPath == null) {
         // The branch reports the exit code and the process owner ends the process with it:
         // a branch that holds resources has to give them back before this point.
         val exitCode = withPipelineTelemetry { telemetry ->
             runVolatilePipeline(
-                config = config,
+                config = runConfig,
                 secretPatternRegistry = secretPatternRegistry,
                 compiledQuery = compiledQuery,
                 scriptPath = scriptPath,
@@ -298,8 +321,8 @@ fun main(args: Array<String>) {
     // the place that ends the process is the one that owns it.
     val exitCode = withPipelineTelemetry { telemetry ->
         runDurablePipeline(
-            config = config,
-            dbPath = config.dbPath,
+            config = runConfig,
+            dbPath = runConfig.dbPath,
             secretPatternRegistry = secretPatternRegistry,
             compiledQuery = compiledQuery,
             scriptPath = scriptPath,

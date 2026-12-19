@@ -53,16 +53,16 @@ internal class ParameterResolution(
 }
 
 /**
- * The conditional semantics of a declaration: the judge that admits it and the resolution that
- * evaluates it.
+ * The judge of the conditional semantics of a declaration.
  *
- * ## Why the judge and the resolution live together
+ * ## Why the judge and the resolution are two objects
  *
  * Because they are one rule read in two moments: the judge answers whether the conditions of
- * a declaration can be interpreted at all, and the resolution answers what they say over the
- * values of a run. A declaration whose conditions name a parameter that is not declared, whose
- * comparison can never relate its two sides, or whose conditions depend on each other in a
- * cycle is refused by name, and it is refused BEFORE it is projected, described or run.
+ * a declaration can be interpreted at all, and the resolution ([ConditionalResolution])
+ * answers what they say over the values of a run. A declaration whose conditions name a
+ * parameter that is not declared, whose comparison can never relate its two sides, or whose
+ * conditions depend on each other in a cycle is refused by name, and it is refused BEFORE it
+ * is projected, described or run.
  *
  * ## The three states of a parameter
  *
@@ -73,13 +73,6 @@ internal class ParameterResolution(
  * - INACTIVE: the condition of the parameter does not hold. The parameter is not part of the
  *   run: it carries no value, it is not exported, its obligation is suspended, and a caller
  *   that delivers a value for it is refused.
- *
- * ## The rules of a comparison
- *
- * A comparison holds only when BOTH of its operands carry a value, and it relates their
- * canonical texts. A parameter that is absent or inactive carries no value, so a comparison
- * that reads it does not hold — including a [ParameterOperator.NOT_EQUALS], which says "both
- * carry a value and they differ" and not "the other one is something else".
  */
 internal object ConditionalParameters {
 
@@ -109,43 +102,6 @@ internal object ConditionalParameters {
     }
 
     /**
-     * The state of every declared parameter, over the values [delivered] carries.
-     *
-     * The parameters are resolved in the order their conditions allow: a parameter is resolved
-     * after every parameter its own conditions read, so a condition never reads a value that
-     * was not resolved yet.
-     */
-    fun resolve(
-        declaration: List<ParameterSpec>,
-        delivered: Map<String, String>,
-    ): ParameterResolution {
-        val states = LinkedHashMap<String, ParameterState>()
-        val values = LinkedHashMap<String, String>()
-        val required = LinkedHashSet<String>()
-        for (spec in orderOf(declaration)) {
-            val activity = spec.activeIf
-            val active = activity == null || holds(activity, values)
-            if (!active) {
-                states[spec.name] = ParameterState.Inactive
-                continue
-            }
-            val text = delivered[spec.name] ?: defaultText(spec.defaultValue, values)
-            if (text == null) {
-                states[spec.name] = ParameterState.Absent
-            } else {
-                states[spec.name] = ParameterState.Value(text)
-                values[spec.name] = text
-            }
-            val obligation = spec.requiredIf
-            val obligated = spec.required && (obligation == null || holds(obligation, values))
-            if (obligated) {
-                required.add(spec.name)
-            }
-        }
-        return ParameterResolution(states, values, required)
-    }
-
-    /**
      * The conditions [spec] declares: the one that says whether it is part of the run, the one
      * that says when its obligation holds, and the one that chooses its default.
      */
@@ -155,6 +111,17 @@ internal object ConditionalParameters {
         spec.requiredIf?.let { conditions.add(it) }
         collectDefaultConditions(spec.defaultValue, conditions)
         return conditions
+    }
+
+    /**
+     * The parameters [spec] reads, by the conditions it declares.
+     */
+    fun referencedBy(spec: ParameterSpec): Set<String> {
+        val names = LinkedHashSet<String>()
+        for (condition in conditionsOf(spec)) {
+            names.addAll(condition.referencedParameters())
+        }
+        return names
     }
 
     /**
@@ -169,17 +136,6 @@ internal object ConditionalParameters {
             collectDefaultConditions(default.whenTrue, conditions)
             collectDefaultConditions(default.whenFalse, conditions)
         }
-    }
-
-    /**
-     * The parameters [spec] reads, by the conditions it declares.
-     */
-    private fun referencedBy(spec: ParameterSpec): Set<String> {
-        val names = LinkedHashSet<String>()
-        for (condition in conditionsOf(spec)) {
-            names.addAll(condition.referencedParameters())
-        }
-        return names
     }
 
     /**
@@ -244,7 +200,7 @@ internal object ConditionalParameters {
         if (fits) return null
         return RunInputsRefusal.TheConditionComparesIncompatibleTypes(
             parameter = spec.name,
-            why = "the text '$value' cannot be the value of the parameter '" + other.name +
+            why = "the text '" + value + "' cannot be the value of the parameter '" + other.name +
                 "', which is of the type '" + other.type + "'",
         )
     }
@@ -331,6 +287,56 @@ internal object ConditionalParameters {
         done.add(name)
         return null
     }
+}
+
+/**
+ * The evaluation of the conditional semantics of a declaration over the values of a run.
+ *
+ * ## The rules of a comparison
+ *
+ * A comparison holds only when BOTH of its operands carry a value, and it relates their
+ * canonical texts. A parameter that is absent or inactive carries no value, so a comparison
+ * that reads it does not hold — including a [ParameterOperator.NOT_EQUALS], which says "both
+ * carry a value and they differ" and not "the other one is something else".
+ */
+internal object ConditionalResolution {
+
+    /**
+     * The state of every declared parameter, over the values [delivered] carries.
+     *
+     * The parameters are resolved in the order their conditions allow: a parameter is resolved
+     * after every parameter its own conditions read, so a condition never reads a value that
+     * was not resolved yet.
+     */
+    fun resolve(
+        declaration: List<ParameterSpec>,
+        delivered: Map<String, String>,
+    ): ParameterResolution {
+        val states = LinkedHashMap<String, ParameterState>()
+        val values = LinkedHashMap<String, String>()
+        val required = LinkedHashSet<String>()
+        for (spec in orderOf(declaration)) {
+            val activity = spec.activeIf
+            val active = activity == null || holds(activity, values)
+            if (!active) {
+                states[spec.name] = ParameterState.Inactive
+                continue
+            }
+            val text = delivered[spec.name] ?: defaultText(spec.defaultValue, values)
+            if (text == null) {
+                states[spec.name] = ParameterState.Absent
+            } else {
+                states[spec.name] = ParameterState.Value(text)
+                values[spec.name] = text
+            }
+            val obligation = spec.requiredIf
+            val obligated = spec.required && (obligation == null || holds(obligation, values))
+            if (obligated) {
+                required.add(spec.name)
+            }
+        }
+        return ParameterResolution(states, values, required)
+    }
 
     /**
      * The declared parameters in the order their conditions allow them to be resolved.
@@ -363,7 +369,7 @@ internal object ConditionalParameters {
     ) {
         if (spec.name in placed) return
         if (!visiting.add(spec.name)) return
-        for (referenced in referencedBy(spec).sorted()) {
+        for (referenced in ConditionalParameters.referencedBy(spec).sorted()) {
             val other = byName[referenced] ?: continue
             place(other, byName, placed, visiting, ordered)
         }

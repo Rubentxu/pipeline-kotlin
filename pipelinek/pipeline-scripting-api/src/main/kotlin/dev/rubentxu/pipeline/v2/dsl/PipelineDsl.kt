@@ -797,11 +797,8 @@ class ParametersScope {
     fun defaultWhen(name: String, block: ParameterConditionalDefaultScope.() -> Unit) {
         val index = indexOf(name)
         val spec = specs[index]
-        if (spec.defaultValue != dev.rubentxu.pipeline.v2.domain.ParameterDefault.Absent) {
-            throw IllegalArgumentException(
-                "the parameter '$name' already declares a default and cannot declare a " +
-                    "conditional one",
-            )
+        require(spec.defaultValue == dev.rubentxu.pipeline.v2.domain.ParameterDefault.Absent) {
+            "the parameter '$name' already declares a default and cannot declare a conditional one"
         }
         val scope = ParameterConditionalDefaultScope()
         scope.block()
@@ -814,10 +811,8 @@ class ParametersScope {
      */
     private fun indexOf(name: String): Int {
         val index = specs.indexOfFirst { it.name == name }
-        if (index < 0) {
-            throw IllegalArgumentException(
-                "the parameter '$name' is not declared by this pipeline",
-            )
+        require(index >= 0) {
+            "the parameter '$name' is not declared by this pipeline"
         }
         return index
     }

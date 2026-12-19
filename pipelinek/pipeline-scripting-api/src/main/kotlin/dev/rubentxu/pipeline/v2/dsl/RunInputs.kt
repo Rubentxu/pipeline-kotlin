@@ -169,7 +169,7 @@ class RunInputs private constructor(
             // delivered, and the resolution decides which parameters are part of THIS run:
             // an inactive parameter carries no value, is not exported and carries no
             // obligation.
-            val resolution = ConditionalParameters.resolve(declaration, raw)
+            val resolution = ConditionalResolution.resolve(declaration, raw)
 
             for (spec in declaration) {
                 if (!raw.containsKey(spec.name)) continue
@@ -240,7 +240,7 @@ class RunInputs private constructor(
                 ?: throw IllegalArgumentException(
                     "the parameter '$name' is not declared by the pipeline",
                 )
-            val resolution = ConditionalParameters.resolve(declaration, delivered)
+            val resolution = ConditionalResolution.resolve(declaration, delivered)
             return when (val state = resolution.stateOf(name)) {
                 is ParameterState.Inactive -> ParameterValue.Inactive
                 is ParameterState.Absent -> ParameterValue.Absent

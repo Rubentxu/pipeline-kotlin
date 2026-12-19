@@ -23,12 +23,13 @@ import org.junit.jupiter.api.Test
  * ## The coverage of the grid
  *
  * The grid carries ONE declaration per FORM of condition, because a form nobody exercises is
- * a form the guarantee does not cover: a plain comparison, a conjunction, a disjunction and a
- * negation, stated in the obligation and in the activity, and a condition that cannot be
- * carried at all. Every form is projected with the keywords the evaluator of the schema
- * reads — `if`, `then`, `else`, `allOf`, `anyOf`, `required`, `properties` with
- * `const`, and `not` — and the evaluator reads every one of them as the 2020-12 dialect
- * defines it.
+ * a form the guarantee does not cover: a plain comparison, a comparison that says the value
+ * DIFFERS, a conjunction, a disjunction and a negation, stated in the obligation and in the
+ * activity, and a condition that cannot be carried at all. Every form is projected with the
+ * keywords the evaluator of the schema reads — `if`, `then`, `else`, `allOf`, `anyOf`,
+ * `required`, `properties` with `const`, and `not` — and the evaluator reads every one of
+ * them as the 2020-12 dialect defines it, the `not` of a negated comparison where the
+ * dialect puts it: NESTED in the property it constrains.
  */
 class ConditionalProjectionParityTest {
 
@@ -89,7 +90,8 @@ class ConditionalProjectionParityTest {
      * Every row states the decision BOTH sides have to take, so a row cannot pass by saying
      * nothing about the case it names.
      */
-    private fun rows(): List<Row> = obligationRows() + alternativeRows() + activityRows()
+    private fun rows(): List<Row> =
+        obligationRows() + alternativeRows() + negatedComparisonRows() + activityRows()
 
     /**
      * The rows of the declarations whose obligation is a plain comparison.
@@ -267,6 +269,51 @@ class ConditionalProjectionParityTest {
                 negated,
                 mapOf("mode" to "x"),
                 Decision.BOTH_REFUSE,
+            ),
+        )
+    }
+
+    /**
+     * The rows of the declarations whose obligation is a comparison that says the value
+     * DIFFERS.
+     *
+     * The rows speak about the DECISION both sides take and not about the text either of them
+     * writes: the negated comparison is carried as a `not` nested in the property it
+     * constrains, and a row that pinned that text would pin one spelling of it instead of
+     * the agreement the projection and the engine owe.
+     */
+    private fun negatedComparisonRows(): List<Row> {
+        val negated = ConditionalParityDeclarations.negatedComparisonObligation()
+        return listOf(
+            Row(
+                "the negated comparison holds and the parameter is omitted",
+                negated,
+                mapOf("mode" to "x"),
+                Decision.BOTH_REFUSE,
+            ),
+            Row(
+                "the negated comparison does not hold and the parameter is omitted",
+                negated,
+                mapOf("mode" to "a"),
+                Decision.BOTH_ACCEPT,
+            ),
+            Row(
+                "the negated comparison holds and the parameter is delivered",
+                negated,
+                mapOf("mode" to "x", "token" to "x"),
+                Decision.BOTH_ACCEPT,
+            ),
+            Row(
+                "the negated comparison does not hold and the parameter is delivered",
+                negated,
+                mapOf("mode" to "a", "token" to "x"),
+                Decision.BOTH_ACCEPT,
+            ),
+            Row(
+                "the parameter the negated comparison reads is absent and the parameter is omitted",
+                negated,
+                emptyMap(),
+                Decision.BOTH_ACCEPT,
             ),
         )
     }

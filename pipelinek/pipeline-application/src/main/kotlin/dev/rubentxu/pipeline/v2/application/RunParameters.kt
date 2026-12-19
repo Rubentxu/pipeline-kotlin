@@ -5,6 +5,8 @@ import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.domain.step.RunParameterValues
 import dev.rubentxu.pipeline.v2.dsl.RunInputs
 import dev.rubentxu.pipeline.v2.dsl.RunInputsOutcome
+import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironment
+import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironmentOutcome
 
 /**
  * The parameters a run was started with, checked against the declaration the compilation
@@ -102,10 +104,14 @@ internal object RunParameters {
      *
      * ## Where these values go
      *
-     * Into the run's own carrier, and through nothing else. A step reads them through the
-     * capability of the run: they do not become variables of the steps' processes and they
-     * do not reach the shell. The read has its own seam, and this is the value that seam
-     * carries.
+     * Into the run's own carrier, and from there to the TWO views of the same value: the
+     * typed read of a step through the capability of the run (`core.param`), and the
+     * environment of the run — the base environment of the steps and the `env(name)` view of
+     * the script's construction scopes — through the ONE projection of [ParameterEnvironment].
+     * The export is validated HERE, once, for the command line and the service alike: an
+     * effective value the environment cannot carry (a PATH anchor, a name the sandbox removes,
+     * a NUL) is refused by name before the run starts — printed to the operator before the
+     * refusal unwinds — and is never truncated or silently dropped.
      *
      * ## What it does not change
      *
@@ -130,6 +136,17 @@ internal object RunParameters {
     ): RunParameterValues {
         val inputs = compiledPipeline?.let { of(delivered, it.parameters) }
             ?: return RunParameterValues.EMPTY
-        return RunParameterValues.of(inputs.values)
+        val values = RunParameterValues.of(inputs.values)
+        when (val exported = ParameterEnvironment.export(values)) {
+            is ParameterEnvironmentOutcome.Accepted -> return values
+            is ParameterEnvironmentOutcome.Refused -> {
+                // The operator is told the refusal HERE, before the unwinding: the branch that
+                // owns the run turns a CommandRefused into an exit code and prints nothing.
+                val message = "the parameter '${exported.parameter}' cannot be exported to the " +
+                    "environment of the run: ${exported.reason} (${exported.detail})"
+                System.err.println("Error: $message")
+                throw CommandRefused(CliExit.InvalidArgument(message = message))
+            }
+        }
     }
 }

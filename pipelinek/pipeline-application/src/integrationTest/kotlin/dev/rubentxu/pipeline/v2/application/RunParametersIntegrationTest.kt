@@ -134,7 +134,7 @@ class RunParametersIntegrationTest {
                 "    stages {\n" +
                 "        stage(\"eager\") {\n" +
                 "            param(\"target\")\n" +
-                "            sh(\"printenv TARGET_ENV || echo the-value-is-absent\")\n" +
+                "            sh(\"printenv target || echo the-value-is-absent\")\n" +
                 "        }\n" +
                 "    }\n" +
                 "}\n",
@@ -154,6 +154,43 @@ class RunParametersIntegrationTest {
                 "                else -> \"none\"\n" +
                 "            }\n" +
                 "            sh(\"echo plan-read-\" + target)\n" +
+                "        }\n" +
+                "    }\n" +
+                "}\n",
+        )
+        // A fifth script, whose BODY reads the declared parameter through `env(name)` and whose
+        // `sh` step asks the environment for the same name: the two views have to answer the
+        // same value, the delivered one or the declared default.
+        Files.writeString(
+            scripts.resolve("body-and-step.pipeline.kts"),
+            "pipeline {\n" +
+                "    parameters {\n" +
+                "        string(\"TARGET\", defaultValue = \"staging\")\n" +
+                "    }\n" +
+                "    stages {\n" +
+                "        stage(\"eager\") {\n" +
+                "            sh(\"echo body-\" + (env(\"TARGET\") ?: \"absent\"))\n" +
+                "            sh(\"printenv TARGET\")\n" +
+                "        }\n" +
+                "    }\n" +
+                "}\n",
+        )
+        // A sixth script, whose step asks the environment for a declared parameter delivered as
+        // the EMPTY text and for one that was never provisioned: the empty text is a defined
+        // variable and the absent parameter is not.
+        Files.writeString(
+            scripts.resolve("declared-optional.pipeline.kts"),
+            "pipeline {\n" +
+                "    parameters {\n" +
+                "        string(\"EMPTY\", required = false)\n" +
+                "        string(\"ABSENT\", required = false)\n" +
+                "    }\n" +
+                "    stages {\n" +
+                "        stage(\"eager\") {\n" +
+                "            sh(\"echo body-empty-\" + (env(\"EMPTY\") ?: \"null\"))\n" +
+                "            sh(\"echo body-absent-\" + (env(\"ABSENT\") ?: \"null\"))\n" +
+                "            sh(\"printenv EMPTY >/dev/null && echo EMPTY-is-defined || echo EMPTY-is-absent\")\n" +
+                "            sh(\"printenv ABSENT >/dev/null && echo ABSENT-is-defined || echo ABSENT-is-absent\")\n" +
                 "        }\n" +
                 "    }\n" +
                 "}\n",
@@ -279,7 +316,7 @@ class RunParametersIntegrationTest {
     }
 
     @Test
-    fun `the values of the parameters do not become the environment of the steps`() {
+    fun `the values of the parameters reach the environment of the steps`() {
         val service = start()
         try {
             val answer = client(STARTER_TOKEN).startRun(
@@ -297,12 +334,13 @@ class RunParametersIntegrationTest {
 
             val output = outputOf(started.runId)
             assertTrue(
-                output.contains("the-value-is-absent"),
-                "the step asked the environment for the name of a parameter and found none: $output",
+                output.contains("prod"),
+                "the step asked the environment for the name of a parameter and found its " +
+                    "effective value: $output",
             )
             assertFalse(
-                output.contains("prod"),
-                "the value of a parameter did not become a variable of the step: $output",
+                output.contains("the-value-is-absent"),
+                "the exported parameter is a defined variable of the step: $output",
             )
         } finally {
             service.stop()
@@ -405,7 +443,7 @@ class RunParametersIntegrationTest {
     }
 
     @Test
-    fun `the value a step read does not become the environment of the steps`() {
+    fun `the value a step read is also the environment of the steps`() {
         val service = start()
         try {
             val answer = client(STARTER_TOKEN).startRun(
@@ -423,17 +461,141 @@ class RunParametersIntegrationTest {
 
             val output = outputOf(started.runId)
             assertTrue(
-                output.contains("the-value-is-absent"),
-                "the shell asked the environment for the value and found none: $output",
+                output.contains("prod"),
+                "the shell asked the environment for the value and found the exported parameter: $output",
             )
             assertFalse(
-                output.contains("prod"),
-                "the value of a parameter reached the environment of the step: $output",
+                output.contains("the-value-is-absent"),
+                "the exported parameter is a defined variable of the step: $output",
             )
             assertEquals(
                 "prod",
                 parameterReadBy(started.runId),
-                "and the step that read it on purpose did read it: the value has its own seam",
+                "the typed read and the environment view answered the same value",
+            )
+        } finally {
+            service.stop()
+        }
+    }
+
+    @Test
+    fun `the body and a sh step see the same value the client delivered`() {
+        val service = start()
+        try {
+            val answer = client(STARTER_TOKEN).startRun(
+                script = "body-and-step.pipeline.kts",
+                idempotencyKey = "key-body-and-step",
+                configuration = mapOf("TARGET" to "from-config"),
+                parameters = mapOf("TARGET" to "prod"),
+                parameterContract = TARGET_CONTRACT,
+            )
+
+            val started = assertInstanceOf(ServiceRunStart::class.java, assertInstanceOf(
+                ServiceAnswer.Answered::class.java,
+                answer,
+            ).value)
+            assertInstanceOf(
+                TerminalObservation.Succeeded::class.java,
+                awaitTerminal(started.runId),
+                "the run with a declared parameter completed",
+            )
+
+            val output = outputOf(started.runId)
+            assertTrue(
+                output.contains("body-prod"),
+                "the body's env(name) view saw the delivered value: $output",
+            )
+            assertTrue(
+                output.contains("prod"),
+                "the sh step saw the delivered value in its environment: $output",
+            )
+            assertFalse(
+                output.contains("staging"),
+                "neither view fell back to the declared default: $output",
+            )
+            assertFalse(
+                output.contains("from-config"),
+                "the configuration channel did not overwrite the declared parameter: $output",
+            )
+        } finally {
+            service.stop()
+        }
+    }
+
+    @Test
+    fun `a declared default reaches the body and the sh step`() {
+        val service = start()
+        try {
+            val answer = client(STARTER_TOKEN).startRun(
+                script = "body-and-step.pipeline.kts",
+                idempotencyKey = "key-body-default",
+            )
+
+            val started = assertInstanceOf(ServiceRunStart::class.java, assertInstanceOf(
+                ServiceAnswer.Answered::class.java,
+                answer,
+            ).value)
+            assertInstanceOf(
+                TerminalObservation.Succeeded::class.java,
+                awaitTerminal(started.runId),
+                "the run with a declared default completed",
+            )
+
+            val output = outputOf(started.runId)
+            assertTrue(
+                output.contains("body-staging"),
+                "the body's env(name) view saw the declared default: $output",
+            )
+            assertTrue(
+                output.contains("staging"),
+                "the sh step saw the declared default in its environment: $output",
+            )
+        } finally {
+            service.stop()
+        }
+    }
+
+    @Test
+    fun `an empty declared value and an absent declared parameter stay different in the environment`() {
+        val service = start()
+        try {
+            val answer = client(STARTER_TOKEN).startRun(
+                script = "declared-optional.pipeline.kts",
+                idempotencyKey = "key-declared-optional",
+                parameters = mapOf("EMPTY" to ""),
+                parameterContract = OPTIONAL_CONTRACT,
+            )
+
+            val started = assertInstanceOf(ServiceRunStart::class.java, assertInstanceOf(
+                ServiceAnswer.Answered::class.java,
+                answer,
+            ).value)
+            assertInstanceOf(
+                TerminalObservation.Succeeded::class.java,
+                awaitTerminal(started.runId),
+                "the run with an empty and an absent parameter completed",
+            )
+
+            val output = outputOf(started.runId)
+            assertTrue(
+                output.contains("EMPTY-is-defined"),
+                "the empty text is a defined variable of the step: $output",
+            )
+            assertFalse(
+                output.contains("body-empty-null"),
+                "the body's env(name) view saw the empty text as a value: $output",
+            )
+            assertTrue(
+                output.contains("ABSENT-is-absent"),
+                "the absent parameter was not exported: $output",
+            )
+            assertTrue(
+                output.contains("body-absent-null"),
+                "the body's env(name) view saw the absent parameter as null: $output",
+            )
+            assertFalse(
+                output.contains("ABSENT-is-defined"),
+                "the absent parameter is not a variable of the step: $output",
             )
         } finally {
             service.stop()
@@ -664,6 +826,22 @@ class RunParametersIntegrationTest {
                 defaultValue = ParameterDefault.Text("staging"),
                 required = false,
             ),
+        )
+
+        /** The declaration of the script that reads TARGET in the body and in a sh step. */
+        private val TARGET_CONTRACT: List<ParameterSpec> = listOf(
+            ParameterSpec(
+                name = "TARGET",
+                type = "string",
+                defaultValue = ParameterDefault.Text("staging"),
+                required = false,
+            ),
+        )
+
+        /** The declaration of the script with an empty and an absent optional parameter. */
+        private val OPTIONAL_CONTRACT: List<ParameterSpec> = listOf(
+            ParameterSpec(name = "EMPTY", type = "string", required = false),
+            ParameterSpec(name = "ABSENT", type = "string", required = false),
         )
     }
 }

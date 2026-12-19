@@ -23,10 +23,12 @@ package dev.rubentxu.pipeline.v2.domain.step
  *
  * ## What it is NOT
  *
- * It is not the environment of the steps, and it is not a channel to the shell: the values
- * reach a step through the capability below and through nothing else. It is not a secret
- * store either — a parameter's value is the caller's own text, and nothing here decides
- * whether it is one.
+ * It is not a channel to the shell by itself, and it is not a second environment: the typed
+ * view reaches a step through the capability below, and the environment view — the base
+ * environment of the steps and the script's `env(name)` read — is the projection of THESE
+ * SAME effective values by the ONE exporter of the runtime. The two views cannot disagree
+ * because they are computed from this one map. It is not a secret store either — a parameter's
+ * value is the caller's own text, and nothing here decides whether it is one.
  */
 class RunParameterValues private constructor(
     /**

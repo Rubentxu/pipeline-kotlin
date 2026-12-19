@@ -95,7 +95,9 @@ stage("build") {
 }
 ```
 
-`env("TARGET")` es cómo lee un script una variable: la que declara el stage con `environment { }` cuando declara alguna, y si no, la que tiene la máquina que construye el plan. **No** es `env.TARGET`: Kotlin no tiene properties dinámicas, así que un nombre que solo se conoce en runtime no puede ser una property de un objeto.
+`env("TARGET")` es cómo lee un script una variable: la que declara el stage con `environment { }` cuando declara alguna, si no el valor efectivo de un parámetro que el pipeline declaró con `parameters { }` (el valor entregado o el default declarado), y si no la que tiene la máquina que construye el plan. **No** es `env.TARGET`: Kotlin no tiene properties dinámicas, así que un nombre que solo se conoce en runtime no puede ser una property de un objeto.
+
+Un parámetro declarado se exporta también al entorno de cada paso `sh` —por debajo de `environment { }` y `withEnv`, que mandan por ámbito—, de modo que `env("PARAM")` en el cuerpo y `$PARAM` en un paso `sh` ven el mismo valor; un parámetro declarado además gana a una variable del proceso con el mismo nombre. Un parámetro ausente (opcional, sin default, no entregado) no se exporta y se lee como `null`; un parámetro entregado como texto vacío es una variable definida con valor vacío. Nombres y valores se exportan íntegros (nunca se truncan), y un nombre que el entorno no puede llevar (prefijo reservado `PIPELINE_*`/`PIPELINEK_*`/`DURABLE_SH_*`, `PATH`/`JAVA_HOME`/`M2_HOME`, o un nombre que el sandbox elimina) o un valor con un NUL se rechazan nombrándolo. En el proceso de `pipeline run` el cuerpo del script no puede reescribir el entorno del proceso, así que `System.getenv` allí sigue leyendo la shell del operador: usa `env(name)` en el cuerpo y el entorno del propio shell en un paso.
 
 El valor se lee **mientras se construye el plan**, así que viaja dentro del plan y un replay lo reproduce. Una variable que no está definida se lee como `null` y no como un texto vacío, y el material de una credencial nunca está entre las respuestas: una credencial llega al paso por el entorno del proceso hijo, nunca por el entorno del motor.
 

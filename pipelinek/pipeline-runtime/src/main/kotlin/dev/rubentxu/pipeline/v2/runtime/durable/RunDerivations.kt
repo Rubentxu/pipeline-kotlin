@@ -1,5 +1,7 @@
 package dev.rubentxu.pipeline.v2.runtime.durable
 
+import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironment
+import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironmentOutcome
 import dev.rubentxu.pipeline.v2.runtime.RunPolicy
 import dev.rubentxu.pipeline.v2.runtime.PipelineTelemetry
 import dev.rubentxu.pipeline.v2.domain.step.AllowAll
@@ -55,16 +57,34 @@ internal fun canonicalShellOptions(policy: RunPolicy): ShOptions = ShOptions(
     workspaceRoot = policy.workspace.base ?: policy.controlDirRoot.resolve("workspace"),
     captureStdout = false,
     timeoutMs = null,
-    // The configuration of the run enters the BASE environment, and the base
-    // environment is the LOWEST layer of the composition: the stage's
+    // The configuration of the run and the EFFECTIVE parameters of the run enter
+    // the BASE environment: the parameter export is laid over the configuration
+    // (a declared parameter wins a name collision with the configuration), and
+    // the base is the LOWEST layer of the composition: the stage's
     // `environment { }` is composed on top of it (`base.env + stageEnv`) and
-    // the `withEnv` scope on top of that. So the configuration is the layer
-    // a pipeline OVERRIDES, and not a layer that overrides the pipeline.
+    // the `withEnv` scope on top of that. So the configuration and the export
+    // are the layers a pipeline OVERRIDES, and not layers that override the
+    // pipeline.
+    //
+    // The projection from the run's effective parameters to the environment is
+    // ONE object shared by both worlds (`:pipeline-application` builds
+    // RunPolicy.parameters from RunParameters.effective in the CLI and in the
+    // service child), so the export cannot drift between them.
     //
     // The values are plain handles, because the channel is public: they end
     // up in the environment of the steps, which every process of the step
     // inherits.
-    env = policy.configuration.asEnvironment(),
+    env = when (val exported = ParameterEnvironment.export(policy.parameters)) {
+        is ParameterEnvironmentOutcome.Accepted ->
+            ParameterEnvironment.compose(
+                policy.configuration.asEnvironment(),
+                exported.environment,
+            )
+        is ParameterEnvironmentOutcome.Refused -> throw IllegalArgumentException(
+            "the parameter '${exported.parameter}' cannot be exported to the environment of " +
+                "the run: ${exported.detail}",
+        )
+    },
     // The profile is the policy's; the EXTRA paths and the kept paths are the ambient
     // configuration the resolver reads, and they are read in ONE place so that the transport
     // cannot disagree with itself about which sandbox it is.

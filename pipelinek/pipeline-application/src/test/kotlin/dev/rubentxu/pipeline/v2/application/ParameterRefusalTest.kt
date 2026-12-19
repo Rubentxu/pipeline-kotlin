@@ -92,6 +92,15 @@ import java.nio.file.Path
  * markers, and the two that name none are compared with them by the FORM of the sentence and
  * by the exit it means.
  *
+ * ## Why the row exercises FIVE of the SEVEN routes of the carrier
+ *
+ * Because the carrier refuses in seven ways, and the routes that NAME a parameter are three
+ * of them: the declaration, the export and the options. The other four —the two places, the
+ * snapshot, the interactive session and the description of the script— name none, and a
+ * route that names none cannot join a comparison about the subject that names one. The row
+ * therefore exercises the five whose subject this law is about, and the two it leaves out
+ * are the ones whose subject is the run.
+ *
  * ## Why the FORM of a route keeps the WORDS of its subject
  *
  * Because the subject is what the refusal is ABOUT, and a marker that hid it would hide the

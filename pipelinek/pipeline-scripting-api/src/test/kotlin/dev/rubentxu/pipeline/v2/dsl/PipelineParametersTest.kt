@@ -6,7 +6,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import java.io.IOException
 
 /**
  * The parameters a pipeline declares, and the description of them.
@@ -175,6 +177,67 @@ class PipelineParametersTest {
 
         assertEquals("string", property.string("type"))
         assertEquals(listOf("true", "false"), (property["enum"] as JsonArray).map { (it as JsonPrimitive).content })
+    }
+
+    @Test
+    fun `the reserved-name pattern is a regular expression the declared dialect reads`() {
+        // The document declares its patterns as ECMAScript expressions evaluated with the
+        // Unicode flag. A rejection rule written in a quoting form of another regex flavour
+        // reads as an error there, so the projection has to be evaluated by that parser.
+        val spec = pipeline {
+            parameters {
+                string("target")
+            }
+        }
+        val propertyNames = ParameterDescription.of(spec.parameters)["propertyNames"] as JsonObject
+        val reservedPattern = ((propertyNames["not"] as JsonObject)["pattern"] as JsonPrimitive).content
+
+        assertTrue(
+            !reservedPattern.contains("\\Q"),
+            "the pattern quotes itself with a form of another dialect: $reservedPattern",
+        )
+        assertTrue(
+            !reservedPattern.contains("\\E"),
+            "the pattern quotes itself with a form of another dialect: $reservedPattern",
+        )
+
+        assumeTrue(nodeAvailable(), "node is not available to evaluate the declared dialect")
+        val reserved = RunInputs.RESERVED_PREFIXES.map { prefix -> prefix + "TARGET" }
+        val lookalikes = listOf(
+            "MY_" + RunInputs.RESERVED_PREFIXES.first() + "TARGET",
+            RunInputs.RESERVED_PREFIXES.first().removeSuffix("_") + "TARGET",
+        )
+        val script = listOf(
+            "const re = new RegExp(process.argv[1], \"u\");",
+            "const reserved = JSON.parse(process.argv[2]);",
+            "const lookalikes = JSON.parse(process.argv[3]);",
+            "for (const name of reserved) {",
+            "  if (!re.test(name)) { console.error(\"reserved name not matched: \" + name); process.exit(1); }",
+            "}",
+            "for (const name of lookalikes) {",
+            "  if (re.test(name)) { console.error(\"non-reserved name matched: \" + name); process.exit(2); }",
+            "}",
+        ).joinToString("\n")
+
+        val process = ProcessBuilder(
+            "node",
+            "-e",
+            script,
+            reservedPattern,
+            JsonArray(reserved.map { JsonPrimitive(it) }).toString(),
+            JsonArray(lookalikes.map { JsonPrimitive(it) }).toString(),
+        ).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().use { reader -> reader.readText() }
+        assertEquals(0, process.waitFor(), "the declared dialect rejected the pattern '$reservedPattern': $output")
+    }
+
+    /** Whether the node interpreter is on the path and can start. */
+    private fun nodeAvailable(): Boolean = try {
+        val process = ProcessBuilder("node", "--version").redirectErrorStream(true).start()
+        process.inputStream.bufferedReader().use { reader -> reader.readText() }
+        process.waitFor() == 0
+    } catch (_: IOException) {
+        false
     }
 
     /** The text [key] holds, or null when it holds none. */

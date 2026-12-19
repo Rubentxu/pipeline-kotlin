@@ -139,7 +139,8 @@ class RunInputs private constructor(
          *     belong to the product;
          *  3. whether every delivered value names a parameter the declaration declares;
          *  4. whether every parameter the declaration requires was delivered;
-         *  5. whether every effective value fits the type of its parameter.
+         *  5. whether every effective value fits the type of its parameter;
+         *  6. whether every effective value satisfies the constraints its parameter declares.
          */
         fun of(declaration: List<ParameterSpec>, raw: Map<String, String>): RunInputsOutcome {
             declarationRefusal(declaration)?.let { return RunInputsOutcome.Refused(it) }
@@ -186,6 +187,11 @@ class RunInputs private constructor(
                 if (!valueFits(spec, value)) {
                     return RunInputsOutcome.Refused(
                         RunInputsRefusal.TheValueHasTheWrongType(name, spec.type),
+                    )
+                }
+                ParameterConstraintCheck.violation(spec, value)?.let { violation ->
+                    return RunInputsOutcome.Refused(
+                        RunInputsRefusal.TheValueBreaksAConstraint(name, violation.constraint, violation.expected),
                     )
                 }
             }
@@ -282,8 +288,10 @@ class RunInputs private constructor(
          *
          * A declaration is refused when it says a type the product does not know, when it
          * declares a name twice, when it declares a name that is not the product's to give,
-         * when a closed set carries nothing, when a type that is not closed carries a set, or
-         * when a default does not fit the type it is declared with.
+         * when a closed set carries nothing, when a type that is not closed carries a set,
+         * when a declared constraint is illegal for the type or contradicts another constraint,
+         * when a default does not fit the type it is declared with, or when a default breaks a
+         * constraint the declaration states.
          *
          * ## Why the default is checked HERE and not with the values
          *
@@ -340,12 +348,25 @@ class RunInputs private constructor(
                         )
                     }
                 }
+                ParameterConstraintDeclaration.refusal(spec)?.let { return it }
                 val default = spec.defaultValue
-                if (default != ParameterDefault.Absent && !defaultFits(spec, default)) {
-                    return RunInputsRefusal.TheDeclarationIsNotLegal(
-                        "the parameter '${spec.name}' declares the default '${default.textOrNull()}', " +
-                            "which does not fit the type '${spec.type}'",
-                    )
+                if (default != ParameterDefault.Absent) {
+                    if (!defaultFits(spec, default)) {
+                        return RunInputsRefusal.TheDeclarationIsNotLegal(
+                            "the parameter '${spec.name}' declares the default '${default.textOrNull()}', " +
+                                "which does not fit the type '${spec.type}'",
+                        )
+                    }
+                    val defaultText = default.textOrNull()
+                    if (defaultText != null) {
+                        ParameterConstraintCheck.violation(spec, defaultText)?.let { violation ->
+                            return RunInputsRefusal.TheDefaultBreaksAConstraint(
+                                spec.name,
+                                violation.constraint,
+                                violation.expected,
+                            )
+                        }
+                    }
                 }
             }
             return null
@@ -475,14 +496,20 @@ class RunInputs private constructor(
          *
          * `r` and `o` say the parameter is required or optional when that differs from the
          * rule the first encoding derived (no default required the value); `d` is the length
-         * of the description and the description itself, so a description cannot imitate
-         * another mark.
+         * of the description and the description itself; `c` is the length of the canonical
+         * text of the constraints and that text. Each mark is length-delimited, so a value
+         * cannot imitate another mark, and a declaration that carries none of them keeps the
+         * canonical text the first encoding wrote.
          */
         private fun extensionsOf(spec: ParameterSpec): String = buildString {
             val derived = spec.defaultValue == ParameterDefault.Absent
             if (spec.required != derived) append(if (spec.required) 'r' else 'o')
             spec.description?.let { description ->
                 append('d').append(description.length.toString()).append(':').append(description)
+            }
+            if (!spec.constraints.isEmpty) {
+                val constraints = spec.constraints.canonicalText()
+                append('c').append(constraints.length.toString()).append(':').append(constraints)
             }
         }
     }
@@ -607,5 +634,59 @@ sealed interface RunInputsRefusal {
         override val reason: String = "the-parameter-has-the-wrong-type"
         override val detail: String =
             "the value of the parameter '$parameter' does not fit the type '$expected'"
+    }
+
+    /**
+     * A declared constraint is outside the vocabulary the product can judge.
+     *
+     * The declaration travelled as data and declares a constraint that does not apply to the
+     * parameter's type, contradicts itself, names a pattern outside the bounded dialect, or
+     * carries an empty or blank closed set. The [parameter] names which declaration; [constraint]
+     * names the constraint family; [why] says what is wrong with it.
+     */
+    data class TheConstraintIsNotLegal(
+        val parameter: String,
+        val constraint: String,
+        val why: String,
+    ) : RunInputsRefusal {
+        override val reason: String = "the-parameter-constraint-is-not-legal"
+        override val detail: String =
+            "the constraint '$constraint' of the parameter '$parameter' is not legal: $why"
+    }
+
+    /**
+     * A declared default breaks a constraint the same declaration states.
+     *
+     * The default is part of the declaration and the declaration is judged before any value
+     * exists: a default that does not satisfy its own constraint is a defect of the author and
+     * never of the caller. [constraint] names the constraint family and [expected] states the
+     * rule the default would have to satisfy.
+     */
+    data class TheDefaultBreaksAConstraint(
+        val parameter: String,
+        val constraint: String,
+        val expected: String,
+    ) : RunInputsRefusal {
+        override val reason: String = "the-parameter-default-breaks-a-constraint"
+        override val detail: String =
+            "the default of the parameter '$parameter' breaks the constraint '$constraint': expected $expected"
+    }
+
+    /**
+     * A delivered value or an effective default breaks a constraint its parameter declares.
+     *
+     * The value fits the type of the parameter and does not satisfy one of its declarative
+     * constraints. [constraint] names the constraint family and [expected] states the rule; the
+     * value itself is not echoed in the detail, so a refusal cannot publish a value the caller
+     * sent.
+     */
+    data class TheValueBreaksAConstraint(
+        val parameter: String,
+        val constraint: String,
+        val expected: String,
+    ) : RunInputsRefusal {
+        override val reason: String = "the-parameter-value-breaks-a-constraint"
+        override val detail: String =
+            "the value of the parameter '$parameter' breaks the constraint '$constraint': expected $expected"
     }
 }

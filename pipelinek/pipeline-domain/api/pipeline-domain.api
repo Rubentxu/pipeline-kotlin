@@ -165,6 +165,15 @@ public final class dev/rubentxu/pipeline/v2/domain/BoundPurpose$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public final class dev/rubentxu/pipeline/v2/domain/BoundedRegex {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/BoundedRegex;
+	public static final field MAX_PATTERN_LENGTH I
+	public static final field MAX_REPETITION I
+	public final fun anchored (Ljava/lang/String;)Ljava/lang/String;
+	public final fun matches (Ljava/lang/String;Ljava/lang/String;)Z
+	public final fun refusalOf (Ljava/lang/String;)Ljava/lang/String;
+}
+
 public final class dev/rubentxu/pipeline/v2/domain/Capability {
 	public static final synthetic fun box-impl (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/Capability;
 	public static fun constructor-impl (Ljava/lang/String;)Ljava/lang/String;
@@ -1401,6 +1410,50 @@ public final class dev/rubentxu/pipeline/v2/domain/OptionSpec$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public final class dev/rubentxu/pipeline/v2/domain/ParameterConstraints {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Long;Ljava/lang/Long;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Long;Ljava/lang/Long;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/Integer;
+	public final fun component3 ()Ljava/lang/Integer;
+	public final fun component4 ()Ljava/lang/Long;
+	public final fun component5 ()Ljava/lang/Long;
+	public final fun component6 ()Ljava/util/List;
+	public final fun component7 ()Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;
+	public final fun copy (Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Long;Ljava/lang/Long;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;)Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Long;Ljava/lang/Long;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAllowedValues ()Ljava/util/List;
+	public final fun getFormat ()Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;
+	public final fun getMaxLength ()Ljava/lang/Integer;
+	public final fun getMaximum ()Ljava/lang/Long;
+	public final fun getMinLength ()Ljava/lang/Integer;
+	public final fun getMinimum ()Ljava/lang/Long;
+	public final fun getPattern ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isEmpty ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterConstraints$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterConstraints$Companion {
+	public final fun getNONE ()Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public abstract interface class dev/rubentxu/pipeline/v2/domain/ParameterDefault {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Companion;
 	public abstract fun textOrNull ()Ljava/lang/String;
@@ -1479,20 +1532,40 @@ public final class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Text$Compani
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public final class dev/rubentxu/pipeline/v2/domain/ParameterFormat : java/lang/Enum {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterFormat$Companion;
+	public static final field DATE Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;
+	public static final field DATE_TIME Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;
+	public static final field EMAIL Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;
+	public static final field IPV4 Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;
+	public static final field UUID Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;
+	public final fun accepts (Ljava/lang/String;)Z
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getWireName ()Ljava/lang/String;
+	public static fun valueOf (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;
+	public static fun values ()[Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterFormat$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class dev/rubentxu/pipeline/v2/domain/ParameterSpec {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterSpec$Companion;
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;
 	public final fun component4 ()Ljava/util/List;
 	public final fun component5 ()Z
 	public final fun component6 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;
-	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;
+	public final fun component7 ()Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getChoices ()Ljava/util/List;
+	public final fun getConstraints ()Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;
 	public final fun getDefaultValue ()Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;
 	public final fun getDescription ()Ljava/lang/String;
 	public final fun getName ()Ljava/lang/String;

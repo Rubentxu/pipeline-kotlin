@@ -1,5 +1,7 @@
 package dev.rubentxu.pipeline.v2.dsl
 
+import dev.rubentxu.pipeline.v2.domain.BoundedRegex
+import dev.rubentxu.pipeline.v2.domain.ParameterConstraints
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -14,7 +16,15 @@ import kotlinx.serialization.json.buildJsonObject
  * ## What this is
  *
  * A JSON Schema 2020-12 document that says which parameters a pipeline accepts, what type
- * each one has, which of them are required and what a caller may send for a closed set.
+ * each one has, which of them are required, what a caller may send for a closed set and the
+ * declarative constraints a value has to satisfy. The standard vocabulary is used only where a
+ * standard keyword means what this product enforces: `enum`, `minLength`, `maxLength`,
+ * `default`, and `pattern` (anchored, because JSON Schema matches a pattern anywhere in the
+ * value while the engine matches it in full, and written as an ECMAScript expression evaluated
+ * with the Unicode flag). The numeric range and the format travel under the product keyword
+ * `x-pipelinek-constraints`, because the standard `minimum`, `maximum` and `format` do not
+ * enforce over a text value: JSON Schema ignores a numeric bound on a text, and reads `format`
+ * as an annotation unless the `format-assertion` vocabulary is enabled.
  *
  * ## Why it is a REPRESENTATION and not another authority
  *
@@ -49,19 +59,42 @@ object ParameterDescription {
     const val DIALECT: String = "https://json-schema.org/draft/2020-12/schema"
 
     /**
+     * The keyword that carries the constraints the standard vocabulary does not enforce over a
+     * text value: the numeric range and the format.
+     *
+     * The name follows the vendor extension convention (`x-`), so a standard reader treats the
+     * value as an annotation it ignores instead of applying a rule this product never meant it
+     * to apply.
+     */
+    private const val DECLARED_CONSTRAINTS: String = "x-pipelinek-constraints"
+
+    /**
      * The description of [declaration].
      *
-     * The declaration is read and not interpreted: a type this product does not know is
-     * described with its own name, so the document says what was declared even when the
-     * product would not be able to check a value against it.
+     * The declaration is read and not interpreted: the type of each parameter is the name the
+     * declaration gave it and every declared constraint is projected field by field. A
+     * declaration a run refuses is NOT described: the schema of an inadmissible declaration
+     * would be a form whose every submission the validator refuses. The judgment is
+     * [RunInputs.declarationRefusal], the same one [RunInputs.of] applies, so the projection
+     * and the run cannot disagree about what is admissible.
+     *
+     * @throws IllegalArgumentException when [RunInputs.declarationRefusal] refuses
+     *   [declaration]; the message carries the reason code and the detail of the refusal.
      */
-    fun of(declaration: List<ParameterSpec>): JsonObject = buildJsonObject {
-        put("\$schema", JsonPrimitive(DIALECT))
-        put("type", JsonPrimitive("object"))
-        put("properties", propertiesOf(declaration))
-        put("required", requiredOf(declaration))
-        put("propertyNames", propertyNames())
-        put("additionalProperties", JsonPrimitive(false))
+    fun of(declaration: List<ParameterSpec>): JsonObject {
+        RunInputs.declarationRefusal(declaration)?.let { refusal ->
+            throw IllegalArgumentException(
+                "the declaration is one a run refuses (${refusal.reason}): ${refusal.detail}",
+            )
+        }
+        return buildJsonObject {
+            put("\$schema", JsonPrimitive(DIALECT))
+            put("type", JsonPrimitive("object"))
+            put("properties", propertiesOf(declaration))
+            put("required", requiredOf(declaration))
+            put("propertyNames", propertyNames())
+            put("additionalProperties", JsonPrimitive(false))
+        }
     }
 
     /**
@@ -120,7 +153,37 @@ object ParameterDescription {
         if (accepted.isNotEmpty()) {
             put("enum", JsonArray(accepted.map { JsonPrimitive(it) }))
         }
+        val constraints = spec.constraints
+        constraints.pattern?.let { put("pattern", JsonPrimitive(BoundedRegex.anchored(it))) }
+        constraints.minLength?.let { put("minLength", JsonPrimitive(it)) }
+        constraints.maxLength?.let { put("maxLength", JsonPrimitive(it)) }
+        declaredConstraintsOf(constraints)?.let { put(DECLARED_CONSTRAINTS, it) }
         spec.defaultValue.textOrNull()?.let { put("default", JsonPrimitive(it)) }
+    }
+
+    /**
+     * The constraints the document carries under `x-pipelinek-constraints`, or null when the
+     * declaration declares none of them.
+     *
+     * ## Why a product keyword and not the standard names
+     *
+     * Because the standard keywords mean something else than this declaration says: `minimum`
+     * and `maximum` constrain a JSON number and a JSON Schema validator ignores them on a
+     * text, and `format` is an annotation unless a consumer enables the `format-assertion`
+     * vocabulary. Written at the top level they would describe a rule no standard validator
+     * applies while the declaration applies it to the text. The three constraints therefore
+     * travel together under a vendor keyword, which a standard reader ignores and a reader of
+     * this product reads as what it is.
+     */
+    private fun declaredConstraintsOf(constraints: ParameterConstraints): JsonObject? {
+        if (constraints.minimum == null && constraints.maximum == null && constraints.format == null) {
+            return null
+        }
+        return buildJsonObject {
+            constraints.minimum?.let { put("minimum", JsonPrimitive(it)) }
+            constraints.maximum?.let { put("maximum", JsonPrimitive(it)) }
+            constraints.format?.let { put("format", JsonPrimitive(it.wireName)) }
+        }
     }
 
     /**
@@ -130,7 +193,7 @@ object ParameterDescription {
         when (spec.type) {
             RunInputs.TYPE_BOOLEAN -> listOf("true", "false")
             RunInputs.TYPE_CHOICE -> spec.choices
-            else -> emptyList()
+            else -> spec.constraints.allowedValues.orEmpty()
         }
 
     /**
@@ -164,10 +227,38 @@ object ParameterDescription {
      * The prefixes the product owns, as a regular expression.
      *
      * It is built from the validator's own prefixes, read and not copied, for the same reason
-     * the shape of a name is.
+     * the shape of a name is. Each prefix is escaped for the declared dialect: an ECMAScript
+     * expression read with the Unicode flag refuses an escape before a character that is not
+     * a syntax character, so the escape is the one that dialect reads and not a quoting form
+     * of another flavour.
      */
     private val RESERVED_PATTERN: String =
         RunInputs.RESERVED_PREFIXES.joinToString("|", prefix = "^(", postfix = ")") {
-            Regex.escape(it)
+            escapeForPattern(it)
         }
+
+    /** The characters an unescaped pattern of the declared dialect reads as operators. */
+    private const val PATTERN_SYNTAX: String = "\\^$.|?*+()[]{}/"
+
+    /**
+     * [text] as the literal body of a pattern in the declared dialect.
+     *
+     * Every syntax character is escaped one by one and every line terminator is written as
+     * its escape sequence; any other character stands for itself. Quoting the whole text
+     * with a pair of delimiters is not an option: that quoting form belongs to another regex
+     * flavour, and this dialect reads the escape of a letter as an error when the Unicode
+     * flag is on.
+     */
+    private fun escapeForPattern(text: String): String = buildString {
+        for (character in text) {
+            when {
+                character in PATTERN_SYNTAX -> append('\\').append(character)
+                character == '\n' -> append("\\n")
+                character == '\r' -> append("\\r")
+                character == '\u2028' -> append("\\u2028")
+                character == '\u2029' -> append("\\u2029")
+                else -> append(character)
+            }
+        }
+    }
 }

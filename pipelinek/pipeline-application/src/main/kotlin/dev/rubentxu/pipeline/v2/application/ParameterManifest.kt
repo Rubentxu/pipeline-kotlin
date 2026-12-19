@@ -111,8 +111,10 @@ internal object ParameterManifest {
             contract += spec ?: return ParameterManifestReading.Unreadable(
                 "the parameter at position $position of '$FIELD_CONTRACT' is not one this build reads: " +
                     "a parameter carries a 'name' and a 'type' that are not blank, maybe a " +
-                    "'defaultValue', 'choices' and a 'description' that are texts, and maybe a " +
-                    "'required' that is a boolean, and no field this build does not know",
+                    "'defaultValue', 'choices' and a 'description' that are texts, maybe a " +
+                    "'required' that is a boolean, maybe a 'constraints' object with the fields " +
+                    "'pattern', 'minLength', 'maxLength', 'minimum', 'maximum', 'enum' and " +
+                    "'format', and no field this build does not know",
             )
         }
         return ParameterManifestReading.Read(ApprovedParameterManifest(scriptSha256, contract, contractSha256))

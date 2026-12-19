@@ -7,6 +7,7 @@ import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.dsl.DslRuntimeConfigScope
 import dev.rubentxu.pipeline.v2.dsl.ParameterDescription
 import dev.rubentxu.pipeline.v2.dsl.RunInputs
+import dev.rubentxu.pipeline.v2.dsl.RunInputsRefusal
 import dev.rubentxu.pipeline.v2.events.durable.InMemoryEventStore
 import dev.rubentxu.pipeline.v2.runtime.SystemRuntimeConfig
 import dev.rubentxu.pipeline.v2.scripting.CompiledScriptCache
@@ -93,8 +94,16 @@ internal fun validateScript(
     //
     // A script that did not compile is NOT described here: the diagnostics of the
     // failure are what the operator has to read, and they are printed below.
+    //
+    // The declaration is judged BEFORE it is projected, by the same judgment a run
+    // applies: a description of a declaration no run accepts would be a form whose every
+    // submission is refused. The refusal is named by its reason code and its detail, and
+    // no schema is printed.
     if (config.describeParameters && compileResult.isSuccess) {
         val declaration = pipelineSpecOf(compileResult)?.parameters.orEmpty()
+        RunInputs.declarationRefusal(declaration)?.let { refusal ->
+            return declarationRefused(err, "no parameter description", refusal)
+        }
         out.println(
             Json.encodeToString(
                 JsonObject.serializer(),
@@ -200,7 +209,7 @@ private fun printParameterManifest(
     err: PrintStream,
 ): CliExit {
     RunInputs.declarationRefusal(declaration)?.let { refusal ->
-        return manifestRefused(err, "the declaration is one a run refuses (${refusal.reason}): ${refusal.detail}")
+        return declarationRefused(err, "no parameter manifest", refusal)
     }
     if (digestOrNull(scriptPath) != scriptSha256) {
         return manifestRefused(err, "the script changed while it was compiled, so no manifest names its bytes")
@@ -211,6 +220,22 @@ private fun printParameterManifest(
 
 private fun manifestRefused(err: PrintStream, reason: String): CliExit {
     err.println("VALIDATION FAILED: no parameter manifest: $reason")
+    return CliExit.INVALID_ARGUMENT
+}
+
+/**
+ * The refusal of a declaration a run refuses, printed on [err] as one line with its reason
+ * code and answered with the invalid-argument exit.
+ *
+ * [subject] names what was not printed (the manifest or the description). The judgment that
+ * produced [refusal] is [RunInputs.declarationRefusal], the same one a run applies: the
+ * refusal is reported and never thrown, so the operator reads a reason and no stack trace.
+ */
+private fun declarationRefused(err: PrintStream, subject: String, refusal: RunInputsRefusal): CliExit {
+    err.println(
+        "VALIDATION FAILED: $subject: the declaration is one a run refuses " +
+            "(${refusal.reason}): ${refusal.detail}",
+    )
     return CliExit.INVALID_ARGUMENT
 }
 

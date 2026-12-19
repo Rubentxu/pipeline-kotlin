@@ -80,6 +80,32 @@ pipeline lee del entorno son:
 La credencial `staging-kubeconfig` es una credencial de **fichero** cuyo contenido es un
 kubeconfig con permiso sobre el namespace del staging y sobre nada más.
 
+### Los parámetros que declara
+
+El pipeline declara en el DSL los valores que una corrida puede entregar:
+
+```kotlin
+parameters {
+    string("APP_SOURCE_URL", required = false)
+    string("APP_SOURCE_COMMIT", required = false)
+    string("COVERAGE_MIN", required = false)
+    // ... y los del registry, de la imagen y del staging
+}
+```
+
+Son opcionales: la plantilla de flota sigue siendo quien lleva sus valores, y una corrida que
+entrega uno lo gana:
+
+```bash
+pipelinek run --db run.db --control-root ctl \
+  --param APP_SOURCE_URL=https://github.com/spring-projects/spring-petclinic.git \
+  --param APP_SOURCE_COMMIT=500158f732419217507c7656904b8e6aa1bcc0d6 \
+  examples/ci-cd/petclinic/petclinic.pipeline.kts
+```
+
+Un valor que la declaración no admite se rechaza por nombre antes de que la corrida empiece, y
+la invocación por entorno (la de siempre) sigue funcionando igual.
+
 ### Cómo se depura un fallo de prueba
 
 1. La consola del build dice la etapa y la suite: `unit-failures=2` manda a los informes de
@@ -152,6 +178,32 @@ pipeline reads from the environment are:
 
 The `staging-kubeconfig` credential is a **file** credential whose contents are a kubeconfig with
 power over the staging's namespace and nothing else.
+
+### The parameters it declares
+
+The pipeline declares in the DSL the values a run may deliver:
+
+```kotlin
+parameters {
+    string("APP_SOURCE_URL", required = false)
+    string("APP_SOURCE_COMMIT", required = false)
+    string("COVERAGE_MIN", required = false)
+    // ... and the ones of the registry, of the image and of the staging
+}
+```
+
+They are optional: the fleet template keeps carrying their values, and a run that delivers one
+wins over it:
+
+```bash
+pipelinek run --db run.db --control-root ctl \
+  --param APP_SOURCE_URL=https://github.com/spring-projects/spring-petclinic.git \
+  --param APP_SOURCE_COMMIT=500158f732419217507c7656904b8e6aa1bcc0d6 \
+  examples/ci-cd/petclinic/petclinic.pipeline.kts
+```
+
+A value the declaration does not accept is refused by name before the run starts, and the
+invocation through the environment (the one there has always been) keeps working the same.
 
 ### How to debug a failing test
 

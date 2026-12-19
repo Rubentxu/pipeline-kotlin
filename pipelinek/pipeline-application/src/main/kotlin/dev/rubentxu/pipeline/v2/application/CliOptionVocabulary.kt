@@ -179,6 +179,13 @@ internal class ParseState(
      */
     var parameterManifest: Boolean = false
     /**
+     * `--interactive`. Ask the operator for the values the run needs.
+     *
+     * FALSE by default: asking is a promise that somebody is there to answer, and the
+     * invocation that does not ask is the one that cannot hang.
+     */
+    var interactive: Boolean = false
+    /**
      * Every `--output-protocol`
      * token the operator supplied. The last one wins. Validation
      * against [dev.rubentxu.pipeline.v2.application.OutputProtocol.SUPPORTED_IDS]
@@ -369,6 +376,9 @@ private val EXECUTION_ONLY_FLAGS: List<FlagOption> =
         // reader loads no plugin, so the demand means nothing to it: refused by name rather
         // than accepted and dropped.
         FlagOption.REQUIRE_PLUGIN_TRUST,
+        // The question the operator asked the invocation to ask. A reader reads and never
+        // runs, so it has no parameters to ask for: refused by name rather than dropped.
+        FlagOption.INTERACTIVE,
     )
 
 private val EXECUTION_ONLY_VALUED: List<ValuedOption> =
@@ -501,6 +511,17 @@ private enum class FlagOption(val token: String) {
      * the script is the operator's act of approving it.
      */
     PARAMETER_MANIFEST("--parameter-manifest"),
+
+    /**
+     * Ask the operator for the values the run needs.
+     *
+     * A BOOLEAN with no value: the only question is whether the invocation asks, and a
+     * spelling that took a value would invite a policy this runtime does not implement.
+     *
+     * It belongs to a verb that RUNS, because the values it asks for are the inputs of a
+     * run, and the plan of the run is built from them.
+     */
+    INTERACTIVE("--interactive"),
     ;
 
     companion object {
@@ -627,6 +648,7 @@ private object FlagOptions {
         FlagOption.REQUIRE_PLUGIN_TRUST -> flag(index) { state.requirePluginTrust = true }
         FlagOption.DESCRIBE_PARAMETERS -> flag(index) { state.describeParameters = true }
         FlagOption.PARAMETER_MANIFEST -> flag(index) { state.parameterManifest = true }
+        FlagOption.INTERACTIVE -> flag(index) { state.interactive = true }
     }
 
     /** A flag occupies exactly one position, so its outcome never depends on what follows it. */

@@ -38,6 +38,15 @@ WHAT COUNTS AS PROVENANCE
   A commit: a bare hexadecimal word of seven characters or more, which in a
   comment is only ever a hash somebody pasted. It must carry both a letter and
   a digit: `decades` and `999999999` are words and a glob, not hashes.
+  ONE form is exempt: the header of a DERIVED copy of an example, which names
+  the file the copy was generated from and the commit of the repository of the
+  examples the pin was taken at. That commit is the TRACEABILITY of the copy
+  and not a hash somebody pasted, and the header is the first line of the file
+  the tool writes. The exemption recognises THAT form and nothing else: a sha
+  anywhere else in the tree is still a sha somebody pasted. The repository of
+  the examples writes the line (`tools/petclinic-source.py`) and the guard of
+  the home exempts the same line of the pipeline comments
+  (`scripts/check-pipeline-comments.py`).
 
   A management document: the name of a document that decides the work rather
   than describing the code. `ROADMAP` and `BACKLOG` are matched in any case,
@@ -297,6 +306,17 @@ FALSE_POSITIVES = {
 }
 
 EXEMPT_LINE = re.compile(r"^\s*//@")
+
+# The header of a derived copy of an example, and ONLY that form: the line a
+# `// GENERATED` or `// GENERATED-DIVERGENTE` header of the repository of the
+# examples opens with, carrying the file it comes from and the commit of that
+# repository the pin was taken at. The commit it names is the traceability of
+# the copy, not a hash somebody pasted, so the commit rule does not apply to
+# it. The form is recognised WHOLE (repository, path and commit), so a sha that
+# merely looks like one is still a sha somebody pasted.
+GENERATED_HEADER = re.compile(
+    r"^// GENERATED(?:-DIVERGENTE)? from \S+ at (?P<commit>[0-9a-f]{7,40}) — "
+)
 
 # The tracked source trees. `scripts/` is here as well as the product: the gate
 # and the launcher are source too, and a guard that stops at the edge of the
@@ -590,6 +610,9 @@ def scan(rel: str, text: str, spans, index):
         if section:
             reasons.append("seccion " + section.group(0))
         commits = [h for h in HASH.findall(block) if looks_like_hash(h)]
+        generated = GENERATED_HEADER.match(block) if line_no == 1 else None
+        if generated:
+            commits = [h for h in commits if h != generated.group("commit")]
         if commits:
             reasons.append("commit " + ",".join(sorted(set(commits))[:4]))
         documents = sorted({d.upper() for d in DOCUMENT.findall(block)})
@@ -685,6 +708,11 @@ def code_identifiers(text: str, spans) -> set:
 # a tokeniser that reads a heredoc body as code -- the apostrophe opens a
 # quote that never closes and the tail goes invisible -- and green with this
 # one.
+#
+# The exemption of the derived copy is measured the same way, and in both
+# directions: the header of the copy carries no finding, a commit pasted in
+# another line of the same file does, and a commit pasted in a first line that
+# is not that header does. An exemption nobody measured is a hope.
 
 SELF_CHECK_SOURCE = """# WU-LPR-402
 cat <<EOF
@@ -695,6 +723,27 @@ EOF
 
 # The lines the probe expects to carry a finding: the head and the tail.
 SELF_CHECK_LINES = (1, 5)
+
+# The header of a derived copy of an example, and the commit it names. That
+# commit is the traceability of the copy and not a hash somebody pasted, so the
+# commit rule does not apply to it, and the probe has to see that it does not.
+GENERATED_HEADER_SOURCE = (
+    "// GENERATED-DIVERGENTE from pipelinek-fabric-examples/pipelines/"
+    "petclinic-maven.pipeline.kts at 3392ed1 — do not edit the body by hand\n"
+)
+
+# The same header, and a commit somebody pasted in the SECOND line of the
+# file. The header does not excuse that one: the exemption recognises the
+# header and nothing else, so a sha anywhere else is still a sha.
+PASTED_COMMIT_SOURCE = (
+    GENERATED_HEADER_SOURCE
+    + "// the commit 500158f7 was pasted here\n"
+)
+
+# A first line that is NOT the header of a derived copy, and carries a commit
+# somebody pasted. The exemption recognises the FORM of the header and not the
+# position of the line, so this one is still a sha somebody pasted.
+ORDINARY_FIRST_LINE_SOURCE = "// the commit 500158f7 was pasted here\n"
 
 
 def self_check() -> list:
@@ -707,6 +756,11 @@ def self_check() -> list:
     an invisible one. The probe therefore asks for both lines, and a
     tokeniser that cannot see the tail fails here before it ever reaches the
     tree.
+
+    A second pair of fixtures measures the exemption of the derived copy in
+    both directions: the header of the copy carries no finding, and a commit
+    pasted in the second line of the same file does. An exemption that is not
+    measured is a hope, and a hope is not a rule.
     """
     spans, complete = shell_scan(SELF_CHECK_SOURCE)
     problems = []
@@ -718,6 +772,28 @@ def self_check() -> list:
     for line_no in SELF_CHECK_LINES:
         if line_no not in found:
             problems.append(f"la sonda no vio el comentario de la linea {line_no}")
+
+    # The exemption of the derived copy, measured in both directions: the
+    # header carries no finding, and a commit pasted in any other line does.
+    generated_spans = kotlin_comment_spans(GENERATED_HEADER_SOURCE)
+    generated_index = code_identifiers(GENERATED_HEADER_SOURCE, generated_spans)
+    generated_found = scan(
+        "derived-copy.kts", GENERATED_HEADER_SOURCE, generated_spans, generated_index
+    )
+    if generated_found:
+        problems.append("la cabecera de una copia derivada se leyo como un comentario con procedencia")
+    pasted_spans = kotlin_comment_spans(PASTED_COMMIT_SOURCE)
+    pasted_index = code_identifiers(PASTED_COMMIT_SOURCE, pasted_spans)
+    pasted_found = {line_no for line_no, _why, _snippet
+                    in scan("derived-copy.kts", PASTED_COMMIT_SOURCE, pasted_spans, pasted_index)}
+    if 2 not in pasted_found:
+        problems.append("la sonda no vio el commit pegado en la segunda linea")
+    ordinary_spans = kotlin_comment_spans(ORDINARY_FIRST_LINE_SOURCE)
+    ordinary_index = code_identifiers(ORDINARY_FIRST_LINE_SOURCE, ordinary_spans)
+    ordinary_found = {line_no for line_no, _why, _snippet
+                      in scan("ordinary.kts", ORDINARY_FIRST_LINE_SOURCE, ordinary_spans, ordinary_index)}
+    if 1 not in ordinary_found:
+        problems.append("la sonda no vio el commit pegado en una primera linea que no es cabecera")
     return problems
 
 

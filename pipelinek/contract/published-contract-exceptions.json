@@ -2889,6 +2889,111 @@
       ],
       "authorized_removals": [],
       "evidence": "Measured on the tree at commit ff3191101ae032c2c6180a643bbf960aae3db4bc: ServiceParametersProtocolTest in pipelinek/pipeline-service-client/src/test/kotlin/dev/rubentxu/pipeline/v2/service/ServiceParametersProtocolTest.kt pins the encoded constraints fields as JSON numbers and the uuid wire name, the round-trip, the absent constraints key and unchanged digest for a legacy declaration, a constraints object without format round-tripping, and the malformed constraints objects refused as malformed lines; :pipeline-service-client:apiCheck reads the unchanged baseline at git show ff3191101ae032c2c6180a643bbf960aae3db4bc:pipelinek/pipeline-service-client/api/pipeline-service-client.api green. The cross-client corpus the validator and projection share is pipelinek/contract/parameter-constraint-fixtures.json."
+    },
+    {
+      "module": "pipeline-domain",
+      "sha": "a3a2abc29ce959ab49eccb54ac46a051b2d770a3",
+      "surface": "the class ParameterSpec, the declaration of ONE parameter of a pipeline: its constructor, copy and default-marker overloads gain the trailing activeIf and requiredIf fields, and the sealed interface ParameterDefault gains the case Conditional",
+      "change": "ParameterSpec gains two trailing components, activeIf and requiredIf, both of the type ParameterCondition and both null by default, so a declaration that states no condition keeps its shape and its meaning. The seven-argument constructor <init>(String,String,ParameterDefault,List,boolean,String,ParameterConstraints)V, its synthetic default-marker overload, copy(String,String,ParameterDefault,List,boolean,String,ParameterConstraints) and copy$default(...) are replaced by nine-argument forms carrying the two conditions last; component8() and getActiveIf(), component9() and getRequiredIf() are added. The sealed ParameterDefault gains the case Conditional(condition, whenTrue, whenFalse), which declares a default CHOSEN by a condition over other declared parameters. The seven-argument shape was introduced in the unpublished commit ff3191101ae032c2c6180a643bbf960aae3db4bc and disappears at the SHA this entry names; no release tag carries it, so this entry names no published version for THAT removal and approves no removal. The published-version removals the tree still carries belong to the entry for 1351b8d226d2adf50c5fd3359d8ea515e90bb01a, which approves the four-argument shape for the versions 0.96.0 through 0.109.0. The serialized ParameterSpec gains two optional fields, activeIf and requiredIf, written only when the declaration states the corresponding condition, and the serialized ParameterDefault gains the variant conditional. A declaration that states no condition writes the document it wrote before, byte for byte.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "A PARAMETER COULD NOT STATE WHEN IT IS PART OF THE RUN AND WHEN IT IS REQUIRED. Without the fields on the declaration, a conditional obligation had to live outside the declaration that owns the parameter, would not travel with it to a child process or to a remote service, and could not be digested with the contract.",
+        "THE CONDITION IS DATA AND NOT A LAMBDA. The expression is a closed set of typed shapes that name OTHER declared parameters and relate them with an operator; it is serializable, so it can cross the wire, travel to the child and be digested with the contract. A rule that carried a function could be serialized by nothing and checked by no one.",
+        "THE TWO FIELDS ARE INDEPENDENT AND BOTH ARE NULL BY DEFAULT. activeIf says whether the parameter is part of the run at all and requiredIf says when its obligation holds; a declaration that states neither keeps the behaviour it had, and the trailing fields with a default keep every such declaration source-compatible.",
+        "WHY THE SEALED INTERFACE GAINS A CASE IS A SOURCE BREAK: a consumer outside this repository that writes an exhaustive when over ParameterDefault stops compiling after the change. The addition is deliberate and recorded here: the alternative, a second field carrying the conditional default beside the default, would have been two answers about what the default of a parameter is.",
+        "THE INSTRUMENT IS THE DOMAIN TESTS AND THE ABI GATE: ParameterConditionTest pins the round trip of every shape of the expression and the text that names a declaration by digest; the module suite is green over the whole of pipeline-domain; :pipeline-domain:apiCheck reads the regenerated baseline green.",
+        "WHAT THIS ENTRY DOES NOT AUTHORIZE: the removal of any member against a published version, a second spelling of the condition, a change of the meaning of the existing fields, or a further change of the shape of ParameterSpec without its own recorded entry."
+      ],
+      "removal_boundary": "the published class keeps the declaration of a parameter with its typed default, its obligation, its description, its constraints and the two conditions that make it conditional; ParameterDefault keeps its three states and gains the conditional one. What this entry does NOT authorize: the removal of any member against a published version, a second spelling of the condition, or a further shape change of ParameterSpec without its own recorded entry.",
+      "supersedes": null,
+      "applies_to_versions": [
+        "0.96.0",
+        "0.97.0",
+        "0.98.0",
+        "0.99.0",
+        "0.99.1",
+        "0.100.0",
+        "0.101.0",
+        "0.101.1",
+        "0.102.0",
+        "0.103.0",
+        "0.104.0",
+        "0.105.0",
+        "0.108.0",
+        "0.109.0"
+      ],
+      "authorized_removals": [],
+      "evidence": "Measured on the tree at commit a3a2abc29ce959ab49eccb54ac46a051b2d770a3: the regenerated baseline of pipeline-domain removes exactly the four seven-argument members of ParameterSpec (the constructor, its synthetic default-marker constructor, copy and copy$default) and adds the nine-argument forms, component8, component9, getActiveIf and getRequiredIf, together with the new ParameterCondition, ParameterOperand and ParameterOperator declarations and the new ParameterDefault$Conditional case; :pipeline-domain:apiCheck reads the regenerated baseline green. No release tag publishes the seven-argument shape: measured with git show <tag>:pipelinek/pipeline-domain/api/pipeline-domain.api over the tags v0.96.0 through v0.109.0, every one of them carries the four-argument String constructor that the entry for 1351b8d226d2adf50c5fd3359d8ea515e90bb01a already approves, and the seven-argument shape was introduced by the unpublished commit ff3191101ae032c2c6180a643bbf960aae3db4bc. The versions this entry names are the ones whose published surface declares ParameterDefault, measured the same way over the same tags: ParameterDefault is declared from v0.96.0 on, and it is not declared before it. ParameterConditionTest in the tree of the SHA pins the round trip of every shape of the expression and the text that names two conditions that differ apart."
+    },
+    {
+      "module": "pipeline-scripting-api",
+      "sha": "a3a2abc29ce959ab49eccb54ac46a051b2d770a3",
+      "surface": "the sealed interface RunInputsRefusal, the vocabulary of the refusals of the parameter channel, which gains four cases; the sealed interface ParameterValue, which gains the case Inactive; the class ParametersScope, which gains the methods activeIf, requiredIf and defaultWhen; and the new scopes ParameterConditionScope and ParameterConditionalDefaultScope",
+      "change": "The sealed interface RunInputsRefusal gains the cases TheConditionReferencesAnUndeclaredParameter, TheConditionComparesIncompatibleTypes, TheConditionFormsACycle and TheParameterIsInactive, each with the reason code the judge answers: the-condition-references-an-undeclared-parameter, the-condition-compares-incompatible-types, the-condition-forms-a-cycle and the-parameter-is-inactive. The sealed interface ParameterValue gains the case Inactive, the state of a parameter whose condition does not hold: it is not Absent, it is not a value and it is not part of the run. The class ParametersScope gains three methods, activeIf(name, condition), requiredIf(name, condition) and defaultWhen(name, block), which build the conditional rules of a declaration; the classes ParameterConditionScope and ParameterConditionalDefaultScope are new and carry the expressions the methods take. No published member is removed and no published signature changes: the regenerated dump of pipeline-scripting-api differs from the previous one in additions alone.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "THE REFUSALS TRAVEL AND HAVE TO BE NAMED. The judge of a declaration answers a client that asks for a form, a service that describes a contract and a run that admits its inputs; a refusal that arrives as an exception sends the caller to read a stack trace to learn what to fix, and a refusal that does not name its rule cannot be acted on.",
+        "WHY A SEALED INTERFACE GAINS A CASE IS A SOURCE BREAK: a consumer outside this repository that writes an exhaustive when over RunInputsRefusal or over ParameterValue stops compiling after the change. The additions are deliberate and recorded here.",
+        "THE THREE STATES OF A PARAMETER STAY THREE. A parameter nobody provisioned is Absent, one delivered as the empty text is a value, and one whose condition does not hold is Inactive: a parameter that is not part of THIS run, that carries no value, that is not exported and whose obligation is suspended. The fourth state is the one that needed a name of its own.",
+        "THE AUTHORING SURFACE IS ADDITIVE. The three new methods of ParametersScope build DATA: the block an author writes produces a typed expression that the declaration carries, and the DSL never evaluates it. No published method of ParametersScope changes its signature and no published overload is removed.",
+        "THE INSTRUMENT IS THE MODULE SUITE AND THE ABI GATE: ConditionalParameterTest pins the judge, the resolution, the three states and the authoring surface; ConditionalDescriptionTest pins the projection; the module suite is green over the whole of pipeline-scripting-api; :pipeline-scripting-api:apiCheck reads the regenerated baseline green.",
+        "WHAT THIS ENTRY DOES NOT AUTHORIZE: the removal of any published member, a second spelling for a condition or for a state, a change of the meaning of the existing cases, or the removal of the deprecated spelling of the declaration methods."
+      ],
+      "removal_boundary": "the published surface keeps RunInputsRefusal with its cases and their reason codes, ParameterValue with its four states and gains the inactive one, and ParametersScope with string, boolean and choice in their current and historical spellings and gains the three conditional builders; the two new scopes are published beside them. What this entry does NOT authorize: the removal of any published member, a second spelling for a condition or for a state, or the removal of the deprecated spelling of the declaration methods.",
+      "supersedes": null,
+      "applies_to_versions": [
+        "0.96.0",
+        "0.97.0",
+        "0.98.0",
+        "0.99.0",
+        "0.99.1",
+        "0.100.0",
+        "0.101.0",
+        "0.101.1",
+        "0.102.0",
+        "0.103.0",
+        "0.104.0",
+        "0.105.0",
+        "0.108.0",
+        "0.109.0"
+      ],
+      "authorized_removals": [],
+      "evidence": "Measured on the tree at commit a3a2abc29ce959ab49eccb54ac46a051b2d770a3: the regenerated baseline of pipeline-scripting-api differs from the previous one in additions alone, with no removed line; :pipeline-scripting-api:apiCheck reads the regenerated baseline green. The versions this entry names are the ones whose published surface declares the sealed interface RunInputsRefusal, measured with git show <tag>:pipelinek/pipeline-scripting-api/api/pipeline-scripting-api.api over the tags v0.96.0 through v0.109.0: the interface and its seven cases are declared from v0.96.0 on and are not declared before it. The case ParameterValue$Inactive is new and no published version declares ParameterValue at all, measured over the same tags, so the source break it carries has no published consumer. ConditionalParameterTest and ConditionalDescriptionTest in the tree of the SHA pin the judge, the three states, the authoring surface and the projection."
+    },
+    {
+      "module": "pipeline-service-client",
+      "sha": "a3a2abc29ce959ab49eccb54ac46a051b2d770a3",
+      "surface": "the wire shape of a declaration in parameterContract (ServiceCodec.encodeParameterContract), its reading by ServiceCodec/ParameterContractCodec, and the digest parameterContractDigest",
+      "change": "A declaration on the wire gains three optional fields, and only when the declaration states the corresponding rule: activeIf and requiredIf carry the typed expression of the condition, and defaultWhen carries the condition that chooses the default together with the two defaults it chooses between. The condition travels as the polymorphic form of the expression, with the shapes named comparison, all, any and not, the operands named field and literal, and the operator named EQUALS, NOT_EQUALS, LESS_THAN, LESS_OR_EQUAL, GREATER_THAN or GREATER_OR_EQUAL. READING IS FAIL-CLOSED: a condition that is not a shape this build reads, a field it does not know inside it, or a declaration that carries both a default and a conditional default refuses the whole declaration as a malformed line. The obligation the first version derived is unchanged for a declaration that declares no default; a declaration that declares a CONDITIONAL default is a declaration that declares a default, so the derived obligation is the optional one. The digest of a declaration that states no condition keeps its bytes, and a declaration that states one appends the marks of its rules after the ones it already carried. The wire schema stays pipelinek.service/2 and no published member is removed.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "THE WIRE HAD TO CARRY THE CONDITIONALITY TOO. A declaration travels from the author to the service and to a child; if the conditions stayed out of parameterContract, the service could not judge the declaration it was asked to run and could not describe the conditionality to a client.",
+        "THE OBJECT IS CLOSED AND FAILS CLOSED LIKE THE REST OF THE DECLARATION. A condition is a shape this build reads or a malformed line; a field read with the rest ignored is a rule nobody applied.",
+        "THE LEGACY SHAPE AND THE LEGACY DIGEST KEEP THEIR BYTES. A declaration that states no condition writes no new key and hashes to the digest it had, so the manifests that were approved carry a digest this build still names them with.",
+        "THE WIRE SCHEMA STAYS pipelinek.service/2: the shape of the line did not change, only an optional field of the declaration gained a closed object; the refusals travel through the existing ParametersRefused(reason, detail) with the reason codes the judge names, so no new refusal shape is published.",
+        "THE INSTRUMENT IS THE CODEC'S CONTRACT TESTS AND THE ABI GATE: ServiceConditionalParametersTest pins the round trip of the conditions and of the conditional default, the digest that tells two declarations apart, and the malformed condition that refuses the declaration; :pipeline-service-client:apiCheck reads the unchanged baseline green.",
+        "WHAT THIS ENTRY DOES NOT AUTHORIZE: the removal of any published member, a second spelling of the condition, a relaxation of the closed reading, or a change of the wire schema version."
+      ],
+      "removal_boundary": "the published wire keeps run.start's parameters and parameterContract, describe.parameters, encodeParameterContract and parameterContractDigest, with the legacy shape for every declaration the first wire could state and the optional closed conditional fields for the rest; the reading of a conditional field outside that closed shape is refused. What this entry does NOT authorize: the removal of any published member, a second spelling of the condition, or a relaxation of the closed reading.",
+      "supersedes": null,
+      "applies_to_versions": [
+        "0.96.0",
+        "0.97.0",
+        "0.98.0",
+        "0.99.0",
+        "0.99.1",
+        "0.100.0",
+        "0.101.0",
+        "0.101.1",
+        "0.102.0",
+        "0.103.0",
+        "0.104.0",
+        "0.105.0",
+        "0.108.0",
+        "0.109.0"
+      ],
+      "authorized_removals": [],
+      "evidence": "Measured on the tree at commit a3a2abc29ce959ab49eccb54ac46a051b2d770a3: ServiceConditionalParametersTest in pipelinek/pipeline-service-client/src/test/kotlin/dev/rubentxu/pipeline/v2/service/ServiceConditionalParametersTest.kt pins the round trip of a declaration that carries a condition and of one that carries a conditional default, that the digest tells two declarations whose conditions differ apart, and that a line whose condition is not a condition refuses the whole declaration; :pipeline-service-client:apiCheck reads the unchanged baseline at git show a3a2abc29ce959ab49eccb54ac46a051b2d770a3:pipelinek/pipeline-service-client/api/pipeline-service-client.api green, because no published member of the module changed. The versions this entry names are the ones whose published surface declares the class ServiceCodec, measured with git show <tag>:pipelinek/pipeline-service-client/api/pipeline-service-client.api over the tags v0.96.0 through v0.109.0: it is declared from v0.96.0 on and is not declared before it."
     }
   ]
 }

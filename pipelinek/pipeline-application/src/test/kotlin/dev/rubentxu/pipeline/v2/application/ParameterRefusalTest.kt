@@ -84,22 +84,22 @@ import java.nio.file.Path
  * rows ask for the head —the subject of the refusal— and for the rule and the detail in the
  * slots the sentence declares for them.
  *
- * ## Why the five routes are compared with EACH OTHER
+ * ## Why the routes that refuse the parameters are compared with EACH OTHER
  *
  * Because the guarantee is that they agree, and a row that froze one sentence would only
- * protect that sentence. The three routes that NAME a parameter —the declaration, the export
- * and the options— are compared with each other after the parts that differ are replaced by
- * markers, and the two that name none are compared with them by the FORM of the sentence and
- * by the exit it means.
+ * protect that sentence. The routes that NAME a parameter —the declaration, the export and
+ * the options— are compared with each other after the parts that differ are replaced by
+ * markers, and the routes that name none are compared with them by the FORM of the sentence
+ * and by the exit it means.
  *
- * ## Why the row exercises FIVE of the SEVEN routes of the carrier
+ * ## Why the carrier refuses in more ways than the routes row exercises
  *
- * Because the carrier refuses in seven ways, and the routes that NAME a parameter are three
- * of them: the declaration, the export and the options. The other four —the two places, the
- * snapshot, the interactive session and the description of the script— name none, and a
- * route that names none cannot join a comparison about the subject that names one. The row
- * therefore exercises the five whose subject this law is about, and the two it leaves out
- * are the ones whose subject is the run.
+ * Because the carrier refuses the interactive session and the description of the script too,
+ * and neither of them names a parameter: they answer with the subject of the run. A route
+ * that names no parameter cannot join a comparison about the subject that names one, so the
+ * comparison is about the routes that name a parameter and not about every refusal of the
+ * carrier. The rule that says which route belongs in it is the one the KDoc of the carrier
+ * states, and the row that carries it declares which routes it exercises.
  *
  * ## Why the FORM of a route keeps the WORDS of its subject
  *
@@ -304,8 +304,33 @@ class ParameterRefusalTest {
         )
     }
 
+    /**
+     * The routes that refuse the parameters of a run answer with the same form.
+     *
+     * ## What this row exercises
+     *
+     * The routes that refuse the PARAMETERS of a run: the declaration, the export, the
+     * options, the two places and the snapshot. The carrier refuses in more ways than that —
+     * the interactive session and the description of the script are refusals of something
+     * else— and those are not exercised here.
+     *
+     * ## Why the routes that are left out are not in the comparison
+     *
+     * Because they name no parameter: they answer with the subject of the run or with the
+     * subject of the snapshot, and a route that names none cannot join a comparison about the
+     * subject that names one. A route that DOES name a parameter has to enter it: that is the
+     * rule the KDoc of the carrier states, and it is what says which route belongs here.
+     *
+     * ## What the row asserts
+     *
+     * That every route it exercises answers with the FORM of a refusal —the subject, the
+     * verb, the word of the rule and the detail— and with the same exit; that the routes that
+     * name a parameter answer with the SAME form among themselves, after the parts that
+     * differ are replaced by markers; and that the routes it exercises and that name none do
+     * not borrow the name of a parameter.
+     */
     @Test
-    fun `the five routes that refuse the parameters answer with the same form and the same exit`(
+    fun `the routes that name a parameter answer with the same form and the same exit, and the ones that name none do not borrow a parameter`(
         @TempDir root: Path,
     ) {
         val declaration = listOf(ParameterSpec(name = "target", type = RunInputs.TYPE_STRING, required = false))

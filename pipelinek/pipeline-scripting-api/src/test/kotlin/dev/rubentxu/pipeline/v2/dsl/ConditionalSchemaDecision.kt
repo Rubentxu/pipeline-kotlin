@@ -12,11 +12,20 @@ import kotlinx.serialization.json.jsonPrimitive
  * ## Why the subset
  *
  * Because the conditional obligation is what is under trial: the projection emits `if`,
- * `then`, `else`, `allOf`, `required`, `properties`, `const` and `not`, and every one
- * of them is read exactly as the 2020-12 dialect defines it. The rest of the document — the
- * types, the closed sets, the patterns and the names — is the part the engine checks with its
- * OWN rules, and the rows of the parity speak about the conditional obligation only, so the
- * declarations they use declare no constraint.
+ * `then`, `else`, `allOf`, `anyOf`, `required`, `properties`, `const` and `not`, and
+ * every one of them is read exactly as the 2020-12 dialect defines it. The rest of the
+ * document — the types, the closed sets, the patterns and the names — is the part the engine
+ * checks with its OWN rules, and the rows of the parity speak about the conditional
+ * obligation only, so the declarations they use declare no constraint.
+ *
+ * ## Why the keywords of the projection are read WHOLE
+ *
+ * Because a keyword this evaluator does not know is a keyword it would read as an empty
+ * schema, and an empty schema is satisfied by everything: the condition of an `if` would
+ * hold always, the `else` would never be taken, and the row that says the schema never
+ * refuses a submission the engine accepts would pass over a projection that lies. Every
+ * keyword the projection can emit is read here, and the grid of the parity carries a
+ * declaration for each of them.
  */
 internal object ConditionalSchemaDecision {
 
@@ -49,7 +58,23 @@ internal object ConditionalSchemaDecision {
                 if (!satisfies(entry, submission)) return false
             }
         }
+        val anyOf = schema["anyOf"] as? JsonArray
+        if (anyOf != null && !anySatisfied(anyOf, submission)) return false
         return true
+    }
+
+    /**
+     * Whether AT LEAST ONE of the branches satisfies the submission.
+     *
+     * A disjunction holds when one of its branches holds, and it does not hold when none of
+     * them does.
+     */
+    private fun anySatisfied(branches: JsonArray, submission: Map<String, String>): Boolean {
+        for (element in branches) {
+            val branch = element as? JsonObject ?: continue
+            if (satisfies(branch, submission)) return true
+        }
+        return false
     }
 
     /**

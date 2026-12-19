@@ -74,7 +74,7 @@ internal object ParameterRefusal {
      */
     fun againstOptions(refusal: OptionRefusal): Nothing =
         refuse(
-            parameter = refusal.parameter,
+            head = "the parameter '${refusal.parameter}' is",
             reason = refusal.reason,
             detail = refusal.detail,
         )

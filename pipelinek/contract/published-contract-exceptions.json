@@ -3075,6 +3075,131 @@
         "dev/rubentxu/pipeline/v2/dsl/PipelineSpec#copy$default(Ldev/rubentxu/pipeline/v2/dsl/PipelineSpec;Ljava/util/List;Ljava/util/List;Ljava/util/Map;Ldev/rubentxu/pipeline/v2/dsl/PostConditionSpec;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/dsl/PipelineSpec;"
       ],
       "evidence": "Measured on the committed baselines of the release tags v0.98.0 through v0.109.0 of this repository: every one of them publishes the four-argument PipelineSpec constructor, its synthetic default-marker overload, copy and copy$default, and the regenerated candidate dump carries none of those four members and adds their five-argument forms with component5() and getForm(). The instrument is the ABI gate: the baseline was regenerated with :pipeline-scripting-api:apiDump, :pipeline-scripting-api:apiCheck reads it green, and the regenerated dump is visible at the SHA with git show <sha>:pipelinek/pipeline-scripting-api/api/pipeline-scripting-api.api. The versions before 0.98.0 publish a specification without the post component and are not covered by this entry."
+    },
+    {
+      "module": "pipeline-domain",
+      "sha": "c5758fc9679677efa489f8d896f4f5f1f7872dd9",
+      "surface": "the class ParameterSpec, the declaration of ONE parameter of a pipeline: its constructor, copy and default-marker overloads gain the trailing ParameterOptionSource field, and the new declarations ParameterOptionSource and OptionDependency",
+      "change": "ParameterSpec gains a tenth component, options: ParameterOptionSource, with default null, so a declaration that names no provider keeps its shape and its meaning. The nine-argument constructor <init>(String,String,ParameterDefault,List,boolean,String,ParameterConstraints,ParameterCondition,ParameterCondition)V, its synthetic default-marker overload, copy(...) and copy$default(...) are replaced by ten-argument forms that carry the source last; component10() and getOptions() are added, and the classes ParameterOptionSource and OptionDependency are published beside the class. The nine-argument shape was introduced in the unpublished commit a3a2abc29ce959ab49eccb54ac46a051b2d770a3 and disappears at the SHA this entry names; no release tag carries it, so this entry names no published version for THAT removal and approves no removal. The published-version removals the tree still carries belong to the entry for 1351b8d226d2adf50c5fd3359d8ea515e90bb01a, which approves the four-argument shape for the versions 0.96.0 through 0.109.0. The declaration of a parameter that takes its texts from a provider is a NEW declaration: nothing published wrote one, because the vocabulary of the options did not exist.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "LA DECLARACION NO PODIA LLEVAR EL ORIGEN DE SUS TEXTOS. The declaration of a parameter carried a name, a type, a default, a choice set, an obligation, a description, constraints and two conditions, and nothing said where a set of texts that is not written in the script comes from. A caller that had to be told the texts by hand would receive a set frozen at the moment the script was written, and the answer of a provider is a fact of the moment it was asked for.",
+        "LA REFERENCIA ES UN DATO, Y EL DATO NO ES EL VALOR. The source carries the provider and the typed dependencies and no text at all, so a declaration that names a provider is the same declaration whoever compiles it, and the texts are resolved when a run is admitted. A declaration that carried the texts would be a second authority: the provider would answer and the declaration would answer, and the two would disagree the first time the provider answered differently.",
+        "EL PRECIO ES EL QUE TODO CAMBIO DE ARITMETICA PAGA. Kotlin does not emit the previous constructor or copy when a field's arity changes, so a consumer compiled against a published artifact does not find the constructor it linked. The alternative considered and rejected: carrying the source outside the declaration, in a parallel structure beside the parameters; that would be a second place to declare what a parameter accepts, and the judge would have to reconcile two declarations to answer one question.",
+        "LO QUE NO CAMBIA, MEDIDO SOBRE EL DUMP REGENERADO: the nine components the declaration already carried keep their names, their meaning and their order, the guard that refuses a blank name or type is the same, and the other declarations of pipeline-domain are unchanged.",
+        "LO QUE ESTA ENTRADA NO AUTORIZA: a second place to carry the source, a change of the meaning of any of the nine components the declaration already carried, the removal of any other published member of pipeline-domain, or these removals for any version this entry does not name."
+      ],
+      "removal_boundary": "the published surface keeps ParameterSpec with its name, type, defaultValue, choices, required, description, constraints, activeIf and requiredIf, and gains the source of the options as its tenth component; ParameterOptionSource and OptionDependency are published beside it. What this entry does NOT authorize: a second way to carry the source, a change of the meaning of the nine components the declaration already carried, the removal of any other published member of pipeline-domain, or these removals for any version not named in this entry.",
+      "supersedes": null,
+      "applies_to_versions": [],
+      "authorized_removals": [],
+      "evidence": "Measured on the tree at commit c5758fc9679677efa489f8d896f4f5f1f7872dd9: the regenerated baseline of pipeline-domain removes exactly the four nine-argument members of ParameterSpec (the constructor, its synthetic default-marker constructor, copy and copy$default) and adds the ten-argument forms, component10 and getOptions, together with the new ParameterOptionSource and OptionDependency declarations and their serializers; :pipeline-domain:apiCheck reads the regenerated baseline green. MEASURED OVER THE PUBLISHED HISTORY: git show <tag>:pipelinek/pipeline-domain/api/pipeline-domain.api over the release tags of this clone declares the FOUR-argument shape of ParameterSpec at every tag from v0.96.0 to v0.109.0 and never the nine-argument one, which the unpublished commit a3a2abc29ce959ab49eccb54ac46a051b2d770a3 introduced; the removal the comparison against the published artifact sees is therefore the four-argument one, which the entry for 1351b8d226d2adf50c5fd3359d8ea515e90bb01a already approves, and this entry approves no removal."
+    },
+    {
+      "module": "pipeline-domain",
+      "sha": "c5758fc9679677efa489f8d896f4f5f1f7872dd9",
+      "surface": "the JSON form written and read by the published serializers of ParameterSpec (ParameterSpec$$serializer) and of CompiledPipeline (CompiledPipeline$$serializer), where the declaration is nested",
+      "change": "The serialized ParameterSpec gains an optional options field: a JSON object whose fields are provider and dependencies, where each dependency names a parameter and the type it is read as. It is written only when the declaration names a provider; an absent field is the declaration that names none, and null is the default the serializer omits. A declaration that names no provider writes byte for byte the document the published serializer wrote. No published version writes or reads the options field, so a document of a declaration that carries one is not read as the same declaration by an affected version's serializer. No member of ParameterSpec$$serializer or CompiledPipeline$$serializer is removed.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "LA FORMA SERIALIZADA NO PODIA DECIR DE DONDE VIENEN LOS TEXTOS. For the same reason the Kotlin type gained the field, a serialized ParameterSpec lost that fact: the JSON document carried the name, the type, the default, the choices and the rules, and a reader of it could not know that the set of a parameter was decided by a provider.",
+        "EL CAMPO ES OPCIONAL Y SU DEFECTO ES NINGUNO. kotlinx omits the field whose value is the default, so a declaration that names no provider writes no options key: no published version writes or reads that key, so the byte-for-byte identity of a declaration without options is measured against the published artifacts, and the default of the serializer is null.",
+        "LA FORMA ES CERRADA Y CON EL NOMBRE DE LA DECLARACION. The two field names are the names the descriptor and the wire use, so the serialized document, the projection and the wire name one vocabulary instead of three; a field outside the two is not a source.",
+        "LO QUE ESTA ENTRADA NO AUTORIZA: a second JSON spelling of the source, a further change of the serialized form without its own recorded entry, or the removal of any published member."
+      ],
+      "removal_boundary": "the published serializer keeps writing and reading the same carriers with the optional options object when the declaration names a provider; no member is retired and no published version writes or reads the options field. What this entry does NOT authorize: a further change of the serialized form without its own entry, a second spelling of the source, or the removal of any published member.",
+      "supersedes": null,
+      "applies_to_versions": [
+        "0.90.0",
+        "0.91.0",
+        "0.94.0",
+        "0.94.1",
+        "0.94.2",
+        "0.95.0",
+        "0.96.0",
+        "0.97.0",
+        "0.98.0",
+        "0.99.0",
+        "0.99.1",
+        "0.100.0",
+        "0.101.0",
+        "0.101.1",
+        "0.102.0",
+        "0.103.0",
+        "0.104.0",
+        "0.105.0",
+        "0.108.0",
+        "0.109.0"
+      ],
+      "authorized_removals": [],
+      "evidence": "Measured on the tree at commit c5758fc9679677efa489f8d896f4f5f1f7872dd9: the serializer of a declaration that names no provider writes no options key and the serializer of one that names a provider writes the two closed field names, pinned by the round trip of ServiceOptionParametersTest in pipelinek/pipeline-service-client and by OptionParameterTest in pipelinek/pipeline-scripting-api; :pipeline-domain:apiCheck reads the regenerated baseline green. MEASURED OVER THE PUBLISHED HISTORY: git show <tag>:pipelinek/pipeline-domain/api/pipeline-domain.api over the tags v0.90.0, v0.91.0, v0.94.0, v0.94.1, v0.94.2, v0.95.0, v0.96.0, v0.97.0, v0.98.0, v0.99.0, v0.99.1, v0.100.0, v0.101.0, v0.101.1, v0.102.0, v0.103.0, v0.104.0, v0.105.0, v0.108.0 and v0.109.0 declares ParameterSpec$$serializer and CompiledPipeline$$serializer, and none of them declares an options field, because the source of the options is a declaration this build introduces."
+    },
+    {
+      "module": "pipeline-scripting-api",
+      "sha": "c5758fc9679677efa489f8d896f4f5f1f7872dd9",
+      "surface": "the sealed interface RunInputsRefusal, the vocabulary of the refusals of the parameter channel, which gains two cases; the class RunInputs, which gains the overload of that takes the options in effect and the function effectiveValues; the class ParametersScope, which gains the method dynamic; and the new scope OptionDependenciesScope",
+      "change": "The sealed interface RunInputsRefusal gains the cases TheOptionsWereNotResolved and TheOptionIsStale, each with the reason code the judge answers: the-options-were-not-resolved and the-option-is-stale. The class RunInputs gains the overload of(declaration, raw, options) that checks the values against the options that are in effect, and the function effectiveValues that publishes the values the options are resolved for; the two-argument of is kept and answers the same refusal when no options are in effect. The class ParametersScope gains the method dynamic(name, providerId, ...), which declares a parameter whose texts come from a provider, and the class OptionDependenciesScope is new and carries the dependencies that question depends on. The vocabulary of the type of a parameter gains the word dynamic. No published member is removed and no published signature changes: the regenerated dump of pipeline-scripting-api differs from the previous one in additions alone.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "EL JUEZ SIGUE SIENDO UNO. The admission of the parameters of a run is decided by RunInputs and by nothing else; the options that are in effect are an INPUT of that judge and not a second rule applied beside it. A run whose values were checked by two judges could be accepted by one and refused by the other, and the operator would not know which one spoke.",
+        "LA RESOLUCION OCURRE ANTES DE LA ADMISION Y NO DURANTE ELLA. The judge is pure and stays pure: it receives the options that are in effect and it compares. The provider is asked by the resolver, and the resolver asks it with the EFFECTIVE values of the run, because a question asked with other values is a question about another run.",
+        "LOS TEXTOS VIEJOS SE RECHAZAN CON UN MOTIVO NOMBRADO. A value outside the options in effect is refused as the-option-is-stale, and the refusal does not echo the value: the value is what the caller delivered, and a sentence that published it would hand it to whoever reads the log.",
+        "LA PALABRA 'dynamic' NOMBRA EL CONJUNTO Y NO LA FORMA. The shape of a declaration never depends on the values of a run; what a dynamic parameter has is a set that a provider decides. The word sits in the vocabulary of the type, next to string, boolean and choice, and the descriptor of the parameter carries the reference to the provider under the product keyword x-pipelinek-options.",
+        "LO QUE NO CAMBIA, MEDIDO SOBRE EL DUMP REGENERADO: the thirteen cases RunInputsRefusal already declared keep their words and their details, the two-argument of keeps its signature and its behaviour for a declaration that names no provider, and the regenerated dump of pipeline-scripting-api differs from the previous one in additions alone."
+      ],
+      "removal_boundary": "the published surface keeps the sealed interface RunInputsRefusal and its thirteen cases and gains two, keeps the two-argument of of RunInputs and gains the three-argument one, keeps the class ParametersScope and its declarations and gains the method dynamic, and the class OptionDependenciesScope is published beside it. What this entry does NOT authorize: a second judge of the parameters of a run, a change of the meaning of any of the thirteen words the vocabulary already carried, the removal of any other published member of pipeline-scripting-api, or these removals for any version not named in this entry.",
+      "supersedes": null,
+      "applies_to_versions": [
+        "0.96.0",
+        "0.97.0",
+        "0.98.0",
+        "0.99.0",
+        "0.99.1",
+        "0.100.0",
+        "0.101.0",
+        "0.101.1",
+        "0.102.0",
+        "0.103.0",
+        "0.104.0",
+        "0.105.0",
+        "0.108.0",
+        "0.109.0"
+      ],
+      "authorized_removals": [],
+      "evidence": "Measured on the tree at commit c5758fc9679677efa489f8d896f4f5f1f7872dd9: the regenerated baseline of pipeline-scripting-api differs from the previous one in additions alone, with no removed line; :pipeline-scripting-api:apiCheck reads the regenerated baseline green. The versions this entry names are the ones whose published surface declares the sealed interface RunInputsRefusal, measured with git show <tag>:pipelinek/pipeline-scripting-api/api/pipeline-scripting-api.api over the tags v0.96.0 through v0.109.0: the interface is declared from v0.96.0 on and is not declared before it. The two new cases and the new overload are exercised by OptionParameterTest in pipelinek/pipeline-scripting-api/src/test/kotlin/dev/rubentxu/pipeline/v2/dsl/OptionParameterTest.kt, which pins the stale option, the options that do not answer the run and the descriptor that carries the reference to the provider and not the texts."
+    },
+    {
+      "module": "pipeline-service-client",
+      "sha": "c5758fc9679677efa489f8d896f4f5f1f7872dd9",
+      "surface": "the wire shape of a declaration in parameterContract (ServiceCodec.encodeParameterContract), its reading by ServiceCodec/ParameterContractCodec, and the digest parameterContractDigest",
+      "change": "A declaration on the wire gains an optional field, options, and only when the declaration names a provider: an object whose fields are provider and dependencies, where each dependency names a parameter and the type it is read as. The vocabulary of the type of a parameter gains the word dynamic, for a parameter whose accepted set a provider decides. READING IS FAIL-CLOSED: a source whose provider is blank, whose dependencies are not a list of objects, or whose dependency names no parameter or no type refuses the whole declaration as a malformed line. The digest of a declaration that names no provider keeps its bytes, and a declaration that names one appends the mark of its source after the ones it already carried, so two declarations that differ only in the provider they name do not share the digest that names them. The wire schema stays pipelinek.service/2 and no published member is removed.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "EL CONTRATO VIAJA ENTERO O NO VIAJA. The declaration is what the service checks the values against and what the client builds its request from; a declaration that named a provider and lost that name on the wire would be a declaration the service cannot enforce, and the client would offer a set nobody named.",
+        "LA LECTURA ES CERRADA, Y POR ESO ESTA RUPTURA ESTA ANUNCIADA. A client of the first version refuses a declaration that carries an options object, because the fields it reads are a closed set and a field it does not know is a field whose meaning nobody approved. The alternative considered and rejected: letting the reader ignore the unknown field, which would let a declaration arrive at the service with its origin dropped and its set unknown.",
+        "EL DIGESTO DISTINGUE DOS CONTRATOS QUE NO SON EL MISMO. Two declarations that ask a different provider are two contracts, and a digest they shared would let the digest of one answer for the other. The mark is appended after the ones the declaration already carried, so a declaration that names no provider keeps the digest it had and the manifests that were approved keep naming their contract.",
+        "LO QUE ESTA ENTRADA NO AUTORIZA: a second spelling of the source on the wire, a further change of the wire shape without its own recorded entry, or the removal of any published member."
+      ],
+      "removal_boundary": "the wire keeps the schema pipelinek.service/2 and the closed shape of a declaration, and gains the optional options object and the word dynamic in the vocabulary of the type; no published member of pipeline-service-client is retired and the digest of a declaration that names no provider is unchanged. What this entry does NOT authorize: a second spelling of the source, a further change of the wire shape without its own entry, or the removal of any published member.",
+      "supersedes": null,
+      "applies_to_versions": [
+        "0.96.0",
+        "0.97.0",
+        "0.98.0",
+        "0.99.0",
+        "0.99.1",
+        "0.100.0",
+        "0.101.0",
+        "0.101.1",
+        "0.102.0",
+        "0.103.0",
+        "0.104.0",
+        "0.105.0",
+        "0.108.0",
+        "0.109.0"
+      ],
+      "authorized_removals": [],
+      "evidence": "Measured on the tree at commit c5758fc9679677efa489f8d896f4f5f1f7872dd9: ServiceOptionParametersTest in pipelinek/pipeline-service-client/src/test/kotlin/dev/rubentxu/pipeline/v2/service/ServiceOptionParametersTest.kt pins the round trip of a declaration that names a provider, that the wire carries the reference and not the texts, and that two declarations that differ only in the provider do not share the digest; :pipeline-service-client:apiCheck reads the unchanged baseline green, because no published member of the module changed. The versions this entry names are the ones whose published surface declares the class ServiceCodec, measured with git show <tag>:pipelinek/pipeline-service-client/api/pipeline-service-client.api over the tags v0.96.0 through v0.109.0: the class is declared from v0.96.0 on."
     }
   ]
 }

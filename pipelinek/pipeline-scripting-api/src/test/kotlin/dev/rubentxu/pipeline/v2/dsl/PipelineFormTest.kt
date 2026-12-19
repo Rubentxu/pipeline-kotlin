@@ -60,9 +60,10 @@ class PipelineFormTest {
             form { }
         }
 
-        assertEquals(0, spec.form!!.pages.size)
-        assertEquals(0, spec.form!!.groups.size)
-        assertEquals(0, spec.form!!.fields.size)
+        val form = spec.form
+        assertEquals(0, form!!.pages.size)
+        assertEquals(0, form.groups.size)
+        assertEquals(0, form.fields.size)
         val ui = ParameterDescription.of(spec.parameters, spec.form)[FormDescription.DECLARED_FORM] as JsonObject
         assertEquals(FormDescription.UI_SCHEMA, ui.string("schema"))
         assertEquals(0, (ui["pages"] as JsonArray).size)

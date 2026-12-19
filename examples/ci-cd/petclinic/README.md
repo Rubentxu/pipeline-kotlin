@@ -88,7 +88,7 @@ El pipeline declara en el DSL los valores que una corrida puede entregar:
 parameters {
     string("APP_SOURCE_URL", required = false)
     string("APP_SOURCE_COMMIT", required = false)
-    string("COVERAGE_MIN", required = false)
+    string("COVERAGE_MIN", required = false) { range(0, 100) }
     // ... y los del registry, de la imagen y del staging
 }
 ```
@@ -103,8 +103,40 @@ pipelinek run --db run.db --control-root ctl \
   examples/ci-cd/petclinic/petclinic.pipeline.kts
 ```
 
-Un valor que la declaración no admite se rechaza por nombre antes de que la corrida empiece, y
-la invocación por entorno (la de siempre) sigue funcionando igual.
+#### Lo que se rechaza, y en qué canal
+
+El canal que entrega un valor (`--param`) lo contrasta con la declaración antes de que la
+corrida empiece, y contesta por su nombre (código de salida 2):
+
+| Lo que se entrega | La razón que contesta |
+|---|---|
+| un nombre que el pipeline no declara | `the-parameter-is-unknown` |
+| un valor que no encaja en el tipo declarado | `the-parameter-has-the-wrong-type` (un texto que no es uno de los perfiles, por ejemplo) |
+| un valor que rompe el rango declarado | `the-parameter-value-breaks-a-constraint` (el piso fuera de 0..100, el puerto fuera de 1..65535) |
+
+El canal del entorno NO contrasta el valor: comprueba el nombre (que sea legal, que no esté
+reservado) y deja el valor como llegó. Medido: con `COVERAGE_MIN=abc` en el entorno la
+admisión no se niega y el valor llega tal cual a la etapa que lo usa. El `range` del guion es
+pues una puerta del canal que entrega el valor, no de la invocación por entorno.
+
+### El motor que este guion necesita
+
+`required = false` y la lectura con `paramValue` son del motor de `main` (pipeline-kotlin), no
+del runtime publicado 0.109.0: **con el runtime publicado este guion no compila**. La puerta
+y los humos de este repositorio se pagan con un motor construido desde `main`:
+
+```bash
+<engine>/bin/pipelinek validate examples/ci-cd/petclinic/petclinic.pipeline.kts
+```
+
+### Por qué `env.sh` sigue aquí
+
+`env.sh` no es un portador de parámetros: fija `HOME` y `MAVEN_USER_HOME`, el entorno del
+build, porque la raíz de la imagen es de sólo lectura y un Maven que escribiera su
+distribución bajo la home del usuario fallaría sobre una home que no puede escribir. Por eso
+no se retira aquí: se retirará cuando la paridad esté demostrada, que es lo que pide el
+criterio de aceptación de la tarea que lo lleva (PKH-793) y su limpieza dependiente
+(PKH-794).
 
 ### Cómo se depura un fallo de prueba
 
@@ -187,7 +219,7 @@ The pipeline declares in the DSL the values a run may deliver:
 parameters {
     string("APP_SOURCE_URL", required = false)
     string("APP_SOURCE_COMMIT", required = false)
-    string("COVERAGE_MIN", required = false)
+    string("COVERAGE_MIN", required = false) { range(0, 100) }
     // ... and the ones of the registry, of the image and of the staging
 }
 ```
@@ -202,8 +234,41 @@ pipelinek run --db run.db --control-root ctl \
   examples/ci-cd/petclinic/petclinic.pipeline.kts
 ```
 
-A value the declaration does not accept is refused by name before the run starts, and the
-invocation through the environment (the one there has always been) keeps working the same.
+#### What is refused, and in which channel
+
+The channel that delivers a value (`--param`) compares it with the declaration before the run
+starts, and answers by its name (exit code 2):
+
+| What is delivered | The reason that answers |
+|---|---|
+| a name the pipeline does not declare | `the-parameter-is-unknown` |
+| a value that does not fit the declared type | `the-parameter-has-the-wrong-type` (a text that is not one of the profiles, for instance) |
+| a value that breaks the declared range | `the-parameter-value-breaks-a-constraint` (the floor outside 0..100, the port outside 1..65535) |
+
+The environment channel does NOT compare the value: it checks the name (that it is legal, that
+it is not reserved) and leaves the value as it arrived. Measured: with `COVERAGE_MIN=abc` in the
+environment the admission does not refuse and the value reaches the stage that uses it as it
+is. The `range` of the script is therefore a door of the channel that delivers the value, not
+of the invocation through the environment.
+
+### The engine this script needs
+
+`required = false` and the read with `paramValue` live in the engine of `main`
+(pipeline-kotlin), not in the published 0.109.0 runtime: **with the published runtime this
+script does not compile**. The gate and the smokes of this repository therefore run with an
+engine built from `main`:
+
+```bash
+<engine>/bin/pipelinek validate examples/ci-cd/petclinic/petclinic.pipeline.kts
+```
+
+### Why `env.sh` is still here
+
+`env.sh` is not a carrier of parameters: it fixes `HOME` and `MAVEN_USER_HOME`, the environment
+of the build, because the root of the image is read-only and a Maven that wrote its
+distribution under the home of the user would fail on a home it cannot write. That is why it is
+not taken away here: it goes when the parity is demonstrated, which is what the acceptance
+criterion of the task that carries it asks for (PKH-793) and its dependent cleanup (PKH-794).
 
 ### How to debug a failing test
 

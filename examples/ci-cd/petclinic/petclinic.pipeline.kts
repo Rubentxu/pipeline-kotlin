@@ -1,11 +1,11 @@
-// GENERATED-DIVERGENTE from pipelinek-fabric-examples/pipelines/petclinic-maven.pipeline.kts at 3392ed1 — do not edit the body by hand; regenerate with tools/petclinic-source.py sync (body pinned divergente in tools/petclinic-source.pin.json)
+// GENERATED-DIVERGENTE from pipelinek-fabric-examples/pipelines/petclinic-maven.pipeline.kts at ad27917 — do not edit the body by hand; regenerate with tools/petclinic-source.py sync (body pinned divergente in tools/petclinic-source.pin.json)
 // A real Maven project is built, tested, published and raised in an ephemeral staging.
 pipeline {
-    // The parameters the pipeline declares it accepts: the name and the type.
+    // The parameters the pipeline declares it accepts: the name, the type and, for the two numbers, the range.
     parameters {
         string("APP_SOURCE_URL", required = false)
         string("APP_SOURCE_COMMIT", required = false)
-        string("COVERAGE_MIN", required = false)
+        string("COVERAGE_MIN", required = false) { range(0, 100) }
         string("IMAGE_REGISTRY", required = false)
         string("IMAGE_PULL_REGISTRY", required = false)
         string("IMAGE_REPOSITORY", required = false)
@@ -13,7 +13,7 @@ pipeline {
         string("BASE_IMAGE", required = false)
         string("STAGING_NAMESPACE", required = false)
         string("STAGING_SERVICE", required = false)
-        string("STAGING_PORT", required = false)
+        string("STAGING_PORT", required = false) { range(1, 65535) }
     }
 
     stages {

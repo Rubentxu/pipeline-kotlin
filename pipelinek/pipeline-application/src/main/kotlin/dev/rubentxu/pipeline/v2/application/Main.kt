@@ -278,10 +278,19 @@ fun main(args: Array<String>) {
     // The session refuses what it cannot do — a script it cannot describe, an invocation with
     // no terminal to ask on, a value the judge refuses — and the refusal unwinds as the exit
     // of the taxonomy that owns it.
-    val runConfig = if (config.interactive) {
-        config.copy(interactiveParameters = InteractiveRun.answer(config))
-    } else {
-        config
+    val runConfig = try {
+        if (config.interactive) {
+            config.copy(interactiveParameters = InteractiveRun.answer(config))
+        } else {
+            config
+        }
+    } catch (refused: CommandRefused) {
+        // The refusal of the session is the answer the PROCESS gives. The carrier that
+        // refused already printed the sentence on stderr, and the code is the one the
+        // taxonomy owns, so the process ends here with it and WITHOUT a trace: a trace
+        // would say that the product failed where it did not understand a request.
+        System.exit(refused.exit.code)
+        return
     }
 
     // "run" command. The world is decided here and only here: without `--db`

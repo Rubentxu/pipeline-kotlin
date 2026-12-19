@@ -3,6 +3,10 @@ package dev.rubentxu.pipeline.v2.application
 import dev.rubentxu.pipeline.v2.domain.CompiledPipeline
 import dev.rubentxu.pipeline.v2.domain.DefinitionId
 import dev.rubentxu.pipeline.v2.domain.Digest
+import dev.rubentxu.pipeline.v2.domain.ParameterCondition
+import dev.rubentxu.pipeline.v2.domain.ParameterDefault
+import dev.rubentxu.pipeline.v2.domain.ParameterOperand
+import dev.rubentxu.pipeline.v2.domain.ParameterOperator
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.domain.SourceDescriptor
 import dev.rubentxu.pipeline.v2.domain.step.RunParameterValues
@@ -48,6 +52,17 @@ import java.nio.file.Path
  * word each row asks for is the one the authority that decided THAT refusal declared. The
  * rules of the two cases of a route are different words, so the word of one cannot answer for
  * the other.
+ *
+ * ## Why the CONDITIONAL refusals have rows of their own
+ *
+ * Because a refusal of a CONDITION names a different parameter than the rest of the channel:
+ * the parameter that DECLARES the condition is the one the operator has to fix, and the names
+ * the condition READS are the subject of the sentence the authority writes, not the subject of
+ * the refusal. A row that only exercised the refusals of a value would not say which of the two
+ * names the sentence carries, and a mapping that swapped them would pass unnoticed.
+ *
+ * The cycle is the case with no parameter at all: it is a set of declarations that depend on
+ * each other, and the refusal names none of them.
  *
  * ## Why the name is asserted as a FORM and not as a word
  *
@@ -118,6 +133,101 @@ class ParameterRefusalTest {
         val refusal = capture { RunParameters.effective(delivered, pipeline(declaration)) }
 
         assertRefusal(refusal, name = "target", authority = authority, value = VALUE_WITH_A_NUL)
+    }
+
+    @Test
+    fun `the refusal of a condition that reads a parameter nobody declares names the parameter that declares it`() {
+        // The condition of 'target' reads 'ghost', which the declaration does not declare.
+        val declaration = listOf(
+            ParameterSpec(
+                name = "target",
+                type = RunInputs.TYPE_STRING,
+                required = false,
+                activeIf = equals("ghost", "yes"),
+            ),
+        )
+        val delivered = mapOf("target" to SECRET)
+        val authority = declarationRefusal(declaration, delivered)
+
+        val refusal = capture { RunParameters.of(flags(parameters = delivered), declaration) }
+
+        assertRefusal(refusal, name = "target", authority = authority, value = SECRET)
+    }
+
+    @Test
+    fun `the refusal of a comparison that can never relate its two sides names the parameter that declares it`() {
+        // The condition of 'flagged' compares the text 'yes' with the boolean 'flag'.
+        val declaration = listOf(
+            ParameterSpec(name = "flag", type = RunInputs.TYPE_BOOLEAN, required = false),
+            ParameterSpec(
+                name = "flagged",
+                type = RunInputs.TYPE_STRING,
+                required = false,
+                requiredIf = ParameterCondition.Comparison(
+                    left = ParameterOperand.Literal("yes"),
+                    operator = ParameterOperator.EQUALS,
+                    right = ParameterOperand.Field("flag"),
+                ),
+            ),
+        )
+        val delivered = mapOf("flag" to SECRET)
+        val authority = declarationRefusal(declaration, delivered)
+
+        val refusal = capture { RunParameters.of(flags(parameters = delivered), declaration) }
+
+        assertRefusal(refusal, name = "flagged", authority = authority, value = SECRET)
+    }
+
+    @Test
+    fun `the refusal of a cycle of conditions names no parameter`() {
+        // 'first' and 'second' read each other: the cycle is a set of declarations and has no
+        // single parameter to name.
+        val declaration = listOf(
+            ParameterSpec(
+                name = "first",
+                type = RunInputs.TYPE_STRING,
+                required = false,
+                activeIf = equals("second", "x"),
+            ),
+            ParameterSpec(
+                name = "second",
+                type = RunInputs.TYPE_STRING,
+                required = false,
+                activeIf = equals("first", "x"),
+            ),
+        )
+        val delivered = mapOf("first" to SECRET)
+        val authority = declarationRefusal(declaration, delivered)
+
+        val refusal = capture { RunParameters.of(flags(parameters = delivered), declaration) }
+
+        assertRefusal(refusal, name = null, authority = authority, value = SECRET)
+    }
+
+    @Test
+    fun `the refusal of a value delivered for an inactive parameter names that parameter`() {
+        // The condition of 'dormant' does not hold over the value of 'gate', so 'dormant' is
+        // not part of this run and the value delivered for it has nowhere to go.
+        val declaration = listOf(
+            ParameterSpec(
+                name = "gate",
+                type = RunInputs.TYPE_STRING,
+                required = false,
+                defaultValue = ParameterDefault.Text("off"),
+            ),
+            ParameterSpec(
+                name = "dormant",
+                type = RunInputs.TYPE_STRING,
+                required = false,
+                activeIf = equals("gate", "on"),
+            ),
+        )
+        val delivered = mapOf("gate" to "off", "dormant" to SECRET)
+        val authority = declarationRefusal(declaration, delivered)
+
+        val refusal = capture { RunParameters.of(flags(parameters = delivered), declaration) }
+
+        assertRefusal(refusal, name = "dormant", authority = authority, value = SECRET)
     }
 
     @Test
@@ -223,7 +333,7 @@ class ParameterRefusalTest {
      */
     private fun assertRefusal(
         refusal: Refusal,
-        name: String,
+        name: String?,
         authority: Authority,
         value: String,
     ) {
@@ -239,9 +349,9 @@ class ParameterRefusalTest {
         )
         val sentence = partsOf(refusal.exit.message)
         assertEquals(
-            "parameter '$name'",
+            if (name == null) "parameters of the run" else "parameter '$name'",
             sentence.groupValues[1],
-            "the sentence does not talk about the parameter: '${refusal.exit.message}'",
+            "the sentence does not talk about what the refusal is about: '${refusal.exit.message}'",
         )
         assertEquals(
             authority.reason,
@@ -258,6 +368,16 @@ class ParameterRefusalTest {
             "the refusal echoed the value the caller delivered: '${refusal.stderr}'",
         )
     }
+
+    /**
+     * The condition that holds when the parameter [field] carries the text [value].
+     */
+    private fun equals(field: String, value: String): ParameterCondition =
+        ParameterCondition.Comparison(
+            left = ParameterOperand.Field(field),
+            operator = ParameterOperator.EQUALS,
+            right = ParameterOperand.Literal(value),
+        )
 
     /**
      * The refusal the authority that checks the values against the declaration gives.

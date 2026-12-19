@@ -95,6 +95,21 @@ internal object ParameterRefusal {
      *
      * A refusal about the DECLARATION as a whole — a declaration the product cannot check
      * against — has no parameter of its own to name, and it says so instead of inventing one.
+     *
+     * ## Why the CONDITIONAL refusals name the parameter that DECLARES them
+     *
+     * Because a condition of a parameter is a rule ABOUT that parameter: the parameter that
+     * reads a name nobody declares, the parameter whose comparison can never relate its two
+     * sides and the parameter whose condition does not hold are the three the operator has to
+     * fix, and the name each refusal carries is the one of the declaration that states it.
+     * The names a condition READS are the subject of the sentence the authority writes, not
+     * the subject of the refusal.
+     *
+     * ## Why a CYCLE names no parameter
+     *
+     * Because a cycle has no single parameter to name: it is the set of declarations that
+     * depend on each other, and the refusal carries that set in its own detail. Naming one of
+     * them would point the operator at a declaration that is not the defect.
      */
     private fun RunInputsRefusal.parameterName(): String? = when (this) {
         is RunInputsRefusal.TheDeclarationIsNotLegal -> null
@@ -106,5 +121,9 @@ internal object ParameterRefusal {
         is RunInputsRefusal.TheConstraintIsNotLegal -> parameter
         is RunInputsRefusal.TheDefaultBreaksAConstraint -> parameter
         is RunInputsRefusal.TheValueBreaksAConstraint -> parameter
+        is RunInputsRefusal.TheConditionReferencesAnUndeclaredParameter -> parameter
+        is RunInputsRefusal.TheConditionComparesIncompatibleTypes -> parameter
+        is RunInputsRefusal.TheConditionFormsACycle -> null
+        is RunInputsRefusal.TheParameterIsInactive -> parameter
     }
 }

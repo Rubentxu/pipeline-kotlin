@@ -22,11 +22,16 @@ import java.nio.file.Path
  *
  * The document the engine publishes for a declaration ([ParameterDescription.of]) **without a
  * form**: the one the session reads the name, the explanation and the accepted texts of a
- * parameter from. It is NOT the document `validate --describe-parameters` prints, because
- * that one carries the presentation of the pipeline and the approved manifest does not: the
- * form is not part of the contract the manifest approves. The service publishes the
- * descriptor of a script WITH the form it declares; this session publishes it without one,
- * and therefore asks without a label.
+ * parameter from, and therefore the one the session asks without a label.
+ *
+ * It is the SAME document the service publishes for the same script: the answer to
+ * `describe-parameters` is the descriptor of the contract the service admitted, built the
+ * same way, and a form is not part of that contract.
+ *
+ * The ONE document that carries the form is the one `validate --describe-parameters` prints:
+ * a validation compiles the script, so it knows the form the pipeline declares, and it is
+ * the only path that has it. The approved manifest the session reads does not, so the
+ * session cannot have it either.
  *
  * ## What the session does NOT read from the manifest
  *

@@ -63,9 +63,9 @@ object ClientInputRules {
     /**
      * Whether [name] begins with one of the product's own prefixes.
      *
-     * The rule lives HERE and not in the checker that applies it, because the prefixes live
-     * here and the two must not disagree: a name the product owns is refused the same way
-     * in the configuration and in the parameters.
+     * The rule reads the prefixes HERE, next to the list they are declared in: a name the
+     * product owns is refused wherever that list is read, and the checkers of the channel
+     * cannot disagree about WHICH names are reserved.
      *
      * A loop and not `any { }`: the rule is about EVERY prefix, and `any { }` is a
      * function the compiler inlines into the caller, so the branch it introduces is not a

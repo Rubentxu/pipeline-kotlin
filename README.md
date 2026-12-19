@@ -634,6 +634,8 @@ The configuration is a **public channel, and it says so**. There is no oracle th
 
 A script declares its parameters the way a Jenkinsfile does —`parameters { string("target", defaultValue = "staging"); boolean("dryRun"); choice("region", listOf("eu", "us"), defaultValue = "eu") }`— and a client can ask the service what they are BEFORE it starts the run. The value by default is named `defaultValue`, the name Jenkins gives it; the historical spelling `default` still compiles and still declares the same value, and it carries a deprecation notice that names `defaultValue`. The service answers from a **manifest the operator approved**, and never compiles the script to answer: compiling a script runs code of the script, and a client that may ask for a description may not run it.
 
+A fourth type joins those three: **`dynamic`**, a parameter whose set of texts is NOT written in the script but ANSWERED by a provider — `dynamic("branch", providerId = "git-repository") { dependsOn("repo") }` names the provider and the parameters the question depends on, and writes no text at all. The declaration carries the REFERENCE to the provider and never the texts: the descriptor publishes the provider and its typed dependencies under `x-pipelinek-options`, and the set is resolved when the run is admitted, against the values the run carries. A provider nobody registered is refused by name (`the-option-provider-is-not-authorized`) and is never asked, and an answer that breaks the published limits (32 texts, 512 characters) is refused and never trimmed.
+
 The operator writes the manifest on their side and places it next to the script, inside the directory of `--scripts`:
 
 ```bash

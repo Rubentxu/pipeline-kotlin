@@ -221,6 +221,34 @@ class InteractiveParametersTest {
     }
 
     @Test
+    fun `the terminal that can answer is asked once and its answer is the value of the parameter`() {
+        val declaration = listOf(text("target"))
+        val terminal = ScriptedTerminal(available = true, lines = listOf("dist.tar.gz"))
+
+        val values = InteractiveParameters.answer(
+            declaration = declaration,
+            descriptor = descriptorOf(declaration),
+            delivered = emptyMap(),
+            source = TerminalParameterAnswers(terminal),
+        )
+
+        assertEquals(
+            1,
+            terminal.shown.size,
+            "the terminal was not asked exactly once: ${terminal.shown}",
+        )
+        assertTrue(
+            terminal.shown.single().contains("target"),
+            "the question does not name the parameter it is about: ${terminal.shown}",
+        )
+        assertEquals(
+            mapOf("target" to "dist.tar.gz"),
+            values,
+            "the answer of the terminal did not become the value of the parameter",
+        )
+    }
+
+    @Test
     fun `the values a file delivers are the same result as the values that were typed`() {
         val declaration = listOf(text("target"))
         val descriptor = descriptorOf(declaration)

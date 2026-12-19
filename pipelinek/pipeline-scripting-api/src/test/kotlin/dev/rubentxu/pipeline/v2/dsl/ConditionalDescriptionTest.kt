@@ -7,7 +7,6 @@ import dev.rubentxu.pipeline.v2.domain.ParameterOperator
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull

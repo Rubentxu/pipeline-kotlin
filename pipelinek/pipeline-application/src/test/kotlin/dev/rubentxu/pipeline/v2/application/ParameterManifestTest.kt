@@ -25,10 +25,12 @@ import java.util.concurrent.TimeUnit
  * ## The guarantee under trial
  *
  * A manifest carries the SHA-256 of the script it describes, the declaration of the script's
- * parameters and the digest of that declaration, and nothing else: the document is a closed
- * shape, so a field this build does not know is a manifest it cannot read, and not one whose
- * extra field is ignored. The digest of a declaration is injective, so two declarations that
- * differ in anything are never named by the same digest.
+ * parameters, the digest of that declaration and the version of the engine that wrote it, and
+ * nothing else: the document is a closed shape, so a field this build does not know is a
+ * manifest it cannot read, and not one whose extra field is ignored. The digest of a
+ * declaration is injective, so two declarations that differ in anything are never named by the
+ * same digest. The version of the engine is the link between the declaration and the engine
+ * that produced it, and a manifest that names none is a manifest this build cannot read.
  *
  * ## Why each row is here
  *
@@ -46,7 +48,7 @@ class ParameterManifestTest {
 
     @Test
     fun `a manifest is read back as the declaration it was written with`() {
-        val manifest = ParameterManifest.encode(SCRIPT_SHA, CONTRACT)
+        val manifest = ParameterManifest.encode(SCRIPT_SHA, CONTRACT, ENGINE_VERSION)
 
         val read = assertInstanceOf(ParameterManifestReading.Read::class.java, ParameterManifest.read(manifest))
 
@@ -56,8 +58,27 @@ class ParameterManifestTest {
     }
 
     @Test
+    fun `a manifest is read back with the version of the engine that wrote it`() {
+        val manifest = ParameterManifest.encode(SCRIPT_SHA, CONTRACT, ENGINE_VERSION)
+
+        val read = assertInstanceOf(ParameterManifestReading.Read::class.java, ParameterManifest.read(manifest))
+
+        assertEquals(ENGINE_VERSION, read.manifest.engineVersion)
+    }
+
+    @Test
+    fun `a manifest that names no engine is not read`() {
+        val document = documentOf(ParameterManifest.encode(SCRIPT_SHA, CONTRACT, ENGINE_VERSION))
+
+        assertUnreadable(
+            JsonObject(document - "engineVersion").toString(),
+            "a manifest that names no engine",
+        )
+    }
+
+    @Test
     fun `a manifest with a field this build does not know is not read`() {
-        val document = documentOf(ParameterManifest.encode(SCRIPT_SHA, CONTRACT))
+        val document = documentOf(ParameterManifest.encode(SCRIPT_SHA, CONTRACT, ENGINE_VERSION))
         val extended = JsonObject(document + ("source" to JsonPrimitive("println(1)")))
 
         assertUnreadable(extended.toString(), "a manifest with an extra field")
@@ -65,7 +86,7 @@ class ParameterManifestTest {
 
     @Test
     fun `a manifest without one of its fields is not read`() {
-        val document = documentOf(ParameterManifest.encode(SCRIPT_SHA, CONTRACT))
+        val document = documentOf(ParameterManifest.encode(SCRIPT_SHA, CONTRACT, ENGINE_VERSION))
         for (field in document.keys) {
             assertUnreadable(JsonObject(document - field).toString(), "a manifest without '$field'")
         }
@@ -73,7 +94,7 @@ class ParameterManifestTest {
 
     @Test
     fun `a manifest of another shape is not read`() {
-        val document = documentOf(ParameterManifest.encode(SCRIPT_SHA, CONTRACT))
+        val document = documentOf(ParameterManifest.encode(SCRIPT_SHA, CONTRACT, ENGINE_VERSION))
 
         assertUnreadable("not json", "a text that is not JSON")
         assertUnreadable("[]", "a list")
@@ -147,7 +168,7 @@ class ParameterManifestTest {
             ParameterSpec("target", "string", description = "where it deploys", required = true),
             ParameterSpec("region", "string", required = false),
         )
-        val manifest = ParameterManifest.encode(SCRIPT_SHA, contract)
+        val manifest = ParameterManifest.encode(SCRIPT_SHA, contract, ENGINE_VERSION)
 
         val read = assertInstanceOf(ParameterManifestReading.Read::class.java, ParameterManifest.read(manifest))
 
@@ -159,13 +180,13 @@ class ParameterManifestTest {
         val script = root.resolve("deploy.pipeline.kts")
         Files.writeString(script, "val token = \"$SECRET\"\npipeline { }\n")
 
-        val manifest = ParameterManifest.encode(ParameterManifest.digestOf(script), CONTRACT)
+        val manifest = ParameterManifest.encode(ParameterManifest.digestOf(script), CONTRACT, ENGINE_VERSION)
 
         assertFalse(manifest.contains(SECRET), "a literal of the script's body reached the manifest: $manifest")
         assertEquals(
-            setOf("schema", "scriptSha256", "contract", "contractSha256"),
+            setOf("schema", "scriptSha256", "contract", "contractSha256", "engineVersion"),
             documentOf(manifest).keys,
-            "the manifest carries its four fields and nothing else",
+            "the manifest carries its five fields and nothing else",
         )
     }
 
@@ -192,12 +213,13 @@ class ParameterManifestTest {
 
     /** The manifest of [contract] bound to [SCRIPT_SHA]. */
     private fun manifestWith(contract: String): String {
-        val document = documentOf(ParameterManifest.encode(SCRIPT_SHA, CONTRACT))
+        val document = documentOf(ParameterManifest.encode(SCRIPT_SHA, CONTRACT, ENGINE_VERSION))
         return JsonObject(document + ("contract" to Json.parseToJsonElement(contract))).toString()
     }
 
     private companion object {
         const val SCRIPT_SHA: String = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        const val ENGINE_VERSION: String = "0.109.0"
         const val SECRET: String = "ghp_literal-of-the-body-0123456789"
 
         fun choice(name: String, vararg choices: String) =

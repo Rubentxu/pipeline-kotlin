@@ -6,6 +6,7 @@ import dev.rubentxu.pipeline.v2.credentials.api.SecretPatternRegistry
 import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.dsl.ParameterDescription
+import dev.rubentxu.pipeline.v2.runtime.RuntimeApiVersion
 import dev.rubentxu.pipeline.v2.scripting.CompiledScriptCache
 import dev.rubentxu.pipeline.v2.scripting.JarCompiledScriptCache
 import kotlinx.serialization.json.Json
@@ -274,6 +275,11 @@ class ValidateVerbIntegrationTest {
         val read = assertInstanceOf(ParameterManifestReading.Read::class.java, ParameterManifest.read(out), out)
         assertEquals(DECLARED, read.manifest.contract, "the manifest does not carry the declaration in its order")
         assertEquals(ParameterManifest.digestOf(dir.resolve(MANIFESTED)), read.manifest.scriptSha256)
+        assertEquals(
+            RuntimeApiVersion.current().toString(),
+            read.manifest.engineVersion,
+            "the manifest does not name the engine that wrote it",
+        )
         assertFalse(out.contains(LITERAL), "a literal of the script's body reached the manifest:\n$out")
 
         Files.writeString(dir.resolve(MANIFESTED + ParameterManifest.SUFFIX), out)

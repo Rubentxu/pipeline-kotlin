@@ -254,8 +254,13 @@ internal object ConditionalProjection {
 
     /**
      * The condition as the JSON that carries it.
+     *
+     * It is the ONE spelling of a condition in this module: the keyword that carries the
+     * conditionality a standard reader cannot carry and the UI schema that says when a field is
+     * shown write the same condition the same way, so the two cannot describe two different
+     * rules.
      */
-    private fun conditionJson(condition: ParameterCondition): JsonElement =
+    internal fun conditionJson(condition: ParameterCondition): JsonElement =
         Json.encodeToJsonElement(serializer<ParameterCondition>(), condition)
 
     /**

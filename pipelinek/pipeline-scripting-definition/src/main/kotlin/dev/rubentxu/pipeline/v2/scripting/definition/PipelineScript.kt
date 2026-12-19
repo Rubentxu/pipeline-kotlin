@@ -113,6 +113,7 @@ object PipelineScriptCompilationConfiguration : ScriptCompilationConfiguration({
         "dev.rubentxu.pipeline.v2.scripting.ReturnStatus",
         "dev.rubentxu.pipeline.v2.domain.CredentialsId",
         "dev.rubentxu.pipeline.v2.domain.CredentialsRef",
+        "dev.rubentxu.pipeline.v2.domain.FormWidget",
     )
     compilerOptions(
         "-Xreturn-value-checker=check",

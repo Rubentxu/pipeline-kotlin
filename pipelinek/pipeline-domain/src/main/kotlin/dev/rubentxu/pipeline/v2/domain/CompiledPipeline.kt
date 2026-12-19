@@ -3,7 +3,14 @@ package dev.rubentxu.pipeline.v2.domain
 import dev.rubentxu.pipeline.v2.domain.post.PostCondition
 import kotlinx.serialization.Serializable
 
-/** Immutable, inspectable pipeline definition produced before execution. */
+/**
+ * Immutable, inspectable pipeline definition produced before execution.
+ *
+ * The [form] is the presentation the pipeline declares for its [parameters], and it is
+ * `null` for a pipeline that declares none: a pipeline that says nothing about how its
+ * parameters are shown is described by the parameters alone. The form is not an authority:
+ * which values are accepted is the declaration's, and the form never changes it.
+ */
 @Serializable
 data class CompiledPipeline(
     val id: DefinitionId,
@@ -15,6 +22,7 @@ data class CompiledPipeline(
     val stages: List<StageNode>,
     val post: PostSpec? = null,
     val pluginLockDigest: Digest,
+    val form: FormDescriptor? = null,
 ) {
     init {
         require(stages.map(StageNode::id).toSet().size == stages.size) {

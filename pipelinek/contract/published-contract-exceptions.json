@@ -2979,6 +2979,102 @@
       ],
       "authorized_removals": [],
       "evidence": "Measured on the tree at commit a3a2abc29ce959ab49eccb54ac46a051b2d770a3: ServiceConditionalParametersTest in pipelinek/pipeline-service-client/src/test/kotlin/dev/rubentxu/pipeline/v2/service/ServiceConditionalParametersTest.kt pins the round trip of a declaration that carries a condition and of one that carries a conditional default, that the digest tells two declarations whose conditions differ apart, and that a line whose condition is not a condition refuses the whole declaration; :pipeline-service-client:apiCheck reads the unchanged baseline at git show a3a2abc29ce959ab49eccb54ac46a051b2d770a3:pipelinek/pipeline-service-client/api/pipeline-service-client.api green, because no published member of the module changed. The versions this entry names are the ones whose published surface declares the class ServiceCodec, measured with git show <tag>:pipelinek/pipeline-service-client/api/pipeline-service-client.api over the tags v0.96.0 through v0.109.0: it is declared from v0.96.0 on and is not declared before it."
+    },
+    {
+      "module": "pipeline-domain",
+      "sha": "83ea897f68a8a202807ff236ce04403d9a295a23",
+      "surface": "the class CompiledPipeline, the compiled definition of a pipeline: its constructor, its copy and its default-marker overload gain the trailing FormDescriptor field",
+      "change": "CompiledPipeline gains a tenth component, form: FormDescriptor, with default null. The nine-argument constructor <init>(String,SourceDescriptor,EnvironmentSpec,List,List,List,List,PostSpec,String)V, its synthetic default-marker overload, copy(...) and copy$default(...) are replaced by ten-argument forms that carry the form last; component10() and getForm() are added, and FormDescriptor, FormPage, FormGroup, FormField and FormWidget are published beside the class. This is a binary break for a consumer that constructs or copies a compiled pipeline: it links the old constructor or the old copy and receives NoSuchMethodError at the member it linked. The alternative of keeping the presentation out of the compiled definition was rejected because the compiled definition is the shape a declaration takes when the script is compiled, and a presentation with no carrier there has none between the script and the products of its compilation. WHAT THE CARRIER DOES NOT DO TODAY, measured on this tree: the presentation does not travel to the approved manifest, whose closed five-field shape carries the declaration and the version of the engine and no presentation, and no consumer of the compiled form reads it in this build; the transport of the presentation to an approved entry is pending and declared as such.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "THE COMPILED DEFINITION COULD NOT CARRY WHAT THE AUTHOR DECLARED ABOUT HOW THE FORM LOOKS. The declaration of the parameters carried a name, a type, a default, a choice set, an obligation, a description, constraints and the two conditions, and nothing said where a parameter sits in a form, what it is called or which widget edits it. A consumer that draws a form from the contract had to invent all three, and two consumers invent them differently.",
+        "THE BREAK IS THE PRICE OF A DATA CLASS THAT CARRIES ITS CONTRACT: Kotlin does not emit the previous constructor or copy when a field's arity changes, so a consumer compiled against 0.109.0 fails at the linked member. Keeping the previous member beside the new one would publish two ways to build the same compiled definition, and the compiler would then have to distrust one of them.",
+        "THE DOMAIN STAYS AN ALGEBRA OF DATA AND DOES NOT INTERPRET THE PRESENTATION. FormDescriptor, FormPage, FormGroup and FormField are data, and the widget is a closed enum; the judgment about whether a declared form can be honoured against the declaration is the one in the authoring scope, and the projection of the presentation into the descriptor is the one in the projection.",
+        "WHAT DID NOT CHANGE, measured on the regenerated dump: the nine components the compiled definition already carried keep their names, their meaning and their order, the guard that refuses two stages with the same id is the same, and the other declarations of pipeline-domain are unchanged.",
+        "WHAT THIS ENTRY DOES NOT AUTHORISE: a second way to carry the presentation, a change of the meaning of any of the nine components the compiled definition already carried, the removal of any other published member of pipeline-domain, or these removals for any version this entry does not name.",
+        "WHAT THE CARRIER DOES NOT YET SERVE IS DECLARED AND NOT OVERSTATED: the presentation travels from the script to the description the compiler prints, and from there no further. The manifest an operator approves carries the declaration and the version of the engine and no presentation, so the link between an approved entry and the form its script declares is pending. The break is approved for the shape of the compiled definition and for the published types that carry the presentation; it does not claim that an approved entry carries a form."
+      ],
+      "removal_boundary": "the published surface keeps CompiledPipeline with its id, source, environment, options, parameters, tools, stages, post and pluginLockDigest, and gains the form as its tenth component; FormDescriptor, FormPage, FormGroup, FormField and FormWidget are published beside it. What this entry does NOT authorize: the removal of any other published member of pipeline-domain, a change of the meaning of the nine components the compiled definition already carried, or these removals for any version not named in this entry.",
+      "applies_to_versions": [
+        "0.76.0",
+        "0.77.0",
+        "0.78.0",
+        "0.79.0",
+        "0.80.0",
+        "0.81.0",
+        "0.82.0",
+        "0.83.0",
+        "0.84.0",
+        "0.85.0",
+        "0.86.0",
+        "0.87.0",
+        "0.88.0",
+        "0.89.0",
+        "0.90.0",
+        "0.91.0",
+        "0.92.0",
+        "0.93.0",
+        "0.94.0",
+        "0.94.1",
+        "0.94.2",
+        "0.95.0",
+        "0.96.0",
+        "0.97.0",
+        "0.98.0",
+        "0.99.0",
+        "0.99.1",
+        "0.100.0",
+        "0.101.0",
+        "0.101.1",
+        "0.102.0",
+        "0.103.0",
+        "0.104.0",
+        "0.105.0",
+        "0.108.0",
+        "0.109.0"
+      ],
+      "authorized_removals": [
+        "dev/rubentxu/pipeline/v2/domain/CompiledPipeline#<init>(Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V",
+        "dev/rubentxu/pipeline/v2/domain/CompiledPipeline#<init>(Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V",
+        "dev/rubentxu/pipeline/v2/domain/CompiledPipeline#copy-_tr2vc0(Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/CompiledPipeline;",
+        "dev/rubentxu/pipeline/v2/domain/CompiledPipeline#copy-_tr2vc0$default(Ldev/rubentxu/pipeline/v2/domain/CompiledPipeline;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/CompiledPipeline;"
+      ],
+      "evidence": "Measured on the committed baselines of the release tags v0.76.0 through v0.109.0 of this repository (the versions whose train closed with its own tag, and the candidate tags of the trains that did not): every one of them publishes the nine-argument CompiledPipeline constructor, its synthetic default-marker overload, copy-_tr2vc0 and copy-_tr2vc0$default, and the regenerated candidate dump carries none of those four members and adds their ten-argument forms with component10() and getForm(). The instrument is the ABI gate: the baseline was regenerated with :pipeline-domain:apiDump, :pipeline-domain:apiCheck reads it green, and the regenerated dump is visible at the SHA with git show <sha>:pipelinek/pipeline-domain/api/pipeline-domain.api. The versions before 0.76.0 publish no .api dump of this module at all, so the shape of the class they carried is not observable in this clone and they are not covered by this entry."
+    },
+    {
+      "module": "pipeline-scripting-api",
+      "sha": "83ea897f68a8a202807ff236ce04403d9a295a23",
+      "surface": "the class PipelineSpec, the specification of a pipeline as the DSL builds it: its constructor, its copy and its default-marker overload gain the trailing FormDescriptor field",
+      "change": "PipelineSpec gains a trailing component, form: FormDescriptor, with default null. The four-argument constructor <init>(List,List,Map,PostConditionSpec)V, its synthetic default-marker overload, copy(...) and copy$default(...) are replaced by five-argument forms that carry the form last; component5() and getForm() are added, and FormScope, FormPageScope, FormGroupScope and the form function of the pipeline scope are published beside it. This is a binary break for a consumer that constructs or copies a specification: it links the old constructor or the old copy and receives NoSuchMethodError at the member it linked. The alternative of keeping the presentation out of the specification was rejected: the specification is the only thing the DSL hands to the compiler, and a presentation that did not travel in it could not reach the compiled definition.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "THE AUTHORING SCOPE COULD NOT STATE HOW THE FORM IS PRESENTED. The parameters block declared what a caller may send, and nothing declared the pages, the groups, the labels and the widgets a consumer draws. The block is optional and the presentation is presentation only: which values are accepted stays the declaration's, and the form never changes it.",
+        "THE BREAK IS ONLY BINARY AND IS RECORDED: a constructor and a copy whose arity changes are new JVM descriptors, so the previous ones are removed from the published surface. Keeping the old arity beside the new one would publish two ways to build the same specification.",
+        "WHAT DID NOT CHANGE, measured on the regenerated dump: the stages, the parameters, the environment and the post the specification already carried keep their names, their meaning and their order, and the other declarations of pipeline-scripting-api are unchanged.",
+        "WHAT THIS ENTRY DOES NOT AUTHORISE: a second way to declare the presentation, a change of the meaning of the four components the specification already carried, the removal of any other published member of pipeline-scripting-api, or these removals for any version this entry does not name."
+      ],
+      "removal_boundary": "the published surface keeps PipelineSpec with its stages, parameters, environment and post, and gains the form as its fifth component; FormScope, FormPageScope, FormGroupScope and the form function of the pipeline scope are published beside it. What this entry does NOT authorize: the removal of any other published member of pipeline-scripting-api, a change of the meaning of the four components the specification already carried, or these removals for any version not named in this entry.",
+      "applies_to_versions": [
+        "0.98.0",
+        "0.99.0",
+        "0.99.1",
+        "0.100.0",
+        "0.101.0",
+        "0.101.1",
+        "0.102.0",
+        "0.103.0",
+        "0.104.0",
+        "0.105.0",
+        "0.108.0",
+        "0.109.0"
+      ],
+      "authorized_removals": [
+        "dev/rubentxu/pipeline/v2/dsl/PipelineSpec#<init>(Ljava/util/List;Ljava/util/List;Ljava/util/Map;Ldev/rubentxu/pipeline/v2/dsl/PostConditionSpec;)V",
+        "dev/rubentxu/pipeline/v2/dsl/PipelineSpec#<init>(Ljava/util/List;Ljava/util/List;Ljava/util/Map;Ldev/rubentxu/pipeline/v2/dsl/PostConditionSpec;ILkotlin/jvm/internal/DefaultConstructorMarker;)V",
+        "dev/rubentxu/pipeline/v2/dsl/PipelineSpec#copy(Ljava/util/List;Ljava/util/List;Ljava/util/Map;Ldev/rubentxu/pipeline/v2/dsl/PostConditionSpec;)Ldev/rubentxu/pipeline/v2/dsl/PipelineSpec;",
+        "dev/rubentxu/pipeline/v2/dsl/PipelineSpec#copy$default(Ldev/rubentxu/pipeline/v2/dsl/PipelineSpec;Ljava/util/List;Ljava/util/List;Ljava/util/Map;Ldev/rubentxu/pipeline/v2/dsl/PostConditionSpec;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/dsl/PipelineSpec;"
+      ],
+      "evidence": "Measured on the committed baselines of the release tags v0.98.0 through v0.109.0 of this repository: every one of them publishes the four-argument PipelineSpec constructor, its synthetic default-marker overload, copy and copy$default, and the regenerated candidate dump carries none of those four members and adds their five-argument forms with component5() and getForm(). The instrument is the ABI gate: the baseline was regenerated with :pipeline-scripting-api:apiDump, :pipeline-scripting-api:apiCheck reads it green, and the regenerated dump is visible at the SHA with git show <sha>:pipelinek/pipeline-scripting-api/api/pipeline-scripting-api.api. The versions before 0.98.0 publish a specification without the post component and are not covered by this entry."
     }
   ]
 }

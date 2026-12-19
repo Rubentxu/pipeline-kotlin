@@ -114,6 +114,7 @@ internal fun buildPipeline(
         parameters = scope.buildParameters(),
         environment = scope.buildEnvironment(),
         post = scope.buildPost(),
+        form = scope.buildForm(),
     )
 }
 
@@ -183,6 +184,11 @@ class PipelineScope(
 ) {
     private val stageBuilders = mutableListOf<StageBuilder>()
     private val parameterSpecs = mutableListOf<dev.rubentxu.pipeline.v2.domain.ParameterSpec>()
+
+    /**
+     * The presentation the pipeline declares, or null when it declares none.
+     */
+    private var formScope: FormScope? = null
 
     /**
      * The values the run that is building this plan was given.
@@ -322,6 +328,28 @@ class PipelineScope(
     }
 
     /**
+     * The presentation the pipeline declares for the parameters it accepts.
+     *
+     * The block is OPTIONAL and it is PRESENTATION only: it says where each parameter sits,
+     * what it is called and how it is edited, and it says nothing about which values are
+     * accepted. A pipeline that declares no block is described by its parameters alone, and a
+     * consumer that reads that description is reading the document it already reads.
+     *
+     * A field names a parameter the `parameters { }` block declares, and it never declares
+     * one. A field that names a parameter nobody declares, a field whose widget the declared
+     * type cannot honour, a page or a group whose id another one already carries, and a
+     * parameter that two fields claim are all refused, with the offending declaration named:
+     * a form that cannot be honoured is not a form.
+     *
+     * @param block the declaration, written with [FormScope]
+     */
+    fun form(block: FormScope.() -> Unit) {
+        val scope = FormScope()
+        scope.block()
+        formScope = scope
+    }
+
+    /**
      * The value of the environment variable named [name].
      *
      * The layers are read in this order, and the first that has an answer wins:
@@ -421,6 +449,27 @@ class PipelineScope(
 
     fun buildParameters(): List<dev.rubentxu.pipeline.v2.domain.ParameterSpec> =
         parameterSpecs.toList()
+
+    /**
+     * The presentation the pipeline declares, or null when it declares none.
+     *
+     * The judgment happens HERE, where the declaration and the form are both known: the form
+     * is judged against the parameters the pipeline declares, and a form that cannot be
+     * honoured is refused instead of being carried.
+     *
+     * @throws IllegalArgumentException when the declared form cannot be honoured; the message
+     *   carries the reason and the detail that names the offending declaration.
+     */
+    internal fun buildForm(): dev.rubentxu.pipeline.v2.domain.FormDescriptor? {
+        val scope = formScope ?: return null
+        val descriptor = scope.build()
+        FormRules.refusal(buildParameters(), descriptor)?.let { refusal ->
+            throw IllegalArgumentException(
+                "the form cannot be honoured (" + refusal.reason + "): " + refusal.detail,
+            )
+        }
+        return descriptor
+    }
 
     /**
      * The `post` the pipeline declares, or an empty declaration when it

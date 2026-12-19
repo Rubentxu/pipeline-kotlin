@@ -32,6 +32,16 @@ import java.nio.file.Path
  * that refused — and asks the sentence to carry it, and the rows cover more than one rule,
  * so a word memorised for one rule cannot answer for another.
  *
+ * ## Why each row DECLARES the rule its document breaks
+ *
+ * Because the reader is at once the judge and the witness. A row that asked the reader
+ * which rule it decided and compared the sentence with that answer would move both sides
+ * together when the reader decides wrong, and a reader that answers the wrong rule for a
+ * document would pass. Which rule a document breaks is a property of the DOCUMENT, and the
+ * test is the one that builds it: each row declares the rule it expects and asks the
+ * reader's own decision to BE that rule. The word and the detail keep coming from the
+ * reader, because they are its prose; the TYPE of the rule is the test's.
+ *
  * ## What this does not freeze
  *
  * The detail of a refusal: it is the prose of the authority, and it changes when the
@@ -53,6 +63,7 @@ class RunInputsSnapshotRefusalTest {
         assertRefusal(
             refusal,
             authority = authorityOf(snapshot),
+            expected = RunInputsSnapshotRefusal.TheSnapshotSpeaksAnotherSchema::class.java,
             echo = listOf(SECRET, OTHER_SCHEMA),
         )
     }
@@ -65,7 +76,12 @@ class RunInputsSnapshotRefusalTest {
 
         val refusal = capture { RunInputsReader.read(absent.toString()) }
 
-        assertRefusal(refusal, authority = authorityOf(absent), echo = emptyList())
+        assertRefusal(
+            refusal,
+            authority = authorityOf(absent),
+            expected = RunInputsSnapshotRefusal.TheSnapshotCannotBeRead::class.java,
+            echo = emptyList(),
+        )
     }
 
     @Test
@@ -80,6 +96,7 @@ class RunInputsSnapshotRefusalTest {
         assertRefusal(
             refusal,
             authority = authorityOf(snapshot),
+            expected = RunInputsSnapshotRefusal.TheSnapshotIsNotADocumentThisBuildReads::class.java,
             echo = listOf(MARKER),
         )
     }
@@ -96,6 +113,7 @@ class RunInputsSnapshotRefusalTest {
         assertRefusal(
             refusal,
             authority = authorityOf(snapshot),
+            expected = RunInputsSnapshotRefusal.TheSnapshotIsNotADocumentThisBuildReads::class.java,
             echo = listOf(MARKER),
         )
     }
@@ -112,6 +130,7 @@ class RunInputsSnapshotRefusalTest {
         assertRefusal(
             refusal,
             authority = authorityOf(snapshot),
+            expected = RunInputsSnapshotRefusal.TheSnapshotCarriesNoValues::class.java,
             echo = listOf("[1,2]"),
         )
     }
@@ -142,8 +161,14 @@ class RunInputsSnapshotRefusalTest {
     private fun assertRefusal(
         refusal: Refusal,
         authority: RunInputsSnapshotRefusal,
+        expected: Class<out RunInputsSnapshotRefusal>,
         echo: List<String>,
     ) {
+        assertInstanceOf(
+            expected,
+            authority,
+            "the reader decided another rule than the one this document breaks",
+        )
         assertInstanceOf(
             CliExit.InvalidArgument::class.java,
             refusal.exit,
@@ -179,6 +204,9 @@ class RunInputsSnapshotRefusalTest {
      * The reader decides once and answers twice: the sentence and the refusal come from the
      * same decision. The row asks the reader for that decision, so the word the sentence
      * carries is the word the authority declared.
+     *
+     * What the decision is NOT is the oracle: the rule the document breaks is declared by
+     * the row, and this answer only says which rule the reader decided for that document.
      */
     private fun authorityOf(snapshot: Path): RunInputsSnapshotRefusal {
         val outcome = RunInputsReader.of(snapshot)

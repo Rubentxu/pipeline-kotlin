@@ -8,7 +8,6 @@ import dev.rubentxu.pipeline.v2.domain.SourceDescriptor
 import dev.rubentxu.pipeline.v2.domain.step.RunParameterValues
 import dev.rubentxu.pipeline.v2.dsl.RunInputs
 import dev.rubentxu.pipeline.v2.dsl.RunInputsOutcome
-import dev.rubentxu.pipeline.v2.dsl.RunInputsRefusal
 import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironment
 import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironmentOutcome
 import org.junit.jupiter.api.Assertions.assertEquals

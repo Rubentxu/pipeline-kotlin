@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.dsl
 
+import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -33,7 +34,12 @@ import org.junit.jupiter.api.Test
 class RunInputsTest {
 
     private val declaration = listOf(
-        ParameterSpec(name = "target", type = RunInputs.TYPE_STRING, defaultValue = "staging"),
+        ParameterSpec(
+            name = "target",
+            type = RunInputs.TYPE_STRING,
+            defaultValue = ParameterDefault.Text("staging"),
+            required = false,
+        ),
         ParameterSpec(name = "dryRun", type = RunInputs.TYPE_BOOLEAN),
         ParameterSpec(name = "mode", type = RunInputs.TYPE_CHOICE, choices = listOf("fast", "safe")),
     )
@@ -185,7 +191,7 @@ class RunInputsTest {
                 ParameterSpec(
                     name = "mode",
                     type = RunInputs.TYPE_CHOICE,
-                    defaultValue = "turbo",
+                    defaultValue = ParameterDefault.Text("turbo"),
                     choices = listOf("fast", "safe"),
                 ),
             ),
@@ -219,7 +225,12 @@ class RunInputsTest {
     @Test
     fun `the canonical text tells a request that differs in the declaration apart`() {
         val withDefault = listOf(
-            ParameterSpec(name = "target", type = RunInputs.TYPE_STRING, defaultValue = "staging"),
+            ParameterSpec(
+                name = "target",
+                type = RunInputs.TYPE_STRING,
+                defaultValue = ParameterDefault.Text("staging"),
+                required = false,
+            ),
         )
         val withoutDefault = listOf(ParameterSpec(name = "target", type = RunInputs.TYPE_STRING))
 
@@ -244,5 +255,167 @@ class RunInputsTest {
         val second = RunInputs.canonicalText(both, mapOf("a" to "1\nb=2"))
 
         assertNotEquals(first, second)
+    }
+
+    @Test
+    fun `a required parameter that carries a default still has to be delivered`() {
+        val required = listOf(
+            ParameterSpec(
+                name = "target",
+                type = RunInputs.TYPE_STRING,
+                defaultValue = ParameterDefault.Text("staging"),
+                required = true,
+            ),
+        )
+
+        val outcome = RunInputs.of(required, emptyMap())
+
+        val refused = assertInstanceOf(RunInputsOutcome.Refused::class.java, outcome)
+        assertEquals("the-parameter-is-missing", refused.refusal.reason)
+        assertEquals("target", (refused.refusal as RunInputsRefusal.TheParameterIsMissing).parameter)
+    }
+
+    @Test
+    fun `an optional parameter without a default that is not delivered stays absent instead of being refused`() {
+        val optional = listOf(
+            ParameterSpec(
+                name = "target",
+                type = RunInputs.TYPE_STRING,
+                required = false,
+            ),
+        )
+
+        val accepted = assertInstanceOf(
+            RunInputsOutcome.Accepted::class.java,
+            RunInputs.of(optional, emptyMap()),
+        )
+
+        assertTrue(accepted.inputs.isEmpty, "an absent parameter carries no value: ${accepted.inputs.values}")
+        assertTrue(
+            "target" !in accepted.inputs.values,
+            "the absent parameter entered the values: ${accepted.inputs.values}",
+        )
+    }
+
+    @Test
+    fun `an empty delivered value is present and is not the absent parameter`() {
+        val optional = listOf(
+            ParameterSpec(
+                name = "target",
+                type = RunInputs.TYPE_STRING,
+                required = false,
+            ),
+        )
+
+        val accepted = assertInstanceOf(
+            RunInputsOutcome.Accepted::class.java,
+            RunInputs.of(optional, mapOf("target" to "")),
+        )
+
+        assertTrue(
+            accepted.inputs.values.containsKey("target"),
+            "the empty value was lost: ${accepted.inputs.values}",
+        )
+        assertEquals("", accepted.inputs.values["target"])
+    }
+
+    @Test
+    fun `a typed default is judged by the type of its declaration and a boolean is not read as a text`() {
+        val textOnBoolean = RunInputs.of(
+            listOf(
+                ParameterSpec(
+                    name = "dryRun",
+                    type = RunInputs.TYPE_BOOLEAN,
+                    defaultValue = ParameterDefault.Text("true"),
+                    required = false,
+                ),
+            ),
+            emptyMap(),
+        )
+        val refusedText = assertInstanceOf(RunInputsOutcome.Refused::class.java, textOnBoolean)
+        assertEquals("the-declaration-is-not-legal", refusedText.refusal.reason)
+
+        val flagOnString = RunInputs.of(
+            listOf(
+                ParameterSpec(
+                    name = "target",
+                    type = RunInputs.TYPE_STRING,
+                    defaultValue = ParameterDefault.Flag(true),
+                    required = false,
+                ),
+            ),
+            emptyMap(),
+        )
+        val refusedFlag = assertInstanceOf(RunInputsOutcome.Refused::class.java, flagOnString)
+        assertEquals("the-declaration-is-not-legal", refusedFlag.refusal.reason)
+    }
+
+    @Test
+    fun `an optional parameter with a typed default applies the default when nothing was delivered`() {
+        val declared = listOf(
+            ParameterSpec(
+                name = "dryRun",
+                type = RunInputs.TYPE_BOOLEAN,
+                defaultValue = ParameterDefault.Flag(false),
+                required = false,
+            ),
+        )
+
+        val accepted = assertInstanceOf(
+            RunInputsOutcome.Accepted::class.java,
+            RunInputs.of(declared, emptyMap()),
+        )
+
+        assertEquals("false", accepted.inputs.values["dryRun"])
+    }
+
+    @Test
+    fun `the canonical text of a legacy empty default keeps the bytes of the first encoding`() {
+        val empty = listOf(
+            ParameterSpec(
+                name = "target",
+                type = RunInputs.TYPE_STRING,
+                defaultValue = ParameterDefault.Text(""),
+                required = false,
+            ),
+        )
+
+        // The bytes the first encoding wrote for this declaration: a repetition recorded
+        // before the typed default existed has to be the same request after it.
+        assertEquals("6:target=6:string=0:=0:=-1:", RunInputs.canonicalText(empty, emptyMap()))
+        assertEquals(
+            "6:target=6:string=0:=0:=0:",
+            RunInputs.canonicalText(empty, mapOf("target" to "")),
+        )
+    }
+
+    @Test
+    fun `the canonical text of a legacy absent default keeps the bytes of the first encoding`() {
+        val absent = listOf(ParameterSpec(name = "target", type = RunInputs.TYPE_STRING))
+
+        assertEquals("6:target=6:string=0:=0:=-1:", RunInputs.canonicalText(absent, emptyMap()))
+    }
+
+    @Test
+    fun `the canonical text tells an obligation and a description apart`() {
+        val optional = listOf(ParameterSpec(name = "target", type = RunInputs.TYPE_STRING, required = false))
+        val required = listOf(ParameterSpec(name = "target", type = RunInputs.TYPE_STRING, required = true))
+        val described = listOf(
+            ParameterSpec(
+                name = "target",
+                type = RunInputs.TYPE_STRING,
+                required = false,
+                description = "the environment to deploy to",
+            ),
+        )
+
+        assertNotEquals(
+            RunInputs.canonicalText(optional, emptyMap()),
+            RunInputs.canonicalText(required, emptyMap()),
+        )
+        assertNotEquals(
+            RunInputs.canonicalText(optional, emptyMap()),
+            RunInputs.canonicalText(described, emptyMap()),
+        )
     }
 }

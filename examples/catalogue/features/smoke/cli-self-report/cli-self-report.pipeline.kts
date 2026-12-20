@@ -1,78 +1,5 @@
 
 // The product, asked about itself.
-//
-// THE GUARANTEE UNDER TRIAL
-//
-// A product that talks about itself has to be truthful twice over: what it
-// PRINTS has to be what it MEASURED, and what it publishes has to be a
-// vocabulary a consumer can read by value. The health report used to break
-// the first rule — it decided its verdict by looking for a word in the text
-// it had just printed — and the capability catalogue used to break the
-// second one, by spelling one of its three status values in another
-// language. Both were invisible from the inside, because the code that
-// produced them was the code that read them back.
-//
-// Twelve facts are checked here, and each of them can fail on its own:
-//
-//   - the doctor answers 0 for an installation it finds healthy, and says so
-//     in words;
-//   - the doctor answers 2 for an installation it finds defective, and says
-//     so in words;
-//   - the catalogue is one line of JSON, announces the version of the
-//     vocabulary it publishes, and spells every value of that vocabulary the
-//     same way;
-//   - the three faces of the version — the human one, the SDK one and the
-//     catalogue one — report the same version of the same build;
-//   - a request the product refuses is answered with the code that means
-//     "refused", and a capability this build does not carry is answered with
-//     its OWN code, so the two stay distinguishable from the outside;
-//   - the health report says where the cache of compiled scripts is, names
-//     the directory it was given, and says whether it will use it.
-//
-// WHY THE FIRST DIRECTORY IS NAMED "NOT WRITABLE"
-//
-// The report decides what to answer by what it measured, and the NAME of the
-// directory is not what it measured. A report that read its own sentences
-// would print "(writable)" about this directory and answer "broken", because
-// the sentence it printed contains the word it was looking for. The
-// directory is called that on purpose: it is the one input that catches a
-// report that confuses what it said with what it found.
-//
-// WHY THE OTHER DIRECTORY IS /proc
-//
-// The report has to be caught telling the truth in BOTH directions, and the
-// second direction needs a directory that cannot be written into. Permission
-// bits would say so for everybody but the superuser, who is not stopped by
-// them; the kernel's own filesystem stops that one too. Nothing is written
-// there: the report's own probe is what fails, and that failure is the fact
-// under test.
-//
-// WHY THE CHECKS DO NOT ABORT THE RUN
-//
-// Each one prints its own marker when it holds and its own failure token
-// when it does not, and the run carries on to the next one. The verdict comes
-// from the `expect-stdout` directives above: a missing marker is a red row
-// that NAMES the guarantee that was lost, instead of a run that stopped at
-// the first failure and hid the rest. The failure tokens never contain an
-// expected marker, so a failure can never be read as a pass.
-//
-// HOW THE PRODUCT IS REACHED
-//
-// Through the entry point the launcher writes for this scenario, which carries
-// this scenario's own clock: a question that hangs stops with the scenario
-// instead of hanging the suite.
-//
-// WHY THIS CAPABILITY NEEDS NO STORE
-//
-// Every fact checked above is decided by the PRODUCT and by the files it
-// reads: the health report measures the directory it is given, the catalogue
-// is printed by the build that carries it, and the operations are addressed
-// through the control root -- which the launcher writes for BOTH paths, each
-// one in its own directory, so the volatile run reads its own bytes and not
-// the other one's. None of that is the journal: the store records what
-// happened, and this scenario is about what the product says and addresses.
-// The directive says so, and the launcher refuses this scenario if it ever
-// needs the store to keep its promise.
 
 val product = System.getenv("PIPELINEK_E2E_PRODUCT")
     ?: error("PIPELINEK_E2E_PRODUCT is not set: this scenario must run under examples/run.sh")
@@ -81,9 +8,6 @@ pipeline {
     stages {
         stage("self-report") {
             // The health report, for a directory the product CAN write into.
-            // The exit code and the sentence are two different facts, so they
-            // are two different guarantees: a report can print the right
-            // sentence and still answer with the wrong code.
             sh(
                 """
                 mkdir -p 'probe/NOT WRITABLE'
@@ -106,10 +30,6 @@ pipeline {
             )
 
             // The health report, for a directory NOBODY can write into. The
-            // answer has to be the code that means "defective", and not merely
-            // a nonzero code: a report that always answered 2 would pass a
-            // check that only asks for "not zero", and would be wrong about
-            // every healthy installation.
             sh(
                 """
                 if [ ! -d /proc ]; then
@@ -138,13 +58,6 @@ pipeline {
             )
 
             // The cache of compiled scripts: where it is, and what the
-            // product will do with it.
-            //
-            // A cache that silently did nothing looks exactly like a script
-            // that was never compiled, and a report about a directory the
-            // operator did not name is a report about nothing. So the report
-            // has to name the place it was given, and it has to say whether
-            // the artifacts will land there.
             sh(
                 """
                 '${product}' doctor > doctor-cache.txt 2>&1
@@ -179,10 +92,6 @@ pipeline {
             )
 
             // The catalogue a consumer reads by value. Three things about it:
-            // it is ONE line (a consumer parses one line), it says which
-            // version of the vocabulary it publishes (so a consumer pinned to
-            // the previous one can see that the vocabulary moved), and every
-            // value of that vocabulary is spelled the same way.
             sh(
                 """
                 '${product}' capabilities > capabilities.json 2>&1
@@ -214,9 +123,6 @@ pipeline {
             )
 
             // One build, one version, three faces of it. The version a person
-            // reads, the version the SDK manifest carries and the version the
-            // catalogue carries are the same number: three readers of one
-            // authority, and no room for a second one.
             sh(
                 """
                 '${product}' version | sed -n 's/^pipeline //p' > version.txt
@@ -233,28 +139,6 @@ pipeline {
         }
 
         // The codes the product answers a REFUSED request with.
-        //
-        // A consumer branches on the exit code, and the taxonomy the product
-        // publishes says what each code MEANS: 1 is a pipeline that executed
-        // and failed, 2 is a request that was not admitted, 4 is a capability
-        // this build does not carry. The dispatcher used to throw that answer
-        // away — every refusal through the parser answered 1 — so a request
-        // that never ran a pipeline answered with the code that means "the
-        // pipeline ran and failed".
-        //
-        // TWO requests, and TWO different codes, because the taxonomy
-        // distinguishes them and the distinction has to survive to the
-        // process: an option nobody understands is 2, and a sandbox profile
-        // this build does not carry is 4. A dispatcher that answered every
-        // refusal with 2 would pass the first and fail the second; one that
-        // answered every refusal with 1 would fail both.
-        //
-        // Neither request needs a script: the parser refuses both before it
-        // looks at the script path, so these two probes are about the CODE
-        // and about nothing else. The profile is "os" on purpose — it is a
-        // REAL profile that this build does not carry, as opposed to a name
-        // outside the vocabulary, which is a different mistake with a
-        // different code.
         stage("refusal-codes") {
             sh(
                 """
@@ -286,21 +170,6 @@ pipeline {
         }
 
         // The operations of THIS run, with the identity a consumer reads.
-        //
-        // The run knows its own id before it does anything: the control root
-        // holds the record of the run that was just started, and it is written
-        // before the first step executes. So the scenario can ask the product
-        // about the run it is running in, which is exactly what a consumer
-        // does when it is handed a run id.
-        //
-        // The two branches exist so that the run has operations whose identity
-        // is not the same as the name their bytes are filed under: the plane
-        // keeps a stream under a FOLDED name, and a folded name cannot tell
-        // two operations apart. The check is deliberately blind to the shape
-        // of an identity -- it never assumes what an operation id looks like.
-        // It asks the product which operations the run has, reads each one back
-        // with the identity the product published, and checks that each read
-        // returns that operation's own bytes and nobody else's.
         stage("operations") {
             parallel {
                 branch("a") { sh("""echo 'BRANCH_A_MARKER'""") }

@@ -1,6 +1,7 @@
 plugins {
     kotlin("jvm")
     kotlin("plugin.serialization")
+    `maven-publish`
 }
 
 group = "dev.rubentxu.pipeline.v2"
@@ -14,9 +15,17 @@ kotlin {
 }
 
 dependencies {
-    implementation(libs.kotlin.stdlib)
-    implementation(project(":pipeline-domain"))
-    implementation(project(":pipeline-events"))
+    // No explicit kotlin-stdlib declaration: the Kotlin JVM plugin already
+    // contributes it as an `api` dependency. Declaring it here as
+    // `implementation` overrode that to `runtime` scope in the POM, the same
+    // trap `:pipeline-events` documents.
+    // `api`, not `implementation`, for the two contracts whose types this
+    // module's public signatures name: the domain (`Credential`,
+    // `SecretHandle`, `CredentialsId`) and the event plane (`DomainEvent`,
+    // `EventSink`). A consumer that names those types compiles against both
+    // contracts, so both belong on its compile classpath.
+    api(project(":pipeline-domain"))
+    api(project(":pipeline-events"))
     implementation(project(":pipeline-scripting-api"))
 
     testImplementation(libs.junit.jupiter)
@@ -25,6 +34,24 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+}
+
+// This module is on `publishedContractModules` in `pipelinek/build.gradle.kts`:
+// the credentials contract resolves as a Maven coordinate from the same
+// build-local repository as the other contracts, at the version the root
+// project declares. The pattern mirrors `:pipeline-events` exactly.
+publishing {
+    publications {
+        create<MavenPublication>("sdk") {
+            from(components["java"])
+        }
+    }
+    repositories {
+        maven {
+            name = "sdk"
+            url = uri(rootProject.layout.buildDirectory.dir("sdk-repo"))
+        }
+    }
 }
 
 // This module has NO performance lane. A lane over `sourceSets["test"]` would be a green

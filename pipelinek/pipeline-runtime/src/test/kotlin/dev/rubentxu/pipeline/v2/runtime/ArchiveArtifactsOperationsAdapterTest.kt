@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.runtime
 
+import dev.rubentxu.pipeline.v2.domain.FailureKind
 import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import dev.rubentxu.pipeline.v2.domain.workspace.ExecutionLocation
 import dev.rubentxu.pipeline.v2.domain.workspace.WorkspaceLease
@@ -7,9 +8,14 @@ import dev.rubentxu.pipeline.v2.events.ArtifactArchiveFailed
 import dev.rubentxu.pipeline.v2.events.ArtifactArchived
 import dev.rubentxu.pipeline.v2.events.DomainEvent
 import dev.rubentxu.pipeline.v2.events.EventSink
+import dev.rubentxu.pipeline.v2.runtime.capture.BatchResult
+import dev.rubentxu.pipeline.v2.runtime.capture.PreparedCapture
+import dev.rubentxu.pipeline.v2.runtime.capture.RetainedCaptureStore
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
@@ -23,6 +29,7 @@ import java.time.Instant
 import java.util.Collections
 import java.util.Comparator
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -61,6 +68,24 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   a link grown at the address before the opening is refused even when its bytes fit
  *   the receipt, and a receipt naming more bytes than the contract's ceiling is refused,
  *   never read. The swap windows are call order through the read seam, never a timed race.
+ * - The copy owns the publication's budget: it charges the per-file and total balances
+ *   chunk by chunk while the bytes land, refuses at the crossing byte, and digests the
+ *   exact bytes it retained — so a source grown mid-read is charged for the retained
+ *   bytes, never the measured ones. Files on the exact ceilings are retained.
+ * - A failed capture takes back only what it retained: never content another capture
+ *   adopted, and what it could not take back travels after the cause that stopped it.
+ * - The batch commits as one unit: records, visibles and the adoption frontier move
+ *   under one namespace lock, and a batch that fails mid-commit publishes no
+ *   identity, keeps the confirmed captures of others, and restores the previous
+ *   visible byte for byte.
+ * - Concurrent batches never lose a confirmed receipt: every committed identity
+ *   resolves, and an address no readable index proves unowned is conserved and
+ *   named instead of taken back on suspicion.
+ * - A backup the commitment could not remove stays declared as pending: the batch
+ *   is still announced in full, and the leftovers travel on the success result.
+ * - A staging copy that fails after the blob placement releases the occupied
+ *   address: adopted stays, uncertain is conserved, and nothing stays behind
+ *   unowned.
  */
 class ArchiveArtifactsOperationsAdapterTest {
 
@@ -928,5 +953,436 @@ class ArchiveArtifactsOperationsAdapterTest {
             refusal.message.contains(receipt.name.value),
             "the refusal names the capture it refuses: ${refusal.message}",
         )
+    }
+
+    // ---- the bounded capture and the ownership of its effects ----
+    //
+    // The copy owns the publication's budget: it charges the per-file and total balances
+    // chunk by chunk WHILE the bytes land, refuses at the crossing byte, and digests the
+    // exact bytes it retained. A capture that fails takes back only what it retained —
+    // never content another capture adopted — and what it could not take back travels
+    // after the cause that stopped it, never instead of it. Every row below runs on small
+    // data with a controlled failure: no exhaustion, no load.
+
+    private fun limitedInput(pattern: String, limits: ArchiveCaptureLimits) =
+        ArchiveArtifactsInput(
+            artifacts = pattern,
+            publicationClassification = "artifact",
+            captureLimits = limits,
+        )
+
+    private fun blobAddresses(): List<Path> {
+        val blobDir = artifactDir.resolve("_blobs")
+        if (!Files.isDirectory(blobDir)) return emptyList()
+        return Files.list(blobDir).use { entries -> entries.toList() }
+    }
+
+    @Test
+    fun `a file over the per-file ceiling is refused and retains nothing`() {
+        val sink = prepare()
+        Files.writeString(workspace.resolve("big.txt"), "x".repeat(100))
+        val limits = ArchiveCaptureLimits(maxFiles = 4, maxTotalBytes = 1_000_000L, maxFileBytes = 16L)
+
+        val outcome = adapter(sink).archive(limitedInput("big.txt", limits))
+
+        val failed = assertInstanceOf(ArchiveArtifactsFailed::class.java, outcome)
+        assertEquals(FailureKind.USER, failed.failureKind, "the publication's own ceiling is not a broken script")
+        assertTrue(failed.message.contains("ceiling of 16"), failed.message)
+        assertEquals(0, sink.appended.archivedEvents().size, "a refused capture is never announced")
+        assertEquals(1, sink.appended.filterIsInstance<ArtifactArchiveFailed>().size)
+        assertFalse(Files.exists(artifactDir.resolve("big.txt")), "no visible copy of the refused file")
+        assertTrue(blobAddresses().isEmpty(), "no digest address of the refused file: ${blobAddresses()}")
+    }
+
+    @Test
+    fun `a capture over the total ceiling is refused and takes back the file it already retained`() {
+        val sink = prepare()
+        Files.writeString(workspace.resolve("a.txt"), "a".repeat(40))
+        Files.writeString(workspace.resolve("b.txt"), "b".repeat(40))
+        val limits = ArchiveCaptureLimits(maxFiles = 4, maxTotalBytes = 50L, maxFileBytes = 1000L)
+
+        val outcome = adapter(sink).archive(limitedInput("*.txt", limits))
+
+        val failed = assertInstanceOf(ArchiveArtifactsFailed::class.java, outcome)
+        assertEquals(FailureKind.USER, failed.failureKind, "the publication's own ceiling is not a broken script")
+        assertTrue(failed.message.contains("ceiling of 50"), failed.message)
+        assertEquals(0, sink.appended.archivedEvents().size, "a refused capture is never announced")
+        assertFalse(Files.exists(artifactDir.resolve("a.txt")), "the retained file is taken back")
+        assertFalse(Files.exists(artifactDir.resolve("b.txt")), "the refused file is never retained")
+        assertTrue(blobAddresses().isEmpty(), "no digest address survives the refused capture: ${blobAddresses()}")
+    }
+
+    @Test
+    fun `files on the exact ceilings are retained with receipts the store answers`() {
+        val sink = prepare()
+        Files.writeString(workspace.resolve("exact.txt"), "e".repeat(64))
+        val limits = ArchiveCaptureLimits(maxFiles = 4, maxTotalBytes = 64L, maxFileBytes = 64L)
+
+        val outcome = adapter(sink).archive(limitedInput("exact.txt", limits))
+
+        val success = assertInstanceOf(ArchiveArtifactsSuccess::class.java, outcome)
+        val receipt = success.files.single()
+        assertEquals(64L, receipt.size, "the receipt states the retained size, not the measured one")
+        val bytes = assertInstanceOf(
+            CapturedBytes::class.java,
+            adapter(RecordingSink()).openCapture(receipt),
+            "a receipt minted under a budget answers from the retention tree like any other",
+        )
+        assertEquals("e".repeat(64), String(bytes.bytes, Charsets.UTF_8))
+    }
+
+    /** A source that keeps yielding past any size a stat read could have promised. */
+    private class GrowingStream(private val total: Long) : java.io.InputStream() {
+        private var emitted = 0L
+        override fun read(): Int = if (emitted < total) {
+            emitted++
+            'g'.code
+        } else {
+            -1
+        }
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (emitted >= total) return -1
+            val count = minOf(length.toLong(), total - emitted).toInt()
+            buffer.fill('g'.code.toByte(), offset, offset + count)
+            emitted += count
+            return count
+        }
+    }
+
+    @Test
+    fun `a stream that grows past the per-file ceiling is refused at the crossing byte and retains nothing`() {
+        prepare()
+        val dest = tempDir.resolve("partial-per-file.bin")
+        val probe = adapter(RecordingSink())
+
+        val failure = assertThrows(ArchiveBudgetRefusal::class.java) {
+            probe.copyStreamBounded(GrowingStream(10_000L), dest, 100L, 1_000_000L, 1_000_000L, "growing.txt")
+        }
+
+        val perFileMessage = requireNotNull(failure.message)
+        assertTrue(perFileMessage.contains("ceiling of 100"), perFileMessage)
+        assertFalse(Files.exists(dest), "the partial copy is removed before the refusal leaves")
+    }
+
+    @Test
+    fun `a stream that grows past the remaining total is refused as the total ceiling and retains nothing`() {
+        prepare()
+        val dest = tempDir.resolve("partial-total.bin")
+        val probe = adapter(RecordingSink())
+
+        val failure = assertThrows(ArchiveBudgetRefusal::class.java) {
+            probe.copyStreamBounded(GrowingStream(10_000L), dest, 1_000_000L, 500L, 150L, "growing.txt")
+        }
+
+        val totalMessage = requireNotNull(failure.message)
+        assertTrue(totalMessage.contains("ceiling of 500"), totalMessage)
+        assertFalse(Files.exists(dest), "the partial copy is removed before the refusal leaves")
+    }
+
+    @Test
+    fun `a bounded copy digests exactly the bytes it wrote`() {
+        prepare()
+        val dest = tempDir.resolve("exact-copy.bin")
+        val probe = adapter(RecordingSink())
+        val expected = ByteArray(256) { 'g'.code.toByte() }
+
+        val copied = probe.copyStreamBounded(
+            GrowingStream(expected.size.toLong()),
+            dest,
+            1_000_000L,
+            1_000_000L,
+            1_000_000L,
+            "steady.txt",
+        )
+
+        assertEquals(expected.size.toLong(), copied.size)
+        assertEquals(Sha256.ofBytes(expected), copied.sha256, "the digest covers the written bytes, never a second read")
+        assertEquals(Sha256.ofFile(dest), copied.sha256, "the retained bytes are the digested bytes")
+    }
+
+    @Test
+    fun `a failed capture leaves the content another capture adopted in place`() {
+        val firstSink = prepare()
+        Files.writeString(workspace.resolve("shared.txt"), "adopted-bytes")
+        val first = assertInstanceOf(
+            ArchiveArtifactsSuccess::class.java,
+            adapter(firstSink).archive(ArchiveArtifactsInput(artifacts = "shared.txt")),
+        )
+        val adopted = first.files.single()
+        Files.writeString(workspace.resolve("clone.txt"), "adopted-bytes")
+        Files.writeString(workspace.resolve("over.txt"), "y".repeat(100))
+        val limits = ArchiveCaptureLimits(maxFiles = 4, maxTotalBytes = 1_000_000L, maxFileBytes = 16L)
+
+        val sink = RecordingSink()
+        val outcome = adapter(sink).archive(limitedInput("*.txt", limits))
+
+        val failed = assertInstanceOf(ArchiveArtifactsFailed::class.java, outcome)
+        assertEquals(FailureKind.USER, failed.failureKind)
+        assertEquals(0, sink.appended.archivedEvents().size, "a refused capture is never announced")
+        val bytes = assertInstanceOf(
+            CapturedBytes::class.java,
+            adapter(RecordingSink()).openCapture(adopted),
+            "the adopted receipt still answers after the failed capture",
+        )
+        assertEquals("adopted-bytes", String(bytes.bytes, Charsets.UTF_8))
+        assertEquals(
+            "adopted-bytes",
+            Files.readString(artifactDir.resolve("shared.txt")),
+            "the adopted visible copy stays where the earlier capture left it",
+        )
+        assertFalse(
+            Files.exists(artifactDir.resolve("clone.txt")),
+            "the failed attempt still takes its own visible copy back",
+        )
+    }
+
+    @Test
+    fun `a batch that fails mid-commit publishes no identity and keeps the previous visible`() {
+        val sink = prepare()
+        Files.writeString(workspace.resolve("a.txt"), "version-one")
+        val first = assertInstanceOf(
+            ArchiveArtifactsSuccess::class.java,
+            adapter(sink).archive(ArchiveArtifactsInput(artifacts = "a.txt")),
+        ).files.single()
+        Files.writeString(workspace.resolve("a.txt"), "version-two")
+        Files.writeString(workspace.resolve("b.txt"), "b-bytes")
+        val failing = RecordingSink()
+        val probe = object : ArchiveArtifactsOperationsAdapter(
+            runIdString = "run-1",
+            stageIdentity = StageIdentity(name = "stage-a", index = 0),
+            controlDirRoot = controlRoot,
+            eventSink = failing,
+            operationId = "operation-1",
+            executionLocation = ExecutionLocation(
+                workspace = WorkspaceLease.Managed(workspace),
+                cwd = workspace,
+            ),
+        ) {
+            override fun commitBatch(
+                store: RetainedCaptureStore,
+                blobDir: Path,
+                staged: List<PreparedCapture>,
+            ): BatchResult {
+                // The second address vanishes after a preparation no failure could
+                // still stop: the commitment must withdraw instead of publishing
+                // the first entry.
+                require(staged.size == 2)
+                Files.delete(staged[1].occupiedBlob ?: error("the second entry must own its address"))
+                return super.commitBatch(store, blobDir, staged)
+            }
+        }
+
+        val outcome = probe.archive(ArchiveArtifactsInput(artifacts = "*.txt"))
+
+        val failed = assertInstanceOf(ArchiveArtifactsFailed::class.java, outcome)
+        assertEquals(FailureKind.SCRIPT, failed.failureKind, "a vanished address is environmental, not a budget ceiling")
+        assertTrue(failed.message.contains("holds no capture"), failed.message)
+        assertEquals(0, failing.appended.archivedEvents().size, "a withdrawn batch is never announced")
+        assertEquals(1, failing.appended.filterIsInstance<ArtifactArchiveFailed>().size)
+        assertEquals(
+            setOf(first.captureId.value),
+            Files.list(artifactDir.resolve("_blobs/captures")).use { records ->
+                records.map { it.fileName.toString() }.toList().toSet()
+            },
+            "the batch's own record is removed, the confirmed one stays",
+        )
+        assertEquals(
+            "version-one",
+            Files.readString(artifactDir.resolve("a.txt")),
+            "the previous visible is restored byte for byte",
+        )
+        assertFalse(Files.exists(artifactDir.resolve("b.txt")), "the withdrawn visible never becomes readable")
+        val recovered = assertInstanceOf(
+            CapturedBytes::class.java,
+            adapter(RecordingSink()).openCapture(first),
+            "the confirmed capture still answers after the withdrawal",
+        )
+        assertEquals("version-one", String(recovered.bytes, Charsets.UTF_8))
+    }
+
+    @Test
+    fun `a committed batch with pending cleanup is announced in full and declared`() {
+        val sink = prepare()
+        Files.writeString(workspace.resolve("a.txt"), "committed-bytes")
+        val pending = artifactDir.resolve(".backup-left-behind")
+        val probe = object : ArchiveArtifactsOperationsAdapter(
+            runIdString = "run-1",
+            stageIdentity = StageIdentity(name = "stage-a", index = 0),
+            controlDirRoot = controlRoot,
+            eventSink = sink,
+            operationId = "operation-1",
+            executionLocation = ExecutionLocation(
+                workspace = WorkspaceLease.Managed(workspace),
+                cwd = workspace,
+            ),
+        ) {
+            override fun commitBatch(
+                store: RetainedCaptureStore,
+                blobDir: Path,
+                staged: List<PreparedCapture>,
+            ): BatchResult {
+                val committed =
+                    assertInstanceOf(BatchResult.Committed::class.java, super.commitBatch(store, blobDir, staged))
+                return BatchResult.CommittedWithPendingCleanup(
+                    committed.captureIds,
+                    listOf(pending),
+                    java.io.IOException("the store went away"),
+                )
+            }
+        }
+
+        val outcome = probe.archive(ArchiveArtifactsInput(artifacts = "a.txt"))
+
+        val success = assertInstanceOf(ArchiveArtifactsSuccess::class.java, outcome)
+        assertEquals(listOf(pending), success.pendingCleanup, "the leftovers stay declared as pending")
+        assertEquals(
+            "the store went away",
+            success.cleanupCause?.message,
+            "the reason travels with the leftovers: a leftover without its reason cannot be diagnosed",
+        )
+        assertEquals(1, sink.appended.archivedEvents().size, "a committed batch is announced")
+        assertEquals(
+            0,
+            sink.appended.filterIsInstance<ArtifactArchiveFailed>().size,
+            "no failure is announced over a published batch",
+        )
+        assertEquals(
+            success.files.map { it.captureId.value },
+            sink.appended.archivedEvents().single().files.map { it.captureId },
+            "the announced set is the committed set",
+        )
+        for (receipt in success.files) {
+            assertInstanceOf(
+                CapturedBytes::class.java,
+                adapter(RecordingSink()).openCapture(receipt),
+                "every announced receipt resolves",
+            )
+        }
+    }
+
+    @Test
+    fun `a staging copy that fails after the blob placement releases the occupied address`() {
+        val sink = prepare()
+        Files.writeString(workspace.resolve("a.txt"), "captured-content")
+        val sha = Sha256.ofText("captured-content")
+        val probe = object : ArchiveArtifactsOperationsAdapter(
+            runIdString = "run-1",
+            stageIdentity = StageIdentity(name = "stage-a", index = 0),
+            controlDirRoot = controlRoot,
+            eventSink = sink,
+            operationId = "operation-1",
+            executionLocation = ExecutionLocation(
+                workspace = WorkspaceLease.Managed(workspace),
+                cwd = workspace,
+            ),
+        ) {
+            override fun copyVerified(
+                source: Path,
+                dest: Path,
+                expected: BoundedCopy,
+                relativePath: String,
+            ): Boolean = throw java.io.IOException("the staging copy failed after the placement")
+        }
+
+        val outcome = probe.archive(ArchiveArtifactsInput(artifacts = "a.txt"))
+
+        val failed = assertInstanceOf(ArchiveArtifactsFailed::class.java, outcome)
+        assertEquals(FailureKind.SCRIPT, failed.failureKind)
+        assertTrue(failed.message.contains("the staging copy failed"), failed.message)
+        assertEquals(0, sink.appended.archivedEvents().size, "a refused capture is never announced")
+        assertTrue(
+            Files.notExists(artifactDir.resolve("_blobs").resolve(sha)),
+            "the occupied address goes back instead of staying behind unowned",
+        )
+    }
+
+    @Test
+    fun `concurrent batches keep every confirmed receipt`() {
+        prepare()
+        Files.writeString(workspace.resolve("shared.txt"), "shared-bytes")
+        Files.writeString(workspace.resolve("small.txt"), "small-bytes")
+        Files.writeString(workspace.resolve("big.txt"), "b".repeat(100))
+        val events = Collections.synchronizedList(mutableListOf<DomainEvent>())
+        val sink = object : EventSink {
+            override fun append(event: DomainEvent) { events.add(event) }
+            override fun eventsFor(runId: String): Sequence<DomainEvent> = events.toList().asSequence()
+        }
+        val sharedLimits = ArchiveCaptureLimits(maxFiles = 8, maxTotalBytes = 1_000_000L, maxFileBytes = 1_000_000L)
+        val start = CyclicBarrier(4)
+        val executor = java.util.concurrent.Executors.newFixedThreadPool(4)
+        try {
+            val successes = listOf("one", "two", "three").map { tag ->
+                Files.writeString(workspace.resolve("only-$tag.txt"), "only-$tag")
+                executor.submit<ArchiveArtifactsResult> {
+                    start.await(30, TimeUnit.SECONDS)
+                    val probe = adapter(sink)
+                    probe.archive(limitedInput("{shared.txt,only-$tag.txt}", sharedLimits))
+                }
+            }
+            val refusal = executor.submit<ArchiveArtifactsResult> {
+                start.await(30, TimeUnit.SECONDS)
+                val probe = adapter(sink)
+                probe.archive(limitedInput("{small.txt,big.txt}", sharedLimits.copy(maxTotalBytes = 50L)))
+            }
+            val receipts = successes.flatMap {
+                assertInstanceOf(ArchiveArtifactsSuccess::class.java, it.get(30, TimeUnit.SECONDS)).files
+            }
+            val failed = assertInstanceOf(ArchiveArtifactsFailed::class.java, refusal.get(30, TimeUnit.SECONDS))
+            assertEquals(FailureKind.USER, failed.failureKind)
+            assertEquals(3, events.filterIsInstance<ArtifactArchived>().size, "three batches committed")
+            assertEquals(1, events.filterIsInstance<ArtifactArchiveFailed>().size, "one batch withdrew")
+            assertEquals(6, receipts.size, "three batches of two files")
+            assertEquals(
+                6,
+                Files.list(artifactDir.resolve("_blobs/captures")).use { records -> records.count() },
+                "every committed identity is recorded, the withdrawn batch records none",
+            )
+            for (receipt in receipts) {
+                val read = assertInstanceOf(
+                    CapturedBytes::class.java,
+                    adapter(RecordingSink()).openCapture(receipt),
+                    "every confirmed receipt answers after the concurrent withdrawal",
+                )
+                assertEquals(receipt.blobId.value, Sha256.ofBytes(read.bytes))
+            }
+            assertFalse(
+                Files.exists(artifactDir.resolve("small.txt")),
+                "the withdrawn batch takes its own staging back",
+            )
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `the failure reason keeps the cause first and names the residue after it`() {
+        val primary = ArchiveBudgetRefusal(
+            "copying 'b.txt' would take the capture past the ceiling of 50 bytes; refusing to retain it",
+        )
+        primary.addSuppressed(java.io.IOException("the store went away"))
+        primary.addSuppressed(ArchiveResiduePending(listOf(Path.of("a-blob"), Path.of("a-visible"))))
+
+        val reason = "Failed to archive: ${primary.message}${cleanupAppendix(primary)}"
+
+        assertTrue(reason.startsWith("Failed to archive: copying 'b.txt'"), reason)
+        assertTrue(reason.contains("cleanup failed: the store went away"), reason)
+        assertTrue(reason.contains("could not take back 2 retained path(s)"), reason)
+    }
+
+    @Test
+    fun `a failure with no cleanup leftovers carries no appendix`() {
+        assertEquals("", cleanupAppendix(ArchiveBudgetRefusal("the set does not fit")))
+    }
+
+    @Test
+    fun `the failure reason names conserved addresses after the cause`() {
+        val primary = ArchiveBudgetRefusal("the set does not fit")
+        primary.addSuppressed(ConservedAddresses(listOf(Path.of("an-address"))))
+
+        val reason = "Failed to archive: ${primary.message}${cleanupAppendix(primary)}"
+
+        assertTrue(reason.startsWith("Failed to archive: the set does not fit"), reason)
+        assertTrue(reason.contains("kept 1 digest address(es) of uncertain ownership"), reason)
+        assertTrue(reason.contains("an-address"), reason)
     }
 }

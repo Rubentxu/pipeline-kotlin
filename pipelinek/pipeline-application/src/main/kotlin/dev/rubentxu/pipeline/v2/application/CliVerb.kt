@@ -152,7 +152,7 @@ internal val CLI_VERBS: List<CliVerb> = buildList {
     )
     // The credentials verb publishes its ANSWER on stdout and its REFUSAL on stderr, like
     // every other verb of this CLI, so both streams are carried into it.
-    add(CliVerb("credentials", "list registered credential material (redacted)", { args, out, err -> runCredentialsVerb(args, out, err) }))
+    add(CliVerb("credentials", "list registered credential material (redacted, --json)", { args, out, err -> runCredentialsVerb(args, out, err) }))
     add(CliVerb("doctor", "report the installation's health", ::runDoctorVerb))
     add(CliVerb("version", "print the product version (--json)", ::runVersionVerb))
     add(CliVerb("capabilities", "print the capability keys this build admits", ::runCapabilitiesVerb))

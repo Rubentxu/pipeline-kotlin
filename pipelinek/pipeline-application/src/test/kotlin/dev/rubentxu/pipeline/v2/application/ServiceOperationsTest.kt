@@ -441,7 +441,13 @@ class ServiceOperationsTest {
     fun `a described script is answered with its schema, its declaration and the digest of the declaration`() {
         val contract = listOf(
             dev.rubentxu.pipeline.v2.domain.ParameterSpec("target", "string"),
-            dev.rubentxu.pipeline.v2.domain.ParameterSpec("region", "choice", "eu", listOf("eu", "us")),
+            dev.rubentxu.pipeline.v2.domain.ParameterSpec(
+                "region",
+                "choice",
+                dev.rubentxu.pipeline.v2.domain.ParameterDefault.Text("eu"),
+                listOf("eu", "us"),
+                required = false,
+            ),
         )
         val digest = dev.rubentxu.pipeline.v2.service.ServiceCodec.parameterContractDigest(contract)
         val asked = mutableListOf<String>()

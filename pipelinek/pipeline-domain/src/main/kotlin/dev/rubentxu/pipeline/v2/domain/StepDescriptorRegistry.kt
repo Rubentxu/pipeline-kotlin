@@ -293,6 +293,7 @@ class StepDescriptorRegistry private constructor(
                     introduces = ContextKind.CREDENTIALS,
                 ),
             ),
+        ) + toolScopeRows() + environmentScopeRows() + listOf(
             PluginStepId("core.timeout") to StepDescriptor(
                 stepId = "core.timeout",
                 name = "timeout",
@@ -341,6 +342,79 @@ class StepDescriptorRegistry private constructor(
                     // A timestamp source is none of the declared ContextKinds; the
                     // projection declares `requiredContextKind = null` for the same reason.
                     introduces = null,
+                ),
+            ),
+        )
+
+
+        /**
+         * The row that activates tools around its body.
+         *
+         * It is its own list so the scoped rows stay readable one row at a
+         * time; the concatenation in [canonicalScopedBodyRows] keeps the
+         * declaration order the registry has always published.
+         */
+        private fun environmentScopeRows(): List<Pair<PluginStepId, StepDescriptor>> = listOf(
+            PluginStepId("core.withEnvironment") to StepDescriptor(
+                stepId = "core.withEnvironment",
+                name = "withEnvironment",
+                jenkinsDivergence = "Jenkins has no scope that activates a reusable environment " +
+                    "by reference: a Jenkins environment is declared inline or configured on the " +
+                    "controller. Here the scope names a published environment by identity — name, " +
+                    "revision and lock — and the definition it resolves to activates its tools, " +
+                    "plain variables and credential references under one precedence rule when the " +
+                    "body starts. A reference whose pins no longer match the published definition " +
+                    "refuses the scope by name before any child runs.",
+                configRef = "",
+                inputSchema = StepArguments(
+                    arguments = listOf(
+                        StepArgument(
+                            name = "reference",
+                            type = StepArgumentType.OBJECT,
+                            required = true,
+                            description = "the reusable environment the body runs with, by name and pinned revision and lock",
+                        ),
+                    ),
+                ).jsonSchema("core.withEnvironment"),
+                body = StepBody.Declared(
+                    invocation = BodyInvocationPolicy.ONCE,
+                    execution = BodyExecution(
+                        owner = BodyExecutionOwner.CANONICAL_ENGINE,
+                        policy = BodyExecutionPolicy.Scoped(BodyContextProjection.EnvironmentActivation),
+                    ),
+                    introduces = ContextKind.ENVIRONMENT_ACTIVATION,
+                ),
+            ),
+        )
+
+        private fun toolScopeRows(): List<Pair<PluginStepId, StepDescriptor>> = listOf(
+            PluginStepId("core.withTools") to StepDescriptor(
+                stepId = "core.withTools",
+                name = "withTools",
+                jenkinsDivergence = "Jenkins has no scope that activates tools by name and " +
+                    "version: the Jenkins tool installation is configured on the controller " +
+                    "and selected by a name the build cannot verify. Here the scope declares " +
+                    "a requirement per tool, the release installed locally is verified against " +
+                    "it when the body starts, and an absent or incompatible tool refuses the " +
+                    "scope by name before any child runs.",
+                configRef = "",
+                inputSchema = StepArguments(
+                    arguments = listOf(
+                        StepArgument(
+                            name = "tools",
+                            type = StepArgumentType.ARRAY,
+                            required = true,
+                            description = "the tool requirements the body runs with, by name and version",
+                        ),
+                    ),
+                ).jsonSchema("core.withTools"),
+                body = StepBody.Declared(
+                    invocation = BodyInvocationPolicy.ONCE,
+                    execution = BodyExecution(
+                        owner = BodyExecutionOwner.CANONICAL_ENGINE,
+                        policy = BodyExecutionPolicy.Scoped(BodyContextProjection.ToolActivation),
+                    ),
+                    introduces = ContextKind.TOOLS,
                 ),
             ),
         )

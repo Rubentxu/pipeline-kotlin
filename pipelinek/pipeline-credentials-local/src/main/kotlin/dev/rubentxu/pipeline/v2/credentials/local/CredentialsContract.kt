@@ -35,7 +35,10 @@ internal enum class CredentialsOption(val flag: String, val value: String?) {
     KIND("--kind", "kind"),
 
     /** Reads the value from standard input instead of the terminal. */
-    FROM_STDIN("--from-stdin", null);
+    FROM_STDIN("--from-stdin", null),
+
+    /** Reports the inventory as JSON: metadata only, never a value. */
+    JSON("--json", null);
 
     /** How the operator writes this option: `--kind <kind>`, or `--from-stdin`. */
     val form: String
@@ -81,13 +84,15 @@ internal enum class CredentialsVerb {
      * The options this verb owns.
      *
      * `add` and `rotate` write a value and own the two options that say HOW to
-     * write it. `list` and `remove` own NO option at all, so every option they
-     * are given is one they do not own — including one the command knows.
+     * write it. `list` reads and owns the one option that says in WHAT FORM to
+     * report it. `remove` owns NO option at all, so every option it is given is
+     * one it does not own — including one the command knows.
      */
     val ownedOptions: List<CredentialsOption>
         get() = when (this) {
             ADD, ROTATE -> listOf(CredentialsOption.KIND, CredentialsOption.FROM_STDIN)
-            LIST, REMOVE -> emptyList()
+            LIST -> listOf(CredentialsOption.JSON)
+            REMOVE -> emptyList()
         }
 
     /** Whether this verb owns the option the operator wrote. */
@@ -97,8 +102,8 @@ internal enum class CredentialsVerb {
      * The option the operator wrote, when THIS verb owns it.
      *
      * A verb that owns no option owns no token that looks like one, so for
-     * `list` and `remove` the answer is null for every option-shaped token:
-     * the refusal names it, and the verb does not take it for an id.
+     * `remove` the answer is null for every option-shaped token: the refusal
+     * names it, and the verb does not take it for an id.
      */
     fun ownedOption(token: String): CredentialsOption? =
         CredentialsOption.from(token)?.takeIf { owns(it) }

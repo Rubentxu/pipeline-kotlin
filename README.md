@@ -93,7 +93,9 @@ stage("build") {
 }
 ```
 
-`env("TARGET")` is how a script reads a variable: the one the stage declares with `environment { }` when it declares one, and otherwise the one the machine that builds the plan has. It is **not** `env.TARGET` — Kotlin has no dynamic properties, so a name that is only known at runtime cannot be a property of an object.
+`env("TARGET")` is how a script reads a variable: the one the stage declares with `environment { }` when it declares one, otherwise the effective value of a parameter the pipeline declared with `parameters { }` (the delivered value or the declared default), and otherwise the one the machine that builds the plan has. It is **not** `env.TARGET` — Kotlin has no dynamic properties, so a name that is only known at runtime cannot be a property of an object.
+
+A declared parameter is exported to the environment of every `sh` step as well — below `environment { }` and `withEnv`, which win by scope — so `env("PARAM")` in the body and `$PARAM` in a `sh` step see the same value; a declared parameter also wins over a variable of the process with the same name. An absent parameter (optional, no default, not delivered) is exported nowhere and reads as `null`; a parameter delivered as the empty text is a defined variable with an empty value. Names and values are exported whole (never truncated), and a name the environment cannot carry (a reserved `PIPELINE_*`/`PIPELINEK_*`/`DURABLE_SH_*` prefix, `PATH`/`JAVA_HOME`/`M2_HOME`, or a name the sandbox removes) or a value carrying a NUL is refused by name. In the `pipeline run` process the script body cannot rewrite the process environment, so `System.getenv` there still reads the operator's shell: use `env(name)` in the body and the shell's own environment in a step.
 
 The value is read **while the plan is built**, so it travels inside the plan and a replay reproduces it. A variable that is not defined reads as `null` and not as an empty text, and the material of a credential is never among the answers: a credential reaches the step through the environment of the child process, never through the environment of the engine.
 
@@ -412,7 +414,11 @@ The last row is the honest one: the capabilities `runtime.inspect.v1`, `runtime.
 
 `pipelinek steps` prints the index of what this build supports: every step and every directive of the composition it would run —the core, the plugins of the installation, and the ones you name with `--plugin-jar`. The index is read from the same registry a run is composed from, so it cannot name a step nobody registered, and it cannot omit one everybody can use.
 
-It also carries the scopes the DSL writes —`retry`, `timeout`, `catchError`, `dir`, `withEnv`, `withCredentials`, `timestamps` and `warnError`—, which the engine executes from their declaration instead of from a registered handler.
+It also carries the scopes the DSL writes —`retry`, `timeout`, `catchError`, `dir`, `withEnv`, `withCredentials`, `withTools`, `withEnvironment`, `timestamps` and `warnError`—, which the engine executes from their declaration instead of from a registered handler.
+
+`withTools` declares tools by name and version —`withTools(ToolRequirement("jdk", "21")) { … }`— and activates the release already installed on the machine: no path travels in the plan, and a tool that is not installed (or installed at another version or digest) refuses the scope by name before its body runs. Installations live under one root, named by the `pipelinek.tools.root` system property or `PIPELINEK_TOOLS_ROOT`: `<root>/<name>/<version>/` holds a `tool.json` descriptor (`name`, `version`, `digest`, and optionally `binDirs` and `exports`) beside the tool's own directories. Inside the scope the tool's directories lead `PATH` and its exports are set; outside, neither is. Nothing is downloaded and nothing is installed by the product.
+
+`withEnvironment` activates one reusable environment by reference — `withEnvironment(EnvironmentReference("java-deploy", revision = "2026-01", lock = Digest("sha256:…"))) { … }`, where the reference is a name plus the revision and lock that pin it. The plan carries only that identity; when the body starts, the definition is resolved against the catalogue named by the `pipelinek.environments.catalogue` system property or `PIPELINEK_ENVIRONMENTS_CATALOGUE`, and what it declares is acquired entry by entry: its tools through the tool provider, its plain variables as configuration, and its text and file credentials through the credential lease — acquired at entry, never resolved into the plan, and released in reverse order when the body ends. A reference whose revision or lock no longer matches refuses the scope by name before its body runs, and a definition that binds a credential kind the activation does not negotiate (text and file are the negotiated kinds) is refused by name as well. Inside the scope the precedence is one rule: the tools compose `PATH` and their exports, the plain variables and the credential variables are then checked against everything the scope already publishes — two sources of the one scope giving one variable two values refuses — and the whole overlay shadows the parent's environment name by name, so a nested scope wins over its outer one and the parent is restored when either ends. No credential value is ever written to the journal: a resumed run resolves the same pinned identity again, re-authorizes the lease and re-acquires the secrets.
 
 Five entries publish a Jenkins equivalent that behaves differently here, and the card of each one says so: `timestamps` announces its scope with the `TimestampsEntered` and `TimestampsExited` events and decorates nothing; `milestone` observes the ordinal within the run and coordinates no builds; `publishHTML` writes the archive of reports per run and refuses `keepAll = true`; `input` treats the `submitter` as an attribution and not as an authorization; and `waitUntil` uses as its predicate the outcome of the steps its body declares.
 
@@ -463,7 +469,7 @@ core.sh
   deprecation   (none)
 ```
 
-The payload schema is the one the step's codec declares: 32 of the 34 core steps declare an input schema —only `core.agent` and `core.when` declare none— and nine entries declare a schema of the output, the eight of `core-utils` and `http.request`. A step that declares no schema publishes none, and its card says `(none)`.
+The payload schema is the one the step's codec declares: 34 of the 36 core steps declare an input schema —only `core.agent` and `core.when` declare none— and nine entries declare a schema of the output, the eight of `core-utils` and `http.request`. A step that declares no schema publishes none, and its card says `(none)`.
 
 The table of equivalences with Jenkins is NOT written here, and that is the point: it lives in the catalogue, which is built from the code —every step declares its equivalent and its divergence in the descriptor that describes it, and the catalogue reads them. A table written in a document is a second authority for a fact the code already owns, and it drifts the first time a step is added. This README names the verbs that read it (`pipelinek steps` for the index, `pipelinek describe` for the card of one entry, `pipelinek migrate` for what it offers for a step of Jenkins) and the document that carries it; the readable table is generated from that same code for the web.
 
@@ -628,6 +634,8 @@ The configuration is a **public channel, and it says so**. There is no oracle th
 
 A script declares its parameters the way a Jenkinsfile does —`parameters { string("target", defaultValue = "staging"); boolean("dryRun"); choice("region", listOf("eu", "us"), defaultValue = "eu") }`— and a client can ask the service what they are BEFORE it starts the run. The value by default is named `defaultValue`, the name Jenkins gives it; the historical spelling `default` still compiles and still declares the same value, and it carries a deprecation notice that names `defaultValue`. The service answers from a **manifest the operator approved**, and never compiles the script to answer: compiling a script runs code of the script, and a client that may ask for a description may not run it.
 
+A fourth type joins those three: **`dynamic`**, a parameter whose set of texts is NOT written in the script but ANSWERED by a provider — `dynamic("branch", providerId = "git-repository") { dependsOn("repo") }` names the provider and the parameters the question depends on, and writes no text at all. The declaration carries the REFERENCE to the provider and never the texts: the descriptor publishes the provider and its typed dependencies under `x-pipelinek-options`, and the set is resolved when the run is admitted, against the values the run carries. A provider nobody registered is refused by name (`the-option-provider-is-not-authorized`) BEFORE the values of the run are read —the authorization is a fact of the declaration and not of the run— and it is never asked; a parameter the run carries no value for is not asked about either. An answer that breaks the published limits (32 texts, 512 characters) is refused and never trimmed.
+
 The operator writes the manifest on their side and places it next to the script, inside the directory of `--scripts`:
 
 ```bash
@@ -648,6 +656,14 @@ The typed client checks `contractSha256` against the `contract` it received and 
 ```
 
 A description the service cannot produce is refused with `describe-parameters-refused` and a reason: `the-script-has-no-approved-manifest`, `the-manifest-is-not-readable`, `the-manifest-contract-does-not-match-its-digest`, `the-script-changed-since-its-manifest-was-approved` (the script was edited after the manifest was approved: the operator approves a new one), `the-script-is-not-readable`, or a reason of the rules of the parameters when the declaration is one a start would refuse. Values that break the declaration are refused with `parameters-refused` and a reason (`the-parameter-is-missing`, `the-parameter-is-unknown`, `the-parameter-has-the-wrong-type`, …): the client fixes the value and sends it again. A name a start would not admit is `script-not-admitted` here too, so describing is never a way to look outside the directory of the scripts.
+
+#### Asking the operator for the values a run needs
+
+A local run can ASK for its parameters instead of receiving them: `pipelinek run --interactive scripts/build.kts` prints one flat prompt per parameter the run needs and takes the answer from the terminal. The question is asked by the same judge that admits the run — `RunInputs` — so the parameters it asks for are the ones the declaration requires, a parameter whose `activeIf` does not hold is not part of the run and is never asked, and a parameter whose obligation depends on a condition is asked exactly when that condition holds over the values given so far. The value that was typed is judged by that same judge, and a value that does not fit is refused with the word the judge declares (`the-parameter-has-the-wrong-type`, `the-parameter-value-breaks-a-constraint`).
+
+The prompts are rendered from the descriptor the engine publishes for the declaration, and the declaration behind it is the **manifest the operator approved**: the questions have to be asked before the compilation that builds the plan of the run, and the declaration is a product of that compilation, so the manifest is how this engine describes the parameters of a script without evaluating its body. The manifest carries the declaration and not the presentation, so the descriptor the session reads carries no form and the prompts carry the name, the explanation and the accepted texts of a parameter and no label of a form. The service publishes the same document for the same script — the descriptor of the contract it admitted — and the only path that CAN carry the form is `pipelinek validate --describe-parameters`: a validation compiles the script and knows the form the pipeline declares, so that document carries one when the pipeline declares it and leaves the section out when it does not.
+
+Asking is never the default: an invocation that asks and cannot ask refuses with `the-interactive-session-has-no-terminal`, and the PROCESS ends with exit 2 and without a stack trace, instead of waiting for an answer that is never coming; and an invocation that does not ask never asks. The same values can be delivered without a terminal — `pipelinek run --run-inputs values.json scripts/build.kts`, the snapshot a run reads — and a run built from them is the run the operator would have typed.
 
 #### A run whose configuration a controller supplies
 
@@ -968,17 +984,17 @@ Four more plugins ship in the distribution as working examples of the contract: 
 
 ### Extended ecosystem
 
-These projects are built around PipelineK. The **0.99.0 column** is the SDK range each one declares against the current release — a project pinned to an older SDK does not load with it.
+These projects are built around PipelineK. Each one declares the SDK it was built against — a project pinned to an older SDK does not load with the current release. This tree declares product version **0.109.0**, and the Studio pin below is **not aligned** with that line: Studio is a preview that still runs against its own pinned SDK, so nothing here claims Studio supports the current release.
 
-| Project | What it is | Maturity | 0.99.0 |
+| Project | What it is | Maturity | Declared SDK |
 |---|---|---|---|
 | pipelinek-fabric | Distributed control plane: workers, podman and Kubernetes providers. *Repository not public yet* | Preview | Pinned to 0.62.0 |
-| [pipelinek-studio](https://github.com/Rubentxu/pipelinek-studio) | Web UI, MCP stdio server and VS Code extension over a real PipelineK process | Preview | Pinned to 0.48.0-rc1 |
+| [pipelinek-studio](https://github.com/Rubentxu/pipelinek-studio) | Web UI, MCP stdio server and VS Code extension over a real PipelineK process | Preview | Pinned to 0.48.0-rc1 (preview; not aligned with 0.109.0) |
 | [pipelinek-policy](https://github.com/Rubentxu/pipelinek-policy) | Policy checks as a plugin (`policy.check`) | Preview | Declares `[0.47.0, 0.49.0)` |
 | [pipelinek-assurance](https://github.com/Rubentxu/pipelinek-assurance) | Assurance checks as a plugin | In development | Declares `[0.48.0, 0.52.0)`; its handler cannot execute live yet |
 | [pipelinek-saga](https://github.com/Rubentxu/pipelinek-saga) | Saga contract for compensations | In development | Declares no range yet |
 | pipelinek-fabric-backstage | Backstage integration for the Fabric control API. *Repository not public yet* | In development | Client is not sealed yet |
-| [asdf-pipelinek](https://github.com/Rubentxu/asdf-pipelinek) | Version manager plugin for `asdf` and `mise`: resolves the newest stable release and verifies its SHA-256 | Preview | Resolves 0.99.0 |
+| [asdf-pipelinek](https://github.com/Rubentxu/asdf-pipelinek) | Version manager plugin for `asdf` and `mise`: resolves the newest stable release and verifies its SHA-256 | Preview | Resolves the newest stable release at runtime |
 
 **Maturity scale:** *Available* — shipped and supported in the release. *Preview* — works end to end, still moving. *In development* — real code, incomplete contract. *Exploratory* — an idea with a spike.
 

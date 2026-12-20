@@ -171,6 +171,19 @@ sealed interface ExecutionContextPatch {
 
     /** Runs the body with a bound credential lease (`withCredentials` projection). */
     data class CredentialLease(val bindingId: String) : ExecutionContextPatch
+
+    /**
+     * Runs the body with the tool materializations an activation acquired.
+     *
+     * The patch carries what the activation already verified; projecting it
+     * composes the environment over the parent `PATH` and records only the
+     * releases in the context. Acquiring the materializations — and closing
+     * their handles when the scope ends — is the preamble's business, as it
+     * is for a credential lease.
+     */
+    data class Tools(
+        val materializations: List<dev.rubentxu.pipeline.v2.domain.tool.ToolMaterialization>,
+    ) : ExecutionContextPatch
 }
 
 /**

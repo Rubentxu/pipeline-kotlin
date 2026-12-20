@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.application
 
+import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.domain.durable.DurableTaskRuntime
 import dev.rubentxu.pipeline.v2.domain.durable.ExecutionOutputSink
@@ -60,7 +61,12 @@ import java.nio.file.attribute.PosixFilePermission
 class RunParametersDeliveryTest {
 
     private val contract = listOf(
-        ParameterSpec(name = "target", type = RunInputs.TYPE_STRING, defaultValue = "staging"),
+        ParameterSpec(
+            name = "target",
+            type = RunInputs.TYPE_STRING,
+            defaultValue = ParameterDefault.Text("staging"),
+            required = false,
+        ),
         ParameterSpec(name = "dryRun", type = RunInputs.TYPE_BOOLEAN),
     )
 
@@ -109,6 +115,36 @@ class RunParametersDeliveryTest {
         )
         val refused = assertInstanceOf(ServiceStartOutcome.Refused::class.java, second)
         assertEquals(ServiceRefusal.IdempotencyConflict("order-42"), refused.refusal)
+    }
+
+    @Test
+    fun `the same key with the same values and another sensitive declaration is a conflict`(
+        @TempDir root: Path,
+    ) {
+        // The fingerprint covers WHAT IS PERSISTED: the same values under another sensitive
+        // declaration write another snapshot, so they are another request — and repeating
+        // the declaration itself is still the same request, answered without a new child.
+        val withToken = contract + ParameterSpec(name = "apiToken", type = RunInputs.TYPE_STRING)
+        val values = mapOf("dryRun" to "true", "apiToken" to "s3cr3t-value")
+        val port = FakePort { request, sink -> sink.append(receiptOf(request)) }
+        val supervisor = supervisor(root, port)
+
+        val first = supervisor.start(
+            request(key = "order-42", parameters = values, contract = withToken, sensitive = listOf("apiToken")),
+        )
+        assertInstanceOf(ServiceStartOutcome.Accepted::class.java, first)
+
+        val second = supervisor.start(
+            request(key = "order-42", parameters = values, contract = withToken),
+        )
+        val refused = assertInstanceOf(ServiceStartOutcome.Refused::class.java, second)
+        assertEquals(ServiceRefusal.IdempotencyConflict("order-42"), refused.refusal)
+
+        val repeated = supervisor.start(
+            request(key = "order-42", parameters = values, contract = withToken, sensitive = listOf("apiToken")),
+        )
+        assertInstanceOf(ServiceStartOutcome.Accepted::class.java, repeated)
+        assertEquals(1, port.requests.size, "the repetition starts no second child")
     }
 
     @Test
@@ -175,6 +211,75 @@ class RunParametersDeliveryTest {
         val text = Files.readString(snapshot)
         assertTrue(text.contains("\"dryRun\":\"true\""), "the snapshot carries the values")
         assertTrue(text.contains("\"target\":\"prod\""), "the snapshot carries every value")
+    }
+
+    @Test
+    fun `a parameter declared sensitive is not persisted in clear in the snapshot`(@TempDir root: Path) {
+        // The guarantee, read off the disk: the value a client declared sensitive never
+        // rests in the snapshot in clear —not as a value, and not under its name— while
+        // the values it did not declare reach the child exactly as they were delivered.
+        val withToken = contract + ParameterSpec(name = "apiToken", type = RunInputs.TYPE_STRING)
+        val port = FakePort { request, sink -> sink.append(receiptOf(request)) }
+        val supervisor = supervisor(root, port)
+
+        val outcome = supervisor.start(
+            request(
+                parameters = mapOf("dryRun" to "true", "apiToken" to "s3cr3t-value"),
+                contract = withToken,
+                sensitive = listOf("apiToken"),
+            ),
+        )
+
+        assertInstanceOf(ServiceStartOutcome.Accepted::class.java, outcome)
+        val argv = argvOf(port.requests.single())
+        val snapshot = Path.of(argv[argv.indexOf("--run-inputs") + 1])
+        val text = Files.readString(snapshot)
+        assertFalse(text.contains("s3cr3t-value"), "the sensitive value is not in clear on the disk")
+        assertFalse(text.contains("apiToken"), "the sensitive name is not in the snapshot either")
+        assertTrue(text.contains("\"dryRun\":\"true\""), "the other values reach the child intact")
+    }
+
+    @Test
+    fun `a start that declares nothing sensitive keeps the snapshot of today byte for byte`(
+        @TempDir root: Path,
+    ) {
+        val port = FakePort { request, sink -> sink.append(receiptOf(request)) }
+        val supervisor = supervisor(root, port)
+
+        supervisor.start(
+            request(parameters = mapOf("dryRun" to "true", "target" to "prod"), contract = contract),
+        )
+
+        val argv = argvOf(port.requests.single())
+        val snapshot = Path.of(argv[argv.indexOf("--run-inputs") + 1])
+        assertEquals(
+            """{"schema":"pipelinek.runinputs/1","values":{"dryRun":"true","target":"prod"}}""",
+            Files.readString(snapshot),
+            "without a declaration the snapshot is the one this product always wrote",
+        )
+    }
+
+    @Test
+    fun `a run whose every parameter is sensitive has no snapshot and no option`(@TempDir root: Path) {
+        // Excluding every delivered name leaves nothing to write, and a snapshot that
+        // carries nothing is no snapshot: the argv of the child is the argv of a plain
+        // run, and the declaration's own rules —its default, its absence— govern.
+        val port = FakePort { request, sink -> sink.append(receiptOf(request)) }
+        val supervisor = supervisor(root, port)
+
+        supervisor.start(
+            request(
+                parameters = mapOf("dryRun" to "true"),
+                contract = contract,
+                sensitive = listOf("dryRun"),
+            ),
+        )
+
+        val argv = argvOf(port.requests.single())
+        assertFalse(
+            argv.contains("--run-inputs"),
+            "nothing remains to deliver, and nothing is delivered",
+        )
     }
 
     @Test
@@ -556,6 +661,7 @@ class RunParametersDeliveryTest {
         key: String? = null,
         parameters: Map<String, String> = emptyMap(),
         contract: List<ParameterSpec> = emptyList(),
+        sensitive: List<String> = emptyList(),
     ): ServiceStartRequest = ServiceStartRequest(
         script = "build.kts",
         workspace = null,
@@ -563,6 +669,7 @@ class RunParametersDeliveryTest {
         credentialDigest = "digest-of-the-client",
         parameters = parameters,
         parameterContract = contract,
+        sensitiveParameters = sensitive,
     )
 
     /**

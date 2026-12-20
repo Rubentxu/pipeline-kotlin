@@ -1,42 +1,21 @@
+// GENERATED-DIVERGENTE from pipelinek-fabric-examples/pipelines/petclinic-maven.pipeline.kts at ad27917 — do not edit the body by hand; regenerate with tools/petclinic-source.py sync (body pinned divergente in tools/petclinic-source.pin.json)
 // A real Maven project is built, tested, published and raised in an ephemeral staging.
-//
-// This pipeline shows what a complete CI/CD run of PipelineK looks like: a Spring PetClinic build
-// at a pinned commit, its test suites separated, the coverage measured against a declared floor,
-// the reports of the run archived, the application published as an OCI image by its digest, and
-// that digest raised in a staging namespace that holds nothing else and leaves nothing behind.
-//
-// **The suites are separated, and each one says what it did.** The project carries three of them:
-// the unit tests, the integration tests that run against an in-memory database, and the tests
-// that need a container engine. **The third one is not run in a worker**, and a worker that
-// cannot run it says so: the summary of a suite that was skipped is a suite that did not run, and
-// a build that called it a pass would be calling a suite that never executed a pass.
-//
-// **The source is fixed.** The commit is named by the template and the run says which commit it
-// built: a pipeline that measured whatever the branch held today would be measuring a moving
-// target.
-//
-// **The coverage is a number, and the threshold is declared.** The report of the coverage says
-// how many lines were covered and how many were not, the template declares the floor it accepts,
-// and a coverage under that floor ends the run.
-//
-// **The package runs the whole verification.** The report of the coverage is written by the build
-// that runs the tests, so the stage that packages what was built runs every suite that can run —
-// the ones that need a container engine are left out, because a suite that is left out is a suite
-// that did not run — and the coverage that comes out is the coverage of the tests that ran.
-//
-// **The manifests are JSON, and they are written here and nowhere else.** The staging is
-// described by a document this file holds, and the document is JSON: the cluster reads it, and so
-// does whoever reads the console.
-//
-// **The image is deployed by its digest.** The digest is read of the registry after the
-// publication, and the deployment names the digest and not the tag: a tag is a name somebody can
-// move.
-//
-// The values a deployment changes — where the registry is, which commit is built, what the
-// coverage floor is — come from the environment the worker is born with, which the fleet
-// template declares. See the README beside this file for the template values and how to create
-// the job.
 pipeline {
+    // The parameters the pipeline declares it accepts: the name, the type and, for the two numbers, the range.
+    parameters {
+        string("APP_SOURCE_URL", required = false)
+        string("APP_SOURCE_COMMIT", required = false)
+        string("COVERAGE_MIN", required = false) { range(0, 100) }
+        string("IMAGE_REGISTRY", required = false)
+        string("IMAGE_PULL_REGISTRY", required = false)
+        string("IMAGE_REPOSITORY", required = false)
+        string("IMAGE_TAG", required = false)
+        string("BASE_IMAGE", required = false)
+        string("STAGING_NAMESPACE", required = false)
+        string("STAGING_SERVICE", required = false)
+        string("STAGING_PORT", required = false) { range(1, 65535) }
+    }
+
     stages {
         stage("prepare") {
             sh("""

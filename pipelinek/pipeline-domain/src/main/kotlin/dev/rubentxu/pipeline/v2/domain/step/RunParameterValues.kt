@@ -5,10 +5,14 @@ package dev.rubentxu.pipeline.v2.domain.step
  *
  * ## What it carries
  *
- * The value of every parameter the run's pipeline DECLARED: the one a caller delivered, or
- * the one the declaration itself carries when nothing was delivered. A name the pipeline does
- * not declare is not here: a run that accepts a value nobody declared is refused before the
- * run starts, so this map never carries a name the pipeline does not know.
+ * The value of every parameter the run's pipeline DECLARED that carries one: the one a caller
+ * delivered, or the one the declaration itself carries when the parameter is optional and
+ * nothing was delivered. An optional parameter that declares no default and was not delivered
+ * is ABSENT: its name is not in the map. Absence and the empty text are therefore two states —
+ * a missing name was not provisioned, and a name whose value is `""` was provisioned with the
+ * empty text. A name the pipeline does not declare is not here: a run that accepts a value
+ * nobody declared is refused before the run starts, so this map never carries a name the
+ * pipeline does not know.
  *
  * ## Why it is immutable and per run
  *
@@ -19,10 +23,12 @@ package dev.rubentxu.pipeline.v2.domain.step
  *
  * ## What it is NOT
  *
- * It is not the environment of the steps, and it is not a channel to the shell: the values
- * reach a step through the capability below and through nothing else. It is not a secret
- * store either — a parameter's value is the caller's own text, and nothing here decides
- * whether it is one.
+ * It is not a channel to the shell by itself, and it is not a second environment: the typed
+ * view reaches a step through the capability below, and the environment view — the base
+ * environment of the steps and the script's `env(name)` read — is the projection of THESE
+ * SAME effective values by the ONE exporter of the runtime. The two views cannot disagree
+ * because they are computed from this one map. It is not a secret store either — a parameter's
+ * value is the caller's own text, and nothing here decides whether it is one.
  */
 class RunParameterValues private constructor(
     /**

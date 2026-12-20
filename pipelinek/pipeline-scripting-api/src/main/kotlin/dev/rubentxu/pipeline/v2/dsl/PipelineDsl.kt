@@ -1,6 +1,7 @@
 package dev.rubentxu.pipeline.v2.dsl
 
 import dev.rubentxu.pipeline.v2.domain.FailureKind
+import dev.rubentxu.pipeline.v2.domain.ParameterCondition
 
 /**
  * Top-level `pipeline { }` DSL entry point.
@@ -16,16 +17,23 @@ import dev.rubentxu.pipeline.v2.domain.FailureKind
  * }
  * ```
 */
-fun pipeline(block: PipelineScope.() -> Unit): PipelineSpec {
-    val scope = PipelineScope(currentRuntimeConfig())
-    scope.block()
-    return PipelineSpec(
-        stages = scope.buildStages(),
-        parameters = scope.buildParameters(),
-        environment = scope.buildEnvironment(),
-        post = scope.buildPost(),
-    )
-}
+fun pipeline(block: PipelineScope.() -> Unit): PipelineSpec =
+    buildPipeline(currentRuntimeConfig(), PipelineInputs.EMPTY, block)
+
+/**
+ * Top-level `pipeline { }` entry point that builds the plan from the values a run was GIVEN.
+ *
+ * The block and the plan it produces are the same as [pipeline]; what changes is where
+ * [PipelineScope.paramValue] and [StageScope.paramValue] find their values. A script evaluated
+ * by the product's scripting host does not call this function by name: the host provides the
+ * [PipelineInputs] of the run as an implicit receiver, and the script's `pipeline { }` call
+ * resolves to [PipelineInputs.pipeline], which is this same entry point.
+ *
+ * @param inputs the delivered values of the run
+ * @param block the declaration of the pipeline, written with [PipelineScope]
+ */
+fun pipeline(inputs: PipelineInputs, block: PipelineScope.() -> Unit): PipelineSpec =
+    buildPipeline(currentRuntimeConfig(), inputs, block)
 
 /**
  * Sets the [dev.rubentxu.pipeline.v2.domain.RuntimeConfig] the DSL `pwd()` /
@@ -70,14 +78,43 @@ internal fun currentRuntimeConfig(): dev.rubentxu.pipeline.v2.domain.RuntimeConf
 fun pipeline(
     runtimeConfig: dev.rubentxu.pipeline.v2.domain.RuntimeConfig,
     block: PipelineScope.() -> Unit,
+): PipelineSpec = buildPipeline(runtimeConfig, PipelineInputs.EMPTY, block)
+
+/**
+ * Variant of [pipeline] that takes both the explicit `RuntimeConfig` and the values a run was
+ * given.
+ *
+ * @param runtimeConfig where `env(name)` and the platform helpers answer from
+ * @param inputs the delivered values of the run
+ * @param block the declaration of the pipeline, written with [PipelineScope]
+ */
+fun pipeline(
+    runtimeConfig: dev.rubentxu.pipeline.v2.domain.RuntimeConfig,
+    inputs: PipelineInputs,
+    block: PipelineScope.() -> Unit,
+): PipelineSpec = buildPipeline(runtimeConfig, inputs, block)
+
+/**
+ * The ONE construction every `pipeline { }` spell ends in.
+ *
+ * The four entry points differ only in where the runtime config and the delivered values come
+ * from; a second copy of the construction would be a second place for the plan to be built
+ * differently.
+ */
+internal fun buildPipeline(
+    runtimeConfig: dev.rubentxu.pipeline.v2.domain.RuntimeConfig,
+    inputs: PipelineInputs,
+    block: PipelineScope.() -> Unit,
 ): PipelineSpec {
     val scope = PipelineScope(runtimeConfig)
+    scope.bindInputs(inputs)
     scope.block()
     return PipelineSpec(
         stages = scope.buildStages(),
         parameters = scope.buildParameters(),
         environment = scope.buildEnvironment(),
         post = scope.buildPost(),
+        form = scope.buildForm(),
     )
 }
 
@@ -149,6 +186,43 @@ class PipelineScope(
     private val parameterSpecs = mutableListOf<dev.rubentxu.pipeline.v2.domain.ParameterSpec>()
 
     /**
+     * The presentation the pipeline declares, or null when it declares none.
+     */
+    private var formScope: FormScope? = null
+
+    /**
+     * The values the run that is building this plan was given.
+     *
+     * The map holds what the run DELIVERED, never the defaults of the declaration: the
+     * defaults are read from [parameterSpecs] by the same rule the admission of the run
+     * applies, so the delivered values and the declared ones are not conflated here.
+     * The map is EMPTY for a plan built without a run that gave values, and that is the
+     * plan the product built before these values existed.
+     */
+    private var deliveredParameters: Map<String, String> = emptyMap()
+
+    /**
+     * The values the run that is building this plan was given.
+     *
+     * It is the one way the delivered values reach this scope, and the caller is the
+     * entry point that was handed the [PipelineInputs] of the run. A scope built without
+     * it reads a plan whose parameters resolve to their declared defaults or stay absent.
+     */
+    internal fun bindInputs(inputs: PipelineInputs) {
+        deliveredParameters = inputs.values
+    }
+
+    /**
+     * The read of the delivered values of this scope: the declaration collected so far and the
+     * values the run was given, through the ONE rule that resolves them.
+     *
+     * It is a function and not a stored reader because the declaration grows while the block
+     * runs: a parameter declared after a read is not declared while the read happens.
+     */
+    private fun parameterReader(): ParameterReader =
+        ParameterReader({ parameterSpecs }, deliveredParameters)
+
+    /**
      * The variables the pipeline declares, and the default the stages that
      * declare none run with.
      *
@@ -169,6 +243,10 @@ class PipelineScope(
         // stage level already states — the `environment { }` block has to be
         // written BEFORE the step that reads the variable.
         scope.pipelineEnvironment = pipelineEnvironment
+        // The values arrive the same way the variables do: what the pipeline DECLARED
+        // before this block is what a read inside a stage sees, because the read happens
+        // while the plan is built and the plan is built while this block runs.
+        scope.parameterReader = parameterReader()
         scope.block()
         scope.buildStageBuilders().forEach { stageBuilders.add(it) }
     }
@@ -250,20 +328,53 @@ class PipelineScope(
     }
 
     /**
+     * The presentation the pipeline declares for the parameters it accepts.
+     *
+     * The block is OPTIONAL and it is PRESENTATION only: it says where each parameter sits,
+     * what it is called and how it is edited, and it says nothing about which values are
+     * accepted. A pipeline that declares no block is described by its parameters alone, and a
+     * consumer that reads that description is reading the document it already reads.
+     *
+     * A field names a parameter the `parameters { }` block declares, and it never declares
+     * one. A field that names a parameter nobody declares, a field whose widget the declared
+     * type cannot honour, a page or a group whose id another one already carries, and a
+     * parameter that two fields claim are all refused, with the offending declaration named:
+     * a form that cannot be honoured is not a form.
+     *
+     * @param block the declaration, written with [FormScope]
+     */
+    fun form(block: FormScope.() -> Unit) {
+        val scope = FormScope()
+        scope.block()
+        formScope = scope
+    }
+
+    /**
      * The value of the environment variable named [name].
      *
-     * The value is the one the pipeline declares with `environment { }` when it
-     * declares one, and the one the PROCESS that builds the plan has when it
-     * declares none. A stage that declares `environment { env("TARGET", "staging") }`
-     * does not change what this reads: the declaration belongs to the stage, and
-     * it is the stage that reads it.
+     * The layers are read in this order, and the first that has an answer wins:
+     *
+     *  1. the value the pipeline declares with `environment { }`, when it declares one;
+     *  2. the effective value of the parameter [name] the pipeline DECLARED with
+     *     `parameters { }` — the delivered value or the default of the declaration — the
+     *     same value the export writes into the environment of the steps;
+     *  3. the value the PROCESS that builds the plan has.
+     *
+     * A stage that declares `environment { env("TARGET", "staging") }` does not change what
+     * this reads at the pipeline level: the declaration belongs to the stage, and it is the
+     * stage that reads it. A declared parameter always wins over a variable of the process
+     * with the same name, so `env("TARGET")` and the `sh` step see the same value when no
+     * scope of the script overrides it. The `parameters { }` block has to be written BEFORE
+     * the read, exactly as `environment { }` does: the declaration is the one collected so
+     * far.
      *
      * The read happens WHILE THE PLAN IS BUILT, so the value travels inside the
      * plan and a replay reproduces it. It is not read again when the step runs.
      *
      * A variable that is not defined answers null and not an empty text: "not
      * declared" and "declared as empty" are two different statements, and only
-     * the second one is a value.
+     * the second one is a value. An absent parameter — optional, no default, not delivered —
+     * answers null, and is exported nowhere.
      *
      * What it cannot answer is the material of a credential. A credential reaches
      * the step through the environment of the child process, and the environment
@@ -277,8 +388,43 @@ class PipelineScope(
             val value = declared.values[name]
             if (value != null) return value
         }
+        parameterReader().environmentValue(name)?.let { return it }
         return runtimeConfig.env(name)
     }
+
+    /**
+     * The typed value of the parameter [name], read while the plan is built.
+     *
+     * ## What it answers
+     *
+     * The value the run was given for the parameter the pipeline DECLARED with
+     * `parameters { }` — or the default the declaration carries when the run delivered
+     * nothing — as the case its declared type names: [ParameterValue.Text],
+     * [ParameterValue.Flag] or [ParameterValue.Choice]. A parameter that declares no
+     * default and was not delivered answers [ParameterValue.Absent], which is a state of
+     * its own and not the empty text.
+     *
+     * ## Why it is read HERE
+     *
+     * Because the read happens while the plan is built, so the value travels inside the
+     * plan and a replay of the same run reproduces it. It is not read again when a step
+     * runs, and it does not read the process the pipeline runs in: the values come from
+     * the map the run was given.
+     *
+     * ## The order rule
+     *
+     * The declaration is the one collected SO FAR: the `parameters { }` block has to be
+     * written BEFORE the read, exactly as `environment { }` has to be written before the
+     * `env(name)` that reads it. A parameter declared after the read is not declared
+     * while the read happens.
+     *
+     * @param name the name of the parameter, as the declaration spells it
+     * @throws IllegalArgumentException when [name] is not declared, when its effective value
+     *   does not fit the declared type, or when the declaration names a type this product
+     *   does not know. The refusal names the parameter and the type, and never repeats the
+     *   delivered value.
+     */
+    fun paramValue(name: String): ParameterValue = parameterReader().value(name)
 
     /**
      * The stages of the pipeline, with the declarations of the pipeline applied
@@ -303,6 +449,27 @@ class PipelineScope(
 
     fun buildParameters(): List<dev.rubentxu.pipeline.v2.domain.ParameterSpec> =
         parameterSpecs.toList()
+
+    /**
+     * The presentation the pipeline declares, or null when it declares none.
+     *
+     * The judgment happens HERE, where the declaration and the form are both known: the form
+     * is judged against the parameters the pipeline declares, and a form that cannot be
+     * honoured is refused instead of being carried.
+     *
+     * @throws IllegalArgumentException when the declared form cannot be honoured; the message
+     *   carries the reason and the detail that names the offending declaration.
+     */
+    internal fun buildForm(): dev.rubentxu.pipeline.v2.domain.FormDescriptor? {
+        val scope = formScope ?: return null
+        val descriptor = scope.build()
+        FormRules.refusal(buildParameters(), descriptor)?.let { refusal ->
+            throw IllegalArgumentException(
+                "the form cannot be honoured (" + refusal.reason + "): " + refusal.detail,
+            )
+        }
+        return descriptor
+    }
 
     /**
      * The `post` the pipeline declares, or an empty declaration when it
@@ -337,27 +504,69 @@ annotation class ParametersDslMarker
  * parameter: a type the product cannot check a value against is a type a caller could never
  * satisfy, so it is not expressible here.
  *
- * A parameter that declares no default is a parameter a caller has to deliver. That rule is
- * the ONLY one about obligatoriedad, and it is written once, in the absence of the default:
- * there is no flag that says "required" and no flag that says "optional", so the two can
- * never say different things about the same parameter.
+ * A declaration says what a caller has to deliver (`required`), the value a caller receives
+ * when it delivers nothing (`defaultValue`) and how a form explains the parameter
+ * (`description`). The obligation and the value by default are two INDEPENDENT facts: a
+ * required parameter may carry a default, and an optional parameter may declare none — in
+ * which case an omitted parameter stays ABSENT instead of taking the empty text. When
+ * `required` is not written, it keeps the historical rule of the scope: declaring no default
+ * required the value.
  */
 @ParametersDslMarker
 class ParametersScope {
     private val specs = mutableListOf<dev.rubentxu.pipeline.v2.domain.ParameterSpec>()
+    private val optionDependencies = mutableMapOf<String, List<String>>()
 
     /**
      * A parameter that accepts any text.
      *
-     * The [defaultValue] is the text a caller receives when it delivers nothing, and it is
-     * the name Jenkins gives it. The historical spelling (`default`) is still accepted and
-     * still declares the same value; it carries a deprecation notice that names this one.
+     * The `defaultValue` is the text a caller receives when it delivers nothing, and it is
+     * the name Jenkins gives it; a default of `""` is the empty text and is not the same as
+     * declaring none. `required` says whether a caller has to deliver the parameter, and it is
+     * not read from the presence of the default. `description` is the text a form shows for
+     * the parameter, and `null` declares none. The historical spelling (`default`) is still
+     * accepted and still declares the same value; it carries a deprecation notice that names
+     * this one.
      */
-    fun string(name: String, defaultValue: String? = null) {
+    fun string(
+        name: String,
+        defaultValue: String? = null,
+        required: Boolean = defaultValue == null,
+        description: String? = null,
+    ) {
         declare(
             name = name,
             type = RunInputs.TYPE_STRING,
-            defaultValue = defaultValue,
+            defaultValue = textOrAbsent(defaultValue),
+            required = required,
+            description = description,
+        )
+    }
+
+    /**
+     * A text parameter whose value also obeys the constraints [constraints] declares.
+     *
+     * The block is only another spelling of the constraints the declaration carries: the rules
+     * are data, and the validator of the parameter channel judges whether they are legal for
+     * the type and whether a value or the default satisfies them. The rest of the declaration
+     * is the one [string] documents.
+     */
+    fun string(
+        name: String,
+        defaultValue: String? = null,
+        required: Boolean = defaultValue == null,
+        description: String? = null,
+        constraints: ParameterConstraintsScope.() -> Unit,
+    ) {
+        val scope = ParameterConstraintsScope()
+        scope.constraints()
+        declare(
+            name = name,
+            type = RunInputs.TYPE_STRING,
+            defaultValue = textOrAbsent(defaultValue),
+            required = required,
+            description = description,
+            constraints = scope.build(),
         )
     }
 
@@ -370,30 +579,49 @@ class ParametersScope {
      */
     @Deprecated(
         message = "`default` is the historical spelling of the value by default: use `defaultValue`.",
-        replaceWith = ReplaceWith("string(name, defaultValue = defaultValue ?: default)"),
+        replaceWith = ReplaceWith(
+            "string(name, defaultValue = defaultValue ?: default, required = required, description = description)",
+        ),
     )
-    fun string(name: String, default: String?, defaultValue: String? = null) {
+    fun string(
+        name: String,
+        default: String?,
+        defaultValue: String? = null,
+        required: Boolean = (defaultValue ?: default) == null,
+        description: String? = null,
+    ) {
         declare(
             name = name,
             type = RunInputs.TYPE_STRING,
-            defaultValue = defaultValue ?: default,
+            defaultValue = textOrAbsent(defaultValue ?: default),
+            required = required,
+            description = description,
         )
     }
 
     /**
      * A parameter that accepts `true` or `false`.
      *
-     * The [defaultValue] is written as the boolean it is, and the text that reaches the
-     * contract is the spelling of that boolean: a declaration that carried a free text here
-     * would let an author write a default the type cannot hold. The historical spelling
-     * (`default`) is still accepted and still declares the same value; it carries a
-     * deprecation notice that names this one.
+     * The `defaultValue` is written as the boolean it is, and the contract carries that
+     * boolean as a boolean and never as a free text: a declaration that carried a text here
+     * would let an author write a default the type cannot hold. `required` says whether a
+     * caller has to deliver the parameter, and it is not read from the presence of the
+     * default. `description` is the text a form shows for the parameter, and `null` declares
+     * none. The historical spelling (`default`) is still accepted and still declares the same
+     * value; it carries a deprecation notice that names this one.
      */
-    fun boolean(name: String, defaultValue: Boolean? = null) {
+    fun boolean(
+        name: String,
+        defaultValue: Boolean? = null,
+        required: Boolean = defaultValue == null,
+        description: String? = null,
+    ) {
         declare(
             name = name,
             type = RunInputs.TYPE_BOOLEAN,
-            defaultValue = defaultValue?.toString(),
+            defaultValue = flagOrAbsent(defaultValue),
+            required = required,
+            description = description,
         )
     }
 
@@ -406,13 +634,23 @@ class ParametersScope {
      */
     @Deprecated(
         message = "`default` is the historical spelling of the value by default: use `defaultValue`.",
-        replaceWith = ReplaceWith("boolean(name, defaultValue = defaultValue ?: default)"),
+        replaceWith = ReplaceWith(
+            "boolean(name, defaultValue = defaultValue ?: default, required = required, description = description)",
+        ),
     )
-    fun boolean(name: String, default: Boolean?, defaultValue: Boolean? = null) {
+    fun boolean(
+        name: String,
+        default: Boolean?,
+        defaultValue: Boolean? = null,
+        required: Boolean = (defaultValue ?: default) == null,
+        description: String? = null,
+    ) {
         declare(
             name = name,
             type = RunInputs.TYPE_BOOLEAN,
-            defaultValue = (defaultValue ?: default)?.toString(),
+            defaultValue = flagOrAbsent(defaultValue ?: default),
+            required = required,
+            description = description,
         )
     }
 
@@ -420,17 +658,56 @@ class ParametersScope {
      * A parameter that accepts one of the [values].
      *
      * The set is closed: a caller that delivers a text outside it is refused, and the
-     * refusal names the parameter. The [defaultValue] has to be one of the texts of the set,
-     * and the checker that decides it is the one that checks every value. The historical
-     * spelling (`default`) is still accepted and still declares the same value; it carries a
-     * deprecation notice that names this one.
+     * refusal names the parameter. The `defaultValue` has to be one of the texts of the set,
+     * and the checker that decides it is the one that checks every value. `required` says
+     * whether a caller has to deliver the parameter, and it is not read from the presence of
+     * the default. `description` is the text a form shows for the parameter, and `null`
+     * declares none. The historical spelling (`default`) is still accepted and still declares
+     * the same value; it carries a deprecation notice that names this one.
      */
-    fun choice(name: String, values: List<String>, defaultValue: String? = null) {
+    fun choice(
+        name: String,
+        values: List<String>,
+        defaultValue: String? = null,
+        required: Boolean = defaultValue == null,
+        description: String? = null,
+    ) {
         declare(
             name = name,
             type = RunInputs.TYPE_CHOICE,
-            defaultValue = defaultValue,
+            defaultValue = textOrAbsent(defaultValue),
+            required = required,
+            description = description,
             choices = values.toList(),
+        )
+    }
+
+    /**
+     * A choice parameter whose value also obeys the constraints [constraints] declares.
+     *
+     * The closed set stays in [values]; the block may add a pattern, a length or a format the
+     * chosen text has to satisfy. A closed set or a range inside the block is refused by the
+     * validator, because the choice already is a closed set and is not a numeric text. The rest
+     * of the declaration is the one [choice] documents.
+     */
+    fun choice(
+        name: String,
+        values: List<String>,
+        defaultValue: String? = null,
+        required: Boolean = defaultValue == null,
+        description: String? = null,
+        constraints: ParameterConstraintsScope.() -> Unit,
+    ) {
+        val scope = ParameterConstraintsScope()
+        scope.constraints()
+        declare(
+            name = name,
+            type = RunInputs.TYPE_CHOICE,
+            defaultValue = textOrAbsent(defaultValue),
+            required = required,
+            description = description,
+            choices = values.toList(),
+            constraints = scope.build(),
         )
     }
 
@@ -443,15 +720,68 @@ class ParametersScope {
      */
     @Deprecated(
         message = "`default` is the historical spelling of the value by default: use `defaultValue`.",
-        replaceWith = ReplaceWith("choice(name, values, defaultValue = defaultValue ?: default)"),
+        replaceWith = ReplaceWith(
+            "choice(name, values, defaultValue = defaultValue ?: default, required = required, description = description)",
+        ),
     )
-    fun choice(name: String, values: List<String>, default: String?, defaultValue: String? = null) {
+    fun choice(
+        name: String,
+        values: List<String>,
+        default: String?,
+        defaultValue: String? = null,
+        required: Boolean = (defaultValue ?: default) == null,
+        description: String? = null,
+    ) {
         declare(
             name = name,
             type = RunInputs.TYPE_CHOICE,
-            defaultValue = defaultValue ?: default,
+            defaultValue = textOrAbsent(defaultValue ?: default),
+            required = required,
+            description = description,
             choices = values.toList(),
         )
+    }
+
+    /**
+     * A parameter whose texts come from an authorized option provider.
+     *
+     * The declaration names the provider and the parameters the question depends on, and it
+     * carries no text of its own: the texts are resolved when a run is admitted, and the run
+     * is refused when the value it carries is not among the ones the provider offers.
+     *
+     * The dependencies are NAMED here and their types are the types the declaration gives
+     * those parameters: the provider is asked with the values the run carries, each read as
+     * the type the declaration states.
+     *
+     * @param name the name of the parameter, as the declaration spells it
+     * @param providerId the id of the provider that answers for this parameter
+     * @param defaultValue the text a caller receives when it delivers nothing
+     * @param required whether a caller has to deliver the parameter
+     * @param description the text a form shows for the parameter
+     * @param dependsOn the parameters the question depends on
+     */
+    fun dynamic(
+        name: String,
+        providerId: String,
+        defaultValue: String? = null,
+        required: Boolean = defaultValue == null,
+        description: String? = null,
+        dependsOn: OptionDependenciesScope.() -> Unit = {},
+    ) {
+        val scope = OptionDependenciesScope()
+        scope.dependsOn()
+        declare(
+            name = name,
+            type = RunInputs.TYPE_DYNAMIC,
+            defaultValue = textOrAbsent(defaultValue),
+            required = required,
+            description = description,
+            options = dev.rubentxu.pipeline.v2.domain.ParameterOptionSource(providerId),
+        )
+        val names = scope.build()
+        if (names.isNotEmpty()) {
+            optionDependencies[name] = names
+        }
     }
 
     /**
@@ -463,8 +793,13 @@ class ParametersScope {
     private fun declare(
         name: String,
         type: String,
-        defaultValue: String?,
+        defaultValue: dev.rubentxu.pipeline.v2.domain.ParameterDefault,
+        required: Boolean,
+        description: String?,
         choices: List<String>? = null,
+        constraints: dev.rubentxu.pipeline.v2.domain.ParameterConstraints =
+            dev.rubentxu.pipeline.v2.domain.ParameterConstraints.NONE,
+        options: dev.rubentxu.pipeline.v2.domain.ParameterOptionSource? = null,
     ) {
         specs.add(
             dev.rubentxu.pipeline.v2.domain.ParameterSpec(
@@ -472,11 +807,173 @@ class ParametersScope {
                 type = type,
                 defaultValue = defaultValue,
                 choices = choices.orEmpty(),
+                required = required,
+                description = description,
+                constraints = constraints,
+                options = options,
             ),
         )
     }
 
-    fun build(): List<dev.rubentxu.pipeline.v2.domain.ParameterSpec> = specs.toList()
+    /**
+     * The value by default of a text parameter: the absent declaration when the author wrote
+     * no default, and the text it wrote — the empty text included — when it did.
+     */
+    private fun textOrAbsent(value: String?): dev.rubentxu.pipeline.v2.domain.ParameterDefault =
+        if (value == null) {
+            dev.rubentxu.pipeline.v2.domain.ParameterDefault.Absent
+        } else {
+            dev.rubentxu.pipeline.v2.domain.ParameterDefault.Text(value)
+        }
+
+    /**
+     * The value by default of a boolean parameter: the absent declaration when the author
+     * wrote no default, and the boolean it wrote when it did.
+     */
+    private fun flagOrAbsent(value: Boolean?): dev.rubentxu.pipeline.v2.domain.ParameterDefault =
+        if (value == null) {
+            dev.rubentxu.pipeline.v2.domain.ParameterDefault.Absent
+        } else {
+            dev.rubentxu.pipeline.v2.domain.ParameterDefault.Flag(value)
+        }
+
+    /**
+     * The parameter [name] is part of the run ONLY while the condition holds.
+     *
+     * A parameter whose condition does not hold is INACTIVE: it is not part of this run, it
+     * carries no value, it is not exported to the environment of the steps and its obligation
+     * is suspended. A value delivered for an inactive parameter is refused by name.
+     *
+     * The condition reads other declared parameters, and the declaration is refused when it
+     * names one that is not declared, when it compares two sides that cannot be related, or
+     * when the conditions of the declaration depend on each other in a cycle.
+     *
+     * @param name the name of the parameter, as the declaration spells it
+     * @param condition the condition that says whether the parameter is part of the run
+     * @throws IllegalArgumentException when the declaration does not declare [name]
+     */
+    fun activeIf(name: String, condition: ParameterConditionScope.() -> ParameterCondition) {
+        val index = indexOf(name)
+        specs[index] = specs[index].copy(activeIf = condition(ParameterConditionScope()))
+    }
+
+    /**
+     * The obligation of the parameter [name] holds ONLY while the condition holds.
+     *
+     * The obligation of a parameter is the conjunction of THREE things: the parameter is part
+     * of the run, the declaration says it is required, and this conditional obligation holds.
+     * A parameter that is not required is never required, and a required parameter with a
+     * conditional obligation is required exactly while the condition holds.
+     *
+     * The first conjunct is the one that decides what an obligation that does not hold
+     * means. While the parameter is part of the run, an obligation that does not hold is not
+     * a refusal: the parameter stays part of the run and keeps whatever value it was given.
+     * But a parameter that declares an activity condition with [activeIf] and whose activity
+     * does not hold is INACTIVE: it is not part of this run at all, its obligation is
+     * suspended, it carries no value, it is not among the effective values and it is not
+     * exported.
+     *
+     * @param name the name of the parameter, as the declaration spells it
+     * @param condition the condition that says when the obligation holds
+     * @throws IllegalArgumentException when the declaration does not declare [name]
+     * @see activeIf
+     */
+    fun requiredIf(name: String, condition: ParameterConditionScope.() -> ParameterCondition) {
+        val index = indexOf(name)
+        specs[index] = specs[index].copy(requiredIf = condition(ParameterConditionScope()))
+    }
+
+    /**
+     * The default of the parameter [name] is CHOSEN by a condition.
+     *
+     * The declaration names the condition and the two defaults it chooses between; the
+     * parameter carries the first while the condition holds and the second while it does not.
+     * A parameter that carries no default while the condition does not hold is ABSENT, and an
+     * absent parameter is not the empty text.
+     *
+     * @param name the name of the parameter, as the declaration spells it
+     * @param block the condition and the two defaults it chooses between
+     * @throws IllegalArgumentException when the declaration does not declare [name], or when
+     *   it already declares a default
+     */
+    fun defaultWhen(name: String, block: ParameterConditionalDefaultScope.() -> Unit) {
+        val index = indexOf(name)
+        val spec = specs[index]
+        require(spec.defaultValue == dev.rubentxu.pipeline.v2.domain.ParameterDefault.Absent) {
+            "the parameter '$name' already declares a default and cannot declare a conditional one"
+        }
+        val scope = ParameterConditionalDefaultScope()
+        scope.block()
+        specs[index] = spec.copy(defaultValue = scope.build(name))
+    }
+
+    /**
+     * The position of the parameter [name] in the declaration, or the refusal that it is not
+     * declared.
+     */
+    private fun indexOf(name: String): Int {
+        val index = specs.indexOfFirst { it.name == name }
+        require(index >= 0) {
+            "the parameter '$name' is not declared by this pipeline"
+        }
+        return index
+    }
+
+    /**
+     * The declaration this scope collected.
+     *
+     * The dependencies of an option source are resolved HERE and not in the block that
+     * declares them: the type of a dependency is the type the declaration gives that
+     * parameter, and the declaration is whole only when the block ends.
+     *
+     * @throws IllegalArgumentException when a dependency names a parameter the declaration
+     *   does not declare.
+     */
+    fun build(): List<dev.rubentxu.pipeline.v2.domain.ParameterSpec> {
+        if (optionDependencies.isEmpty()) return specs.toList()
+        val declared = specs.associateBy { it.name }
+        return specs.map { spec ->
+            val names = optionDependencies[spec.name] ?: return@map spec
+            val source = spec.options ?: return@map spec
+            spec.copy(
+                options = source.copy(
+                    dependencies = names.map { name ->
+                        val type = declared[name]?.type
+                            ?: throw IllegalArgumentException(
+                                "the options of the parameter '${spec.name}' depend on the " +
+                                    "parameter '$name', which the declaration does not " +
+                                    "declare",
+                            )
+                        dev.rubentxu.pipeline.v2.domain.OptionDependency(name, type)
+                    },
+                ),
+            )
+        }
+    }
+}
+
+/**
+ * Receiver scope for the dependencies of an option source.
+ *
+ * The scope collects the parameters the question depends on. The TYPE of each dependency is
+ * not written here: it is the type the declaration gives that parameter, and a dependency
+ * that named a type of its own would be a second spelling of the same fact.
+ */
+@ParametersDslMarker
+class OptionDependenciesScope {
+    private val names = mutableListOf<String>()
+
+    /**
+     * The question depends on the parameter [parameter].
+     *
+     * @param parameter the name of the parameter, as the declaration spells it
+     */
+    fun dependsOn(parameter: String) {
+        names += parameter
+    }
+
+    /** The names of the parameters the question depends on, in the order they were written. */
+    fun build(): List<String> = names.toList()
 }
 
 /**
@@ -499,9 +996,32 @@ class StagesScope(
      */
     internal var pipelineEnvironment: EnvironmentSpec? = null
 
+    /**
+     * The read of the delivered values of the run, handed to every stage this scope opens.
+     *
+     * It is the reader the pipeline built over its own declaration and the values the run
+     * was given, so a stage reads the SAME value the pipeline reads and not a second copy.
+     */
+    internal var parameterReader: ParameterReader = ParameterReader.EMPTY
+
+    /**
+     * The typed value of the parameter [name], read while the plan is built.
+     *
+     * It answers the same value [PipelineScope.paramValue] answers at the pipeline level,
+     * and it states the same order rule: the declaration is the one collected before the
+     * read.
+     *
+     * @param name the name of the parameter, as the declaration spells it
+     * @throws IllegalArgumentException when [name] is not declared, when its effective value
+     *   does not fit the declared type, or when the declaration names a type this product
+     *   does not know
+     */
+    fun paramValue(name: String): ParameterValue = parameterReader.value(name)
+
     fun stage(name: String, block: StageScope.() -> Unit) {
         val scope = StageScope(name, runtimeConfig)
         scope.pipelineEnvironment = pipelineEnvironment
+        scope.parameterReader = parameterReader
         scope.block()
         // Fail closed HERE, while the
         // pipeline is still being built, so an unconsumed MUST_CONSUME carrier
@@ -1015,6 +1535,50 @@ class BranchScope : StepEmitter<BranchScope> {
             reason = reason,
             skipIfLocked = skipIfLocked,
             body = inner.capture(),
+        )
+    }
+
+    /**
+     * `withTools` inside a parallel branch: the steps of the branch run with
+     * the tools it declares activated, and no other branch observes them.
+     *
+     * @param requirements the tools the branch declares, by name and version.
+     * @param block the steps that run with them activated.
+     */
+    fun withTools(
+        requirements: List<dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement>,
+        block: BranchScope.() -> Unit,
+    ) {
+        val inner = BranchScope()
+        inner.block()
+        sequence.declare(
+            StepSpec.WithTools(requirements = requirements, steps = inner.capture()),
+        )
+    }
+
+    fun withTools(
+        vararg requirements: dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement,
+        block: BranchScope.() -> Unit,
+    ) {
+        withTools(requirements.toList(), block)
+    }
+
+    /**
+     * `withEnvironment` inside a parallel branch: the steps of the branch run
+     * with the reusable environment it names activated, and no other branch
+     * observes it.
+     *
+     * @param reference the environment, by name and its pinned revision and lock.
+     * @param block the steps that run with the environment activated.
+     */
+    fun withEnvironment(
+        reference: dev.rubentxu.pipeline.v2.domain.environment.EnvironmentReference,
+        block: BranchScope.() -> Unit,
+    ) {
+        val inner = BranchScope()
+        inner.block()
+        sequence.declare(
+            StepSpec.WithEnvironment(reference = reference, steps = inner.capture()),
         )
     }
 }

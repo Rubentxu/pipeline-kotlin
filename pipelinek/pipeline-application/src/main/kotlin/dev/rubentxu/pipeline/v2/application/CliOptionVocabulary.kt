@@ -135,6 +135,15 @@ internal class ParseState(
      */
     var credentialBrokerPath: String? = null
     /**
+     * `--tool-broker <directory>`. Where the tool broker of this run listens.
+     *
+     * It is a DIRECTORY and not a descriptor: the broker holds the way to the controller that
+     * holds the releases, and the run asks it for a release when a `withTools` scope acquires
+     * one. The service creates the directory, private to the run, and hands its path to the
+     * child through the command line.
+     */
+    var toolBrokerPath: String? = null
+    /**
      * `--param <name>=<value>`. The values the caller delivers for the parameters the
      * pipeline declares.
      *
@@ -169,6 +178,13 @@ internal class ParseState(
      * declaration of parameters, bound to the SHA-256 of the script's bytes.
      */
     var parameterManifest: Boolean = false
+    /**
+     * `--interactive`. Ask the operator for the values the run needs.
+     *
+     * FALSE by default: asking is a promise that somebody is there to answer, and the
+     * invocation that does not ask is the one that cannot hang.
+     */
+    var interactive: Boolean = false
     /**
      * Every `--output-protocol`
      * token the operator supplied. The last one wins. Validation
@@ -360,6 +376,9 @@ private val EXECUTION_ONLY_FLAGS: List<FlagOption> =
         // reader loads no plugin, so the demand means nothing to it: refused by name rather
         // than accepted and dropped.
         FlagOption.REQUIRE_PLUGIN_TRUST,
+        // The question the operator asked the invocation to ask. A reader reads and never
+        // runs, so it has no parameters to ask for: refused by name rather than dropped.
+        FlagOption.INTERACTIVE,
     )
 
 private val EXECUTION_ONLY_VALUED: List<ValuedOption> =
@@ -382,6 +401,10 @@ private val EXECUTION_ONLY_VALUED: List<ValuedOption> =
         // verb that runs may carry it. A reader that accepted it would be promising a credential
         // it never asks for.
         ValuedOption.CREDENTIAL_BROKER,
+        // The broker the run asks for its tool releases is a socket the RUN connects to, so only
+        // a verb that runs may carry it. A reader that accepted it would be promising a release
+        // it never asks for.
+        ValuedOption.TOOL_BROKER,
         // The values of the parameters are delivered to a RUN, so only a verb that runs may
         // carry them.
         ValuedOption.PARAM,
@@ -488,6 +511,17 @@ private enum class FlagOption(val token: String) {
      * the script is the operator's act of approving it.
      */
     PARAMETER_MANIFEST("--parameter-manifest"),
+
+    /**
+     * Ask the operator for the values the run needs.
+     *
+     * A BOOLEAN with no value: the only question is whether the invocation asks, and a
+     * spelling that took a value would invite a policy this runtime does not implement.
+     *
+     * It belongs to a verb that RUNS, because the values it asks for are the inputs of a
+     * run, and the plan of the run is built from them.
+     */
+    INTERACTIVE("--interactive"),
     ;
 
     companion object {
@@ -535,6 +569,10 @@ private enum class ValuedOption(val token: String) {
     // Where the run finds the broker that hands it the credentials it asks for. It is a
     // directory the RUN connects to, and it is the only way a run learns that it has a broker.
     CREDENTIAL_BROKER("--credential-broker"),
+    // Where the run finds the broker that hands it the releases it asks for. It is a
+    // directory the RUN connects to, and it is the only way a run learns that it has a
+    // tool broker: present, the run asks it and never the local installations.
+    TOOL_BROKER("--tool-broker"),
     // The values the caller delivers for the parameters the pipeline declares. Repeating the
     // flag delivers one value per parameter.
     PARAM("--param"),
@@ -610,6 +648,7 @@ private object FlagOptions {
         FlagOption.REQUIRE_PLUGIN_TRUST -> flag(index) { state.requirePluginTrust = true }
         FlagOption.DESCRIBE_PARAMETERS -> flag(index) { state.describeParameters = true }
         FlagOption.PARAMETER_MANIFEST -> flag(index) { state.parameterManifest = true }
+        FlagOption.INTERACTIVE -> flag(index) { state.interactive = true }
     }
 
     /** A flag occupies exactly one position, so its outcome never depends on what follows it. */
@@ -722,6 +761,12 @@ private object ValuedOptions {
         // by name, where the refusal can say which credential was asked for.
         ValuedOption.CREDENTIAL_BROKER ->
             nonBlank(value, "--credential-broker", index) { state.credentialBrokerPath = value }
+
+        // A path to the directory of the tool broker. Existence is NOT checked here: the run
+        // connects when a scope acquires a tool, and a broker that cannot be reached refuses
+        // THAT scope by name, where the refusal can say which tool was asked for.
+        ValuedOption.TOOL_BROKER ->
+            nonBlank(value, "--tool-broker", index) { state.toolBrokerPath = value }
 
         // The value of a parameter, spelled `name=value`.
         ValuedOption.PARAM -> applyParameter(value, index, state)

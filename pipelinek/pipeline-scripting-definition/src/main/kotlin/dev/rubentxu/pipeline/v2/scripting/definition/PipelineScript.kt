@@ -1,12 +1,15 @@
 package dev.rubentxu.pipeline.v2.scripting.definition
 
+import dev.rubentxu.pipeline.v2.dsl.PipelineInputs
 import kotlin.script.experimental.annotations.KotlinScript
+import kotlin.script.experimental.api.KotlinType
 import kotlin.script.experimental.api.ScriptAcceptedLocation
 import kotlin.script.experimental.api.ScriptCompilationConfiguration
 import kotlin.script.experimental.api.acceptedLocations
 import kotlin.script.experimental.api.compilerOptions
 import kotlin.script.experimental.api.defaultImports
 import kotlin.script.experimental.api.ide
+import kotlin.script.experimental.api.implicitReceivers
 
 /**
  * The definition of a `.pipeline.kts`: the one place that says how a pipeline script is compiled.
@@ -73,6 +76,7 @@ object PipelineScriptCompilationConfiguration : ScriptCompilationConfiguration({
         "dev.rubentxu.pipeline.v2.dsl.git",
         "dev.rubentxu.pipeline.v2.dsl.scmGit",
         "dev.rubentxu.pipeline.v2.dsl.archiveArtifacts",
+        "dev.rubentxu.pipeline.v2.dsl.publishJUnitReports",
         "dev.rubentxu.pipeline.v2.dsl.input",
         "dev.rubentxu.pipeline.v2.dsl.lock",
         "dev.rubentxu.pipeline.v2.dsl.catchError",
@@ -95,6 +99,8 @@ object PipelineScriptCompilationConfiguration : ScriptCompilationConfiguration({
         "dev.rubentxu.pipeline.v2.dsl.StagesScope",
         "dev.rubentxu.pipeline.v2.dsl.StageScope",
         "dev.rubentxu.pipeline.v2.dsl.StageBuilder",
+        "dev.rubentxu.pipeline.v2.dsl.PipelineInputs",
+        "dev.rubentxu.pipeline.v2.dsl.ParameterValue",
         "dev.rubentxu.pipeline.v2.scripting.CompiledScriptedEntryPoint",
         "dev.rubentxu.pipeline.v2.scripting.ScriptedArtifactIdentity",
         "dev.rubentxu.pipeline.v2.scripting.ScriptedStepFacade",
@@ -107,6 +113,7 @@ object PipelineScriptCompilationConfiguration : ScriptCompilationConfiguration({
         "dev.rubentxu.pipeline.v2.scripting.ReturnStatus",
         "dev.rubentxu.pipeline.v2.domain.CredentialsId",
         "dev.rubentxu.pipeline.v2.domain.CredentialsRef",
+        "dev.rubentxu.pipeline.v2.domain.FormWidget",
     )
     compilerOptions(
         "-Xreturn-value-checker=check",
@@ -114,6 +121,15 @@ object PipelineScriptCompilationConfiguration : ScriptCompilationConfiguration({
         "-Xwarning-level=RETURN_VALUE_NOT_USED_COERCION:error",
         "-Xuse-fast-jar-file-system=false",
     )
+    // The values of a run reach the script as an IMPLICIT RECEIVER, and not through the process:
+    // `PipelineInputs` offers `pipeline { }`, the entry point that builds the plan from the
+    // delivered values, and declaring its type here is what makes the compiler resolve the
+    // script's call to that member instead of to a call that has to look somewhere else. The
+    // INSTANCE is provided when the script is EVALUATED, because the values belong to one run
+    // and the definition belongs to the product: two runs of the same script in the same
+    // process receive two different receivers, and a script compiled once is evaluated again
+    // with the values of the run that evaluates it.
+    implicitReceivers.put(listOf(KotlinType(PipelineInputs::class)))
     ide {
         acceptedLocations(ScriptAcceptedLocation.Everywhere)
     }

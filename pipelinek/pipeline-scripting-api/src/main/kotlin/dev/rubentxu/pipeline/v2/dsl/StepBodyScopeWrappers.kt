@@ -100,6 +100,51 @@ interface StepBodyScopeWrappers {
     fun withEnv(overrides: Map<String, String>, block: StepBodyScope.() -> Unit)
 
     /**
+     * DECLARES the wrapper that runs the body with tools activated.
+     *
+     * Activation only consumes verified local releases. Whether a missing
+     * release may be installed, or a missing lock pin recorded, belongs to
+     * the configured provider's catalogue and offline policy: offline, the
+     * scope runs with a release that stands installed and locked, and
+     * neither installs nor pins anything by discovery.
+     *
+     * @param requirements the tools the body needs, by name and version
+     * @param block the steps that run with the tools activated
+     */
+    fun withTools(
+        requirements: List<dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement>,
+        block: StepBodyScope.() -> Unit,
+    )
+
+    /**
+     * DECLARES the wrapper that runs the body with tools activated.
+     *
+     * Activation only consumes verified local releases. Whether a missing
+     * release may be installed, or a missing lock pin recorded, belongs to
+     * the configured provider's catalogue and offline policy: offline, the
+     * scope runs with a release that stands installed and locked, and
+     * neither installs nor pins anything by discovery.
+     *
+     * @param requirements the tools the body needs, by name and version
+     * @param block the steps that run with the tools activated
+     */
+    fun withTools(
+        vararg requirements: dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement,
+        block: StepBodyScope.() -> Unit,
+    )
+
+    /**
+     * DECLARES the wrapper that runs the body with a reusable environment activated.
+     *
+     * @param reference the environment, by name and its pinned revision and lock
+     * @param block the steps that run with the environment activated
+     */
+    fun withEnvironment(
+        reference: dev.rubentxu.pipeline.v2.domain.environment.EnvironmentReference,
+        block: StepBodyScope.() -> Unit,
+    )
+
+    /**
      * DECLARES the wrapper that runs the body in a directory.
      *
      * @param path the workspace-relative directory

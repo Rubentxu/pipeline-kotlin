@@ -95,7 +95,9 @@ stage("build") {
 }
 ```
 
-`env("TARGET")` es cómo lee un script una variable: la que declara el stage con `environment { }` cuando declara alguna, y si no, la que tiene la máquina que construye el plan. **No** es `env.TARGET`: Kotlin no tiene properties dinámicas, así que un nombre que solo se conoce en runtime no puede ser una property de un objeto.
+`env("TARGET")` es cómo lee un script una variable: la que declara el stage con `environment { }` cuando declara alguna, si no el valor efectivo de un parámetro que el pipeline declaró con `parameters { }` (el valor entregado o el default declarado), y si no la que tiene la máquina que construye el plan. **No** es `env.TARGET`: Kotlin no tiene properties dinámicas, así que un nombre que solo se conoce en runtime no puede ser una property de un objeto.
+
+Un parámetro declarado se exporta también al entorno de cada paso `sh` —por debajo de `environment { }` y `withEnv`, que mandan por ámbito—, de modo que `env("PARAM")` en el cuerpo y `$PARAM` en un paso `sh` ven el mismo valor; un parámetro declarado además gana a una variable del proceso con el mismo nombre. Un parámetro ausente (opcional, sin default, no entregado) no se exporta y se lee como `null`; un parámetro entregado como texto vacío es una variable definida con valor vacío. Nombres y valores se exportan íntegros (nunca se truncan), y un nombre que el entorno no puede llevar (prefijo reservado `PIPELINE_*`/`PIPELINEK_*`/`DURABLE_SH_*`, `PATH`/`JAVA_HOME`/`M2_HOME`, o un nombre que el sandbox elimina) o un valor con un NUL se rechazan nombrándolo. En el proceso de `pipeline run` el cuerpo del script no puede reescribir el entorno del proceso, así que `System.getenv` allí sigue leyendo la shell del operador: usa `env(name)` en el cuerpo y el entorno del propio shell en un paso.
 
 El valor se lee **mientras se construye el plan**, así que viaja dentro del plan y un replay lo reproduce. Una variable que no está definida se lee como `null` y no como un texto vacío, y el material de una credencial nunca está entre las respuestas: una credencial llega al paso por el entorno del proceso hijo, nunca por el entorno del motor.
 
@@ -337,7 +339,7 @@ core.sh
   deprecation   (none)
 ```
 
-El esquema de la carga útil es el que declara el códec del step: 32 de los 34 steps del núcleo declaran un esquema de entrada —solo `core.agent` y `core.when` no declaran ninguno— y nueve entradas declaran un esquema de salida, las ocho de `core-utils` y `http.request`. Un step que no declara un esquema no publica ninguno, y su tarjeta dice `(none)`.
+El esquema de la carga útil es el que declara el códec del step: 34 de los 36 steps del núcleo declaran un esquema de entrada —solo `core.agent` y `core.when` no declaran ninguno— y nueve entradas declaran un esquema de salida, las ocho de `core-utils` y `http.request`. Un step que no declara un esquema no publica ninguno, y su tarjeta dice `(none)`.
 
 La tabla de equivalencias con Jenkins NO está escrita aquí, y ese es el punto: vive en el catálogo, que se construye desde el código —cada step declara su equivalente y su divergencia en el descriptor que lo describe, y el catálogo los lee. Una tabla escrita en un documento es una segunda autoridad sobre un hecho que el código ya posee, y se desvía la primera vez que se añade un step. Este README nombra los verbos que la leen (`pipelinek steps` para el índice, `pipelinek describe` para la ficha de una entrada, `pipelinek migrate` para lo que ofrece por un step de Jenkins) y el documento que la lleva; la tabla legible se genera desde ese mismo código para la web.
 
@@ -814,17 +816,17 @@ En la distribución viajan además cuatro plugins que son ejemplos de trabajo de
 
 ### Ecosistema extendido
 
-Estos proyectos se construyen alrededor de PipelineK. La **columna 0.99.0** es el rango de SDK que cada uno declara frente a la release vigente: un proyecto fijado a un SDK anterior no carga con ella.
+Estos proyectos se construyen alrededor de PipelineK. Cada uno declara el SDK con el que se construyó: un proyecto fijado a un SDK anterior no carga con la release vigente. Este árbol declara la versión de producto **0.109.0**, y el pin de Studio siguiente **no está alineado** con esa línea: Studio es un preview que todavía corre contra su SDK fijado, así que nada de lo aquí escrito afirma que Studio soporte la release vigente.
 
-| Proyecto | Qué es | Madurez | 0.99.0 |
+| Proyecto | Qué es | Madurez | SDK declarado |
 |---|---|---|---|
 | pipelinek-fabric | Plano de control distribuido: workers, proveedores de podman y Kubernetes. *El repositorio aún no es público* | Preview | Fijado a 0.62.0 |
-| [pipelinek-studio](https://github.com/Rubentxu/pipelinek-studio) | UI web, servidor MCP por stdio y extensión de VS Code sobre un proceso real de PipelineK | Preview | Fijado a 0.48.0-rc1 |
+| [pipelinek-studio](https://github.com/Rubentxu/pipelinek-studio) | UI web, servidor MCP por stdio y extensión de VS Code sobre un proceso real de PipelineK | Preview | Fijado a 0.48.0-rc1 (preview; no alineado con 0.109.0) |
 | [pipelinek-policy](https://github.com/Rubentxu/pipelinek-policy) | Comprobaciones de política como plugin (`policy.check`) | Preview | Declara `[0.47.0, 0.49.0)` |
 | [pipelinek-assurance](https://github.com/Rubentxu/pipelinek-assurance) | Comprobaciones de assurance como plugin | En desarrollo | Declara `[0.48.0, 0.52.0)`; su handler todavía no puede ejecutarse en vivo |
 | [pipelinek-saga](https://github.com/Rubentxu/pipelinek-saga) | Contrato de saga para compensaciones | En desarrollo | Todavía no declara rango |
 | pipelinek-fabric-backstage | Integración con Backstage para la Control API de Fabric. *El repositorio aún no es público* | En desarrollo | El cliente todavía no está sellado |
-| [asdf-pipelinek](https://github.com/Rubentxu/asdf-pipelinek) | Plugin de gestor de versiones para `asdf` y `mise`: resuelve la última versión estable y verifica su SHA-256 | Preview | Resuelve 0.99.0 |
+| [asdf-pipelinek](https://github.com/Rubentxu/asdf-pipelinek) | Plugin de gestor de versiones para `asdf` y `mise`: resuelve la última versión estable y verifica su SHA-256 | Preview | Resuelve la última versión estable en tiempo de ejecución |
 
 **Escala de madurez:** *Disponible* — publicado y soportado en la release. *Preview* — funciona de extremo a extremo, todavía en movimiento. *En desarrollo* — código real, contrato incompleto. *Exploratorio* — una idea con un spike.
 

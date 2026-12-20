@@ -12,6 +12,7 @@ import dev.rubentxu.pipeline.v2.domain.durable.TaskSpec
 import dev.rubentxu.pipeline.v2.domain.durable.TaskStream
 import dev.rubentxu.pipeline.v2.runtime.RunConfiguration
 import dev.rubentxu.pipeline.v2.runtime.RunConfigurationOutcome
+import dev.rubentxu.pipeline.v2.runtime.durable.environment.EnvironmentConfiguration
 import dev.rubentxu.pipeline.v2.service.ServiceProviderReference
 import dev.rubentxu.pipeline.v2.service.ServiceRefusal
 import kotlinx.coroutines.CancellationException
@@ -57,6 +58,13 @@ import java.util.concurrent.atomic.AtomicReference
  *   credentials are never in the request: the run asks for each one when a step needs it.
  * @property stashes the names of the stash import directories the run is started with, inside
  *   the directory the operator admitted for workspaces. The child verifies and places them.
+ * @property toolProvider the name of the tool provider session of the client whose controller
+ *   holds the releases of the run, or null when the request names none. The descriptors are
+ *   never in the request: the run asks for each tool when a scope needs it.
+ * @property sensitiveParameters the names of the parameters whose values must not be
+ *   persisted. They are NAMES only: the values they protect stay in [parameters] for the
+ *   check, and are excluded from the snapshot the child is given, so no value the client
+ *   declared sensitive rests on a disk in clear. Empty is the request that always was.
  */
 internal data class ServiceStartRequest(
     val script: String,
@@ -79,6 +87,8 @@ internal data class ServiceStartRequest(
     val configurationProvider: ServiceProviderReference? = null,
     val credentialProvider: String? = null,
     val stashes: List<String> = emptyList(),
+    val toolProvider: String? = null,
+    val sensitiveParameters: List<String> = emptyList(),
 ) {
 
     /**
@@ -94,7 +104,8 @@ internal data class ServiceStartRequest(
         "ServiceStartRequest(script=$script, workspace=$workspace, idempotencyKey=$idempotencyKey, " +
             "credentialDigest=$credentialDigest, configuration=${configuration.size} entries, " +
             "parameters=${parameters.size} values, provider=${configurationProvider?.provider}, " +
-            "credentialProvider=$credentialProvider, stashes=$stashes)"
+            "credentialProvider=$credentialProvider, stashes=$stashes, toolProvider=$toolProvider, " +
+            "sensitiveParameters=${sensitiveParameters.size} names)"
 }
 
 /**
@@ -103,6 +114,25 @@ internal data class ServiceStartRequest(
  * Two shapes, and a caller has to act on both: the run started, and it did
  * not.
  */
+/**
+ * The provider bindings of a start, as the fingerprint reads them.
+ *
+ * Bundled because a fingerprint has one question per carrier —the configuration provider, the
+ * credential provider, the tool provider, the stash imports— and the bindings are the answer
+ * to that one question, not four arguments of the fingerprint.
+ *
+ * @property configurationProvider the configuration provider the request named.
+ * @property credentialProvider the credential provider session the request named.
+ * @property toolProvider the tool provider session the request named.
+ * @property stashes the stash import names the request carried, in order.
+ */
+internal data class ProviderBindings(
+    val configurationProvider: ServiceProviderReference? = null,
+    val credentialProvider: String? = null,
+    val toolProvider: String? = null,
+    val stashes: List<String> = emptyList(),
+)
+
 internal sealed interface ServiceStartOutcome {
 
     /**
@@ -149,6 +179,12 @@ internal sealed interface ServiceStartOutcome {
          * tell a service that placed them from one that ignored the field.
          */
         val stashes: List<String> = emptyList(),
+        /**
+         * The tool provider the run WAS STARTED WITH, by name: the echo that lets a client
+         * tell a service that bound its tools to the controller from one that ignored the
+         * field and would resolve them locally.
+         */
+        val toolProvider: String? = null,
     ) : ServiceStartOutcome
 
     /** The run did not start, and the refusal says why. */
@@ -296,6 +332,14 @@ internal data class ServiceRunCommand(
      *   that refuses to start.
      * @param stashImports the admitted stash import directories, in order; each travels as one
      *   `--stash-import` and none when the request carried none.
+     * @param toolBroker the directory of the tool broker of the run, or null when the run was
+     *   given none. It travels as a directory for the same reason the credential broker does:
+     *   the argv names the place, the token stays in a file the child reads once and deletes.
+     * @param environmentCatalogue the catalogue of reusable environments this service was
+     *   configured with, or null when none was. It travels as a JVM property because the child
+     *   resolves its `withEnvironment` references against the catalogue of the machine it runs
+     *   on, and a property given to this process does not cross into the child by itself: the
+     *   environment variable would, a system property would not.
      */
     // Every parameter is one option of the child's argv, named and read once; grouping them
     // would hide which option each one becomes.
@@ -310,6 +354,8 @@ internal data class ServiceRunCommand(
         credentialBroker: Path? = null,
         trainingArchive: Path? = null,
         stashImports: List<Path> = emptyList(),
+        toolBroker: Path? = null,
+        environmentCatalogue: Path? = null,
     ): List<String> {
         val argv = mutableListOf(javaBinary)
         // The JVM REFUSES to start when it is told to map an archive and to
@@ -325,6 +371,9 @@ internal data class ServiceRunCommand(
             sharedArchive?.let { argv += "-XX:SharedArchiveFile=$it" }
         }
         trainingArchive?.let { argv += "-XX:ArchiveClassesAtExit=$it" }
+        environmentCatalogue?.let {
+            argv += "-D${EnvironmentConfiguration.CATALOGUE_PROPERTY}=$it"
+        }
         argv += listOf(
             "-cp",
             classpath,
@@ -344,6 +393,7 @@ internal data class ServiceRunCommand(
         runConfig?.let { argv += listOf("--run-config", it.toString()) }
         runInputs?.let { argv += listOf("--run-inputs", it.toString()) }
         credentialBroker?.let { argv += listOf("--credential-broker", it.toString()) }
+        toolBroker?.let { argv += listOf("--tool-broker", it.toString()) }
         stashImports.forEach { argv += listOf("--stash-import", it.toString()) }
         if (workspace != null) {
             argv += listOf("--workspace", workspace.toString())
@@ -439,11 +489,17 @@ internal data class ServiceStartLimits(
  * @property configurations the resolver that asks a controller for the values of a
  *   configuration the request did not carry.
  * @property credentialSessions the sessions a controller registers its credentials in.
+ * @property toolSessions the sessions a controller registers its tool releases in.
+ * @property brokersRoot below which a lease with no factory still opens its tool broker; the
+ *   factory carries the same root when there is one, and a run that names a tool provider
+ *   needs one of the two.
  */
 internal data class ServiceCollaborators(
     val brokers: RunBrokerFactory? = null,
     val configurations: ConfigurationResolver? = null,
     val credentialSessions: CredentialProviderSessions? = null,
+    val toolSessions: ToolProviderSessions? = null,
+    val brokersRoot: Path? = null,
 )
 
 /**
@@ -507,6 +563,9 @@ internal class ServiceRunSupervisor(
             OutputPlaneSupervisedRunOutputSealer(Path.of(runPolicy.controlRoot)),
         ),
 ) : ServiceRunStarter, ServiceRunEnder, AutoCloseable {
+
+    /** Why a provider a start names cannot serve it, checked before any claim is made. */
+    private val providerChecks = StartProviderChecks(collaborators)
 
     /** The children this service is watching right now. */
     private val liveRuns = AtomicInteger(0)
@@ -662,18 +721,23 @@ internal class ServiceRunSupervisor(
             is ProviderPlan.Refused -> return ServiceStartOutcome.Refused(outcome.refusal)
             else -> outcome
         }
-        // The credential provider is checked here too, for the same reason: the checks are pure,
-        // and a start that names a controller which is not there never becomes a claim.
-        checkCredentialProvider(request)?.let { return ServiceStartOutcome.Refused(it) }
+        // The credential and tool providers are checked here too, for the same reason: the
+        // checks are pure, and a start that names a controller which is not there never
+        // becomes a claim — and never runs with another source instead.
+        providerChecks.checkProviders(request)?.let { return ServiceStartOutcome.Refused(it) }
         val digest = digestOf(
             request.script,
             request.workspace,
             configuration,
             request.parameterContract,
             request.parameters,
-            request.configurationProvider,
-            request.credentialProvider,
-            request.stashes,
+            ProviderBindings(
+                configurationProvider = request.configurationProvider,
+                credentialProvider = request.credentialProvider,
+                toolProvider = request.toolProvider,
+                stashes = request.stashes,
+            ),
+            request.sensitiveParameters,
         )
         val key = request.idempotencyKey?.let { registryKeyOf(request.credentialDigest, it) }
         // The correlation is chosen BEFORE the claim, because the claim is
@@ -688,6 +752,7 @@ internal class ServiceRunSupervisor(
                     configuration,
                     request.parameters,
                     request.stashes,
+                    request.toolProvider,
                 )
 
                 is ServiceStartClaim.Conflict -> return ServiceStartOutcome.Refused(
@@ -714,6 +779,7 @@ internal class ServiceRunSupervisor(
                     configuration,
                     request.parameters,
                     request.stashes,
+                    request.toolProvider,
                 )
 
                 is ServiceStartClaim.Refused -> return ServiceStartOutcome.Refused(
@@ -761,38 +827,9 @@ internal class ServiceRunSupervisor(
             configuration,
             effective,
             request.parameters,
-            BrokerBinding(request.credentialDigest, request.credentialProvider),
+            request.sensitiveParameters,
+            BrokerBinding(request.credentialDigest, request.credentialProvider, request.toolProvider),
         )
-    }
-
-    /**
-     * Why the credential provider the request names cannot serve it, or null when it can.
-     *
-     * The order is the order of the remedies: a name that is not a name is the client's text; a
-     * service that was not started to serve credential sessions, or that grants no credential to
-     * any client, is the operator's; and a controller that is not registered is the client's
-     * again. Nothing here is asked of the controller, and nothing falls back to another provider.
-     */
-    private fun checkCredentialProvider(request: ServiceStartRequest): ServiceRefusal? {
-        val name = request.credentialProvider ?: return null
-        val sessions = collaborators.credentialSessions
-        val refusal = when {
-            !isLegalProviderName(name) -> "credential-provider-name-illegal" to
-                "the name of a credential provider matches $PROVIDER_NAME_SHAPE"
-
-            sessions == null -> CredentialProviderOperations.REASON_NOT_COMPOSED to
-                "this service was not started to serve credential sessions"
-
-            collaborators.brokers == null -> "credential-brokers-not-composed" to
-                "no authorization of this service grants a credential, so its runs have no broker"
-
-            request.credentialDigest.isBlank() || !sessions.hasSession(request.credentialDigest, name) ->
-                "provider-not-registered" to
-                    "no live session of the credential provider '$name' exists for this credential"
-
-            else -> return null
-        }
-        return ServiceRefusal.CredentialProviderRefused(refusal.first, refusal.second)
     }
 
     /**
@@ -961,6 +998,9 @@ internal class ServiceRunSupervisor(
      *   came from nobody the service knows, decides what the broker of the run grants, and the
      *   name of its credential provider decides where the bytes of a grant come from.
      */
+    // Every parameter is one fact the launch decides from, named and read once; grouping
+    // them would hide which fact each one is.
+    @Suppress("LongParameterList")
     private fun launchRun(
         paths: ServiceStartAdmissionOutcome.Admitted,
         key: String?,
@@ -969,6 +1009,7 @@ internal class ServiceRunSupervisor(
         configuration: RunConfiguration,
         effective: EffectiveConfiguration,
         delivered: Map<String, String>,
+        sensitiveParameters: List<String>,
         binding: BrokerBinding,
     ): ServiceStartOutcome {
         // The supervision's own identity is the CORRELATION the request
@@ -991,7 +1032,7 @@ internal class ServiceRunSupervisor(
         }
 
         // The snapshots the child reads, written BEFORE the child is launched.
-        val snapshots = when (val outcome = snapshotsOf(supervisionDir, key, effective, delivered)) {
+        val snapshots = when (val outcome = snapshotsOf(supervisionDir, key, effective, delivered, sensitiveParameters)) {
             is SnapshotsOutcome.Written -> outcome
             is SnapshotsOutcome.Refused -> return ServiceStartOutcome.Refused(outcome.refusal)
         }
@@ -1020,9 +1061,12 @@ internal class ServiceRunSupervisor(
             // it always was.
             snapshots.configuration.takeIf { !effective.configuration.isEmpty },
             snapshots.parameters,
-            lease?.directory,
+            lease?.directory?.takeIf { lease.servesCredentials },
             training,
             paths.stashes,
+            lease?.directory?.takeIf { lease.servesTools },
+            // The configured catalogue crosses into the child absolute, so it means the same file there.
+            EnvironmentConfiguration.cataloguePath()?.toAbsolutePath(),
         )
         val watcher = LaunchWatcher(supervisionDir.resolve(CHILD_LOG_NAME))
         val job = Job()
@@ -1110,7 +1154,7 @@ internal class ServiceRunSupervisor(
                 // CHILD minted.
                 supervision.launched(supervised, launched.runId)
                 if (key != null) registry.complete(key, record)
-                acceptedOf(record, configuration, delivered, paths.stashNames)
+                acceptedOf(record, configuration, delivered, paths.stashNames, binding.toolProvider)
             }
 
             LaunchWatcher.Wait.Finished -> {
@@ -1405,29 +1449,92 @@ internal class ServiceRunSupervisor(
         }
 
     /**
-     * The lease of a run: with the service's own provider, with the connected provider the
+     * The lease of a run: with the service's own providers, with the connected providers the
      * request named, or none.
      *
      * A request that names a controller gets a provider of its own, bound to the identity that
      * started the run and to the run itself, which the lease closes when the run is over. The
      * checks before the claim made sure the pieces exist; a missing piece here is a broker that
      * cannot be opened, and never a run that goes on with another source.
+     *
+     * The two brokers travel in one lease but are opened independently: a run that named only a
+     * tool provider of a service that was not sealed is given a lease that serves tools and no
+     * credential broker, so its credential seam is the one it would have had with no broker at
+     * all; a sealed run is given a credential broker with empty grants and no local provider, so
+     * its child never opens the local store, granted or not; and a run that named only a
+     * credential provider is given no tool broker and resolves its tools locally.
      */
     private fun openLease(binding: BrokerBinding, correlationId: String): RunBrokerLease? {
         val factory = collaborators.brokers
-        val name = binding.credentialProvider ?: return factory?.open(binding.clientDigest)
-        val owner = binding.clientDigest?.takeIf { it.isNotBlank() }
-        val sessions = collaborators.credentialSessions
-        if (owner == null || sessions == null || factory == null) {
-            throw RunBrokerLeaseException("the connected credential provider of the run is not available")
+        if (binding.credentialProvider == null && binding.toolProvider == null) {
+            return factory?.open(binding.clientDigest)
         }
-        return factory.openConnected(owner) { grants ->
-            ConnectedCredentialProvider(sessions, owner, name, correlationId, grants)
+        val owner = binding.clientDigest?.takeIf { it.isNotBlank() }
+            ?: throw RunBrokerLeaseException("the connected provider of the run is not available")
+        val toolPort = binding.toolProvider?.let { name ->
+            val sessions = collaborators.toolSessions
+                ?: throw RunBrokerLeaseException("the connected tool provider of the run is not available")
+            // An acquisition renewed past the life of its run would answer a run that is already over.
+            ConnectedToolProvider(
+                sessions,
+                owner,
+                name,
+                correlationId,
+                runDeadlineAtMillis = System.currentTimeMillis() + runPolicy.deadlineMillis,
+            )
+        }
+        val credentialProviderName = binding.credentialProvider
+        return if (credentialProviderName != null) {
+            val sessions = collaborators.credentialSessions
+            if (sessions == null || factory == null) {
+                toolPort?.close()
+                throw RunBrokerLeaseException("the connected credential provider of the run is not available")
+            }
+            factory.openForRun(
+                clientDigest = binding.clientDigest,
+                credentialProvider = ConnectedCredentialProvider(
+                    sessions,
+                    owner,
+                    credentialProviderName,
+                    correlationId,
+                    factory.grantsFor(binding.clientDigest),
+                ),
+                ownsCredential = true,
+                toolPort = toolPort,
+                serveCredentials = true,
+            )
+        } else if (factory != null) {
+            factory.openForRun(
+                clientDigest = binding.clientDigest,
+                credentialProvider = factory.localProvider(),
+                ownsCredential = false,
+                toolPort = toolPort,
+                serveCredentials = true,
+            )
+        } else {
+            val root = collaborators.brokersRoot
+            if (root == null || toolPort == null) {
+                throw RunBrokerLeaseException("the tool broker of the run could not be started")
+            }
+            // A sealed service never sends a remote run back to the local store, granted or not.
+            val sealed = collaborators.credentialSessions != null
+            RunBrokerLease.open(
+                root = root,
+                grants = emptySet(),
+                provider = null,
+                toolPort = toolPort,
+                serveCredentials = sealed,
+                ownsToolPort = true,
+            )
         }
     }
 
     /** Who asked for the run, as far as its broker is concerned. */
-    private class BrokerBinding(val clientDigest: String?, val credentialProvider: String?)
+    private class BrokerBinding(
+        val clientDigest: String?,
+        val credentialProvider: String?,
+        val toolProvider: String? = null,
+    )
 
     /** What opening the broker of a run came to. */
     private sealed interface BrokerOpening {
@@ -1497,10 +1604,13 @@ internal class ServiceRunSupervisor(
         key: String?,
         effective: EffectiveConfiguration,
         delivered: Map<String, String>,
+        sensitiveParameters: List<String>,
     ): SnapshotsOutcome {
         val given = if (effective.configuration.isEmpty) null else writeSnapshot(supervisionDir, key, effective)
         if (given is ConfigurationSnapshotOutcome.Refused) return SnapshotsOutcome.Refused(given.refusal)
-        val parametersSnapshot = when (val outcome = writeInputsSnapshot(supervisionDir, key, delivered)) {
+        val parametersSnapshot = when (
+            val outcome = writeInputsSnapshot(supervisionDir, key, delivered, sensitiveParameters)
+        ) {
             is SnapshotOutcome.None -> null
             is SnapshotOutcome.Written -> outcome.path
             is SnapshotOutcome.Refused -> return SnapshotsOutcome.Refused(outcome.refusal)
@@ -1585,16 +1695,35 @@ internal class ServiceRunSupervisor(
      * Because the child checks the values against the declaration of the SCRIPT, and a
      * child that does not receive them cannot check them: a run that would run with
      * parameters nobody delivered is not a run that can be promised.
+     *
+     * ## The names the request declared sensitive are ABSENT, never masked
+     *
+     * Because this file outlives the delivery: it rests in the supervision's directory
+     * after the child has read it, and a value that rests there in clear is a value
+     * published to whoever can read that directory. A name in [sensitiveParameters] is
+     * therefore EXCLUDED from the snapshot —absent, not replaced by a marker— because a
+     * marker would be delivered to the child AS the value: a text parameter would run
+     * with the placeholder in silence, and silence about a wrong value is worse than
+     * absence. Absence speaks the declaration's own language: the child applies the
+     * default the script declares, or the parameter is absent, or —when the declaration
+     * requires it and no other channel serves it— the child refuses the run by name. No
+     * name is invented and none is guessed: only the names the request declared are
+     * excluded, and a request that declares none writes the snapshot of today, byte for
+     * byte. The values are still CHECKED whole, before this point: excluding a name from
+     * the file does not weaken the check the request already passed.
      */
     private fun writeInputsSnapshot(
         supervisionDir: Path,
         key: String?,
         delivered: Map<String, String>,
+        sensitiveParameters: List<String>,
     ): SnapshotOutcome {
-        if (delivered.isEmpty()) return SnapshotOutcome.None
+        val sensitive = sensitiveParameters.toSet()
+        val persisted = delivered.filterKeys { it !in sensitive }
+        if (persisted.isEmpty()) return SnapshotOutcome.None
         val path = supervisionDir.resolve(RUN_INPUTS_NAME)
         return try {
-            writeRunInputs(path, delivered)
+            writeRunInputsSnapshot(path, persisted)
             SnapshotOutcome.Written(path)
         } catch (failure: Exception) {
             liveRuns.decrementAndGet()
@@ -1606,43 +1735,6 @@ internal class ServiceRunSupervisor(
             )
             if (key != null) registry.fail(key, refusal)
             SnapshotOutcome.Refused(refusal)
-        }
-    }
-
-    /**
-     * Writes the snapshot of [parameters] at [path].
-     *
-     * ## What the file holds
-     *
-     * The schema of the document and the values that were DELIVERED. The defaults are not
-     * written: the child knows the declaration of the script, and it applies the defaults
-     * of THAT declaration when it checks the values.
-     */
-    private fun writeRunInputs(path: Path, delivered: Map<String, String>) {
-        val directory = checkNotNull(path.parent) { "the snapshot has no directory" }
-        val document = runInputsDocument(delivered)
-        val temporary = Files.createTempFile(directory, RUN_INPUTS_NAME, ".tmp")
-        try {
-            Files.setPosixFilePermissions(
-                temporary,
-                setOf(
-                    java.nio.file.attribute.PosixFilePermission.OWNER_READ,
-                    java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
-                ),
-            )
-            Files.writeString(temporary, document.toString())
-            try {
-                Files.move(
-                    temporary,
-                    path,
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
-            }
-        } finally {
-            Files.deleteIfExists(temporary)
         }
     }
 
@@ -1709,6 +1801,7 @@ internal class ServiceRunSupervisor(
         configuration: RunConfiguration,
         parameters: Map<String, String>,
         stashes: List<String>,
+        toolProvider: String? = null,
     ): ServiceStartOutcome.Accepted =
         ServiceStartOutcome.Accepted(
             record.runId,
@@ -1718,6 +1811,7 @@ internal class ServiceRunSupervisor(
             configuration,
             parameters,
             stashes,
+            toolProvider,
         )
 
     /**
@@ -1739,6 +1833,7 @@ internal class ServiceRunSupervisor(
         configuration: RunConfiguration,
         parameters: Map<String, String>,
         stashes: List<String>,
+        toolProvider: String? = null,
     ): ServiceStartOutcome {
         return try {
             acceptedOf(
@@ -1746,6 +1841,7 @@ internal class ServiceRunSupervisor(
                 configuration,
                 parameters,
                 stashes,
+                toolProvider,
             )
         } catch (failure: Exception) {
             val cause = (failure as? ExecutionException)?.cause
@@ -1917,9 +2013,8 @@ internal class ServiceRunSupervisor(
             configuration: RunConfiguration = RunConfiguration.EMPTY,
             parameterContract: List<dev.rubentxu.pipeline.v2.domain.ParameterSpec> = emptyList(),
             parameters: Map<String, String> = emptyMap(),
-            provider: ServiceProviderReference? = null,
-            credentialProvider: String? = null,
-            stashes: List<String> = emptyList(),
+            providers: ProviderBindings = ProviderBindings(),
+            sensitiveParameters: List<String> = emptyList(),
         ): String {
             val base = workspace?.let { workspaceText ->
                 script.length.toString() + ":" + script + "|" +
@@ -1947,7 +2042,7 @@ internal class ServiceRunSupervisor(
             // request names one, so that the fingerprint of every request that names none is
             // the fingerprint it had. The keys are sorted and distinct: the order a request
             // lists them in does not make it another request.
-            val providerText = provider?.let(::providerCanonicalText).orEmpty()
+            val providerText = providers.configurationProvider?.let(::providerCanonicalText).orEmpty()
             val withProvider = if (providerText.isEmpty()) {
                 withParameters
             } else {
@@ -1956,18 +2051,38 @@ internal class ServiceRunSupervisor(
             // The credential provider travels in a carrier of its own as well, appended only when
             // the request names one: a start that asks the same run with another controller is
             // another request, and the fingerprint of every start that names none is unchanged.
-            val withCredentials = credentialProvider?.let {
+            val withCredentials = providers.credentialProvider?.let {
                 withProvider + "@k:" + it.length.toString() + ":" + it
             } ?: withProvider
             // The stash imports travel in a carrier of their own, in ORDER, appended only when
             // the request carries some: the same run with other stashes is another request, and
             // the fingerprint of every start that carries none is unchanged.
-            val withStashes = if (stashes.isEmpty()) {
+            val withStashes = if (providers.stashes.isEmpty()) {
                 withCredentials
             } else {
-                withCredentials + "@s:" + stashes.joinToString("|") { it.length.toString() + ":" + it }
+                withCredentials + "@s:" + providers.stashes.joinToString("|") { it.length.toString() + ":" + it }
             }
-            return ServiceAuthorizations.digestOf(withStashes)
+            // The tool provider travels in a carrier of its own, appended only when the request
+            // names one: a start that asks the same run with another controller is another
+            // request, and the fingerprint of every start that names none is unchanged.
+            val withTools = providers.toolProvider?.let {
+                withStashes + "@t:" + it.length.toString() + ":" + it
+            } ?: withStashes
+            // The sensitive names travel in a carrier of their own, appended only when the
+            // request declares some: the same values persisted under different names are
+            // snapshots of different content, so they are different requests — and the
+            // fingerprint of every start that declares none is unchanged. The names are
+            // sorted and distinct: the order a request lists them in does not make it
+            // another request. Only NAMES enter the fingerprint; the values they protect
+            // are already covered by the parameters' own carrier above.
+            val sensitiveText = sensitiveParameters.distinct().sorted()
+                .joinToString("|") { it.length.toString() + ":" + it }
+            val withSensitive = if (sensitiveText.isEmpty()) {
+                withTools
+            } else {
+                withTools + "@x:" + sensitiveText.length.toString() + ":" + sensitiveText
+            }
+            return ServiceAuthorizations.digestOf(withSensitive)
         }
 
         /** The canonical text of [provider]: the name and the keys, length-prefixed. */

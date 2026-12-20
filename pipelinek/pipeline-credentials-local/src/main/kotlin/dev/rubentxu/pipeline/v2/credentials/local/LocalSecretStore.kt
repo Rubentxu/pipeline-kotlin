@@ -905,6 +905,43 @@ class LocalSecretStore(
     }
 
     /**
+     * The metadata of every credential in the store, without opening any of
+     * them.
+     *
+     * The kind of an entry travels in clear in the framing of the current
+     * format — and is derived for the legacy one, whose entries hold one
+     * secret — so answering who is there never needs the key that opens the
+     * values, and never decrypts a secret to describe it. The passphrase is
+     * still checked, exactly as [list] checks it: asking what a store holds
+     * is asking it to open, and a passphrase that does not match gets an
+     * answer, not an inventory.
+     *
+     * @return the metadata of the stored credentials, ordered by identifier
+     * @throws SecretStorePassphraseMismatchException if the passphrase does not
+     *   match the store
+     */
+    internal fun listMetadata(): List<CredentialMetadata> {
+        requireOpen()
+        if (!Files.exists(file) || Files.size(file) == 0L) return emptyList()
+        val fileBytes = readStoreFile()
+        validatePassphrase(fileBytes)
+        val hdr = readHeader(fileBytes)
+        // The codec reads the body in the framing of the version the header
+        // declares, and each entry already carries the kind it holds: the
+        // sealed bytes are never opened here.
+        return StoreCodec.of(hdr.version).read(fileBytes).values
+            .map { entry ->
+                CredentialMetadata(
+                    id = entry.id.value,
+                    kind = CredentialKinds.nameOf(entry.kindId) ?: "Unknown",
+                    scope = CredentialScope.GLOBAL.name,
+                    state = "present",
+                )
+            }
+            .sortedBy { it.id }
+    }
+
+    /**
      * Removes a credential.
      * @param id The credential ID to remove
      * @throws SecretStorePassphraseMismatchException if the passphrase does not

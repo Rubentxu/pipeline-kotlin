@@ -286,6 +286,25 @@ sealed interface BodyContextProjection {
     data object CredentialLease : BodyContextProjection
 
     /**
+     * Runs the body with tool requirements activated around it (`withTools`).
+     *
+     * The requirements arrive as decoded input; the activation itself is
+     * acquired when the body starts, because only then is a machine there
+     * to answer for what is installed on it.
+     */
+    data object ToolActivation : BodyContextProjection
+
+    /**
+     * Runs the body with a reusable environment activated around it.
+     *
+     * The reference arrives as decoded input; the definition it names is
+     * resolved and the tools and credentials it declares are acquired when
+     * the body starts, because only then is a machine there to answer for
+     * what is installed and stored on it.
+     */
+    data object EnvironmentActivation : BodyContextProjection
+
+    /**
      * The [ContextKind] a descriptor MUST declare to host this projection, or
      * `null` when the dimension has no corresponding declared context kind.
      * [Timestamps] has none: the existing [ContextKind] family enumerates
@@ -299,6 +318,8 @@ sealed interface BodyContextProjection {
             is Environment -> ContextKind.ENVIRONMENT
             is CredentialLease -> ContextKind.CREDENTIALS
             is Deadline -> ContextKind.CANCELLATION
+            is ToolActivation -> ContextKind.TOOLS
+            is EnvironmentActivation -> ContextKind.ENVIRONMENT_ACTIVATION
             is Timestamps -> null
         }
 }

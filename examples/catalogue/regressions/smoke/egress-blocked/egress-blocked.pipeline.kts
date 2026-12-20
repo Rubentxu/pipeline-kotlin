@@ -1,19 +1,4 @@
 // Caso negativo (seguridad): el aislamiento de red del container bloquea
-// cualquier intento de egress. Un escenario que intente curl a Internet debe
-// fallar rapido por timeout/refused, NO por timeout largo.
-//
-// Oraculo externo:
-//   1) exit != 0 (curl no puede conectar)
-//   2) elapsed < 30s (timeout rapido, no llega al timeout de 600s del ejecutor)
-//   3) stderr contiene "Network is unreachable" / "Connection refused" / "Could not resolve"
-//   4) NO hay side effect fuera del workspace (sin write a /state, sin daemon)
-//
-// Si el escenario PASARA con exit=0, eso seria un DEFECTO DE SEGURIDAD: el
-// container tiene red cuando no deberia. El certifier lo marcaria FAIL.
-//
-// Tambien valida el negativo de socket: el harness monta solo el engine del
-// usuario; un intento de hablar al socket del engine desde el container debe
-// fallar. Aqui solo validamos el lado de red.
 pipeline {
     stages {
         stage("no-egress") {

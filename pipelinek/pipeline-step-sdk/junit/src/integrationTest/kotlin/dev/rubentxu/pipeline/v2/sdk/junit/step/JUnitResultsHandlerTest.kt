@@ -32,9 +32,7 @@ class JUnitResultsHandlerTest {
         return checkNotNull(result) { "handler unexpectedly suspended" }.getOrThrow()
     }
 
-    @Test
-    fun `the real handler applies failure policy to a report read from the workspace`() {
-        Files.writeString(workspace.resolve("report.xml"), "<testsuite><testcase><failure/></testcase></testsuite>")
+    private fun handlerContext(): StepHandlerContext {
         val location = ExecutionLocation(WorkspaceLease.Managed(workspace), workspace)
         val capabilities = object : StepCapabilityAccess {
             override fun available() = setOf(EXECUTION_LOCATION_CAPABILITY)
@@ -43,7 +41,13 @@ class JUnitResultsHandlerTest {
                 return type.java.cast(location)
             }
         }
-        val context = StepHandlerContext(RunId("run-1"), 0, capabilities)
+        return StepHandlerContext(RunId("run-1"), 0, capabilities)
+    }
+
+    @Test
+    fun `the real handler applies failure policy to a report read from the workspace`() {
+        Files.writeString(workspace.resolve("report.xml"), "<testsuite><testcase><failure/></testcase></testsuite>")
+        val context = handlerContext()
         val handler = JUnitResultsStepDefinition().handler
         val strict = runHandler { handler.execute(JUnitResultsInput("report.xml", ".", true), context) }
         val informational = runHandler { handler.execute(JUnitResultsInput("report.xml", ".", false), context) }
@@ -55,5 +59,25 @@ class JUnitResultsHandlerTest {
         val unknown = runHandler { handler.execute(JUnitResultsInput("report.xml", ".", true), context) }
         assertTrue(unknown.outcome is StepOutcome.Failure)
         assertTrue((unknown.outcome as StepOutcome.Failure).failure.message.contains("unknown"))
+    }
+
+    @Test
+    fun `a report the parser refuses is a failure the failure policy cannot turn into a success`() {
+        // A report nested deeper than the parser reads is refused, and the
+        // refusal is a report the step never finished reading. The failure
+        // policy decides what a REPORTED failure means; it must not turn a
+        // report that was never read into a run without failures.
+        val deep = buildString {
+            repeat(200) { append("<testsuite>") }
+            repeat(200) { append("</testsuite>") }
+        }
+        Files.writeString(workspace.resolve("deep.xml"), deep)
+        val handler = JUnitResultsStepDefinition().handler
+        val context = handlerContext()
+        val strict = runHandler { handler.execute(JUnitResultsInput("deep.xml", ".", true), context) }
+        val informational = runHandler { handler.execute(JUnitResultsInput("deep.xml", ".", false), context) }
+        assertTrue(strict.outcome is StepOutcome.Failure)
+        assertTrue(informational.outcome is StepOutcome.Failure)
+        assertTrue((informational.outcome as StepOutcome.Failure).failure.message.contains("nests deeper than"))
     }
 }

@@ -491,6 +491,10 @@ dependencies {
     // The runtime classpath is unchanged: the `implementation(project(":pipeline-step-sdk:junit"))`
     // line above is the PRODUCT's `junit.results` OFFICIAL_PLUGIN, not a test dependency.
     testImplementation(libs.junit.jupiter)
+    // The tooling implementation, so the integration lane can compose the
+    // catalogue-driven provider the way the product composes it. Test-only:
+    // the product reaches it through the runtime module.
+    testImplementation(project(":pipeline-tooling"))
     testRuntimeOnly(libs.junit.platform.launcher)
     // The official in-memory metric reader, and nothing else from that jar.
     //

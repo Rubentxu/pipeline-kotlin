@@ -132,6 +132,15 @@ object Sha256 {
         value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
 
     /**
+     * Lowercase hex of the bytes [digest] accumulated so far.
+     *
+     * The bytes the digest saw are never re-read: a caller that fed a stream while
+     * writing it finishes the identity of the written bytes with this spelling — the
+     * same one [ofBytes] and [ofFile] produce for the same content.
+     */
+    fun finish(digest: MessageDigest): String = hex(digest.digest())
+
+    /**
      * A stable digest of a directory's regular files, in path order, with generated metadata
      * excluded by EXACT file name.
      * The framing is explicit and unambiguous: each contributing file contributes

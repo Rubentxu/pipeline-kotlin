@@ -446,6 +446,37 @@ internal sealed interface BodyExecutionProjection {
         val bindings: List<CredentialBindingSpec>,
     ) : BodyExecutionProjection
 
+    /**
+     * The body runs under a tool activation (acquire -> environment overlay
+     * -> always release). Like a credential lease it is not a
+     * `BlockShellScope`: the values it projects exist only AFTER the
+     * acquisition effect, so the payload is decoded here, in the pure
+     * projector, and the acquisition runs as a preamble before any child.
+     * Carries the requirements exactly as declared; nothing in the payload
+     * names a location.
+     */
+    data class ToolActivation(
+        val requirements: List<dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement>,
+    ) : BodyExecutionProjection
+
+    /**
+     * The body runs under a reusable environment activation (resolve ->
+     * acquire tools -> compose -> lease credentials -> always release in
+     * reverse). Like a credential lease it is not a `BlockShellScope`: the
+     * values it projects exist only after the acquisition effects, so the
+     * payload is decoded here, in the pure projector.
+     *
+     * Carries the reference exactly as declared — a name and its pins, never
+     * a definition and never a value. The definition the first entry resolves
+     * is journaled by its pinned identity before the body runs, and a later
+     * entry resolves that identity, so the journal holds the effective
+     * identity a resume continues under instead of a copy that could drift
+     * from the catalogue it came from.
+     */
+    data class EnvironmentActivation(
+        val reference: dev.rubentxu.pipeline.v2.domain.environment.EnvironmentReference,
+    ) : BodyExecutionProjection
+
     /** Decoded input is invalid: a typed SCHEMA rejection, never a fallback. */
     data class InvalidInput(val detail: String) : BodyExecutionProjection
 
@@ -592,6 +623,8 @@ internal fun BlockStepNode.projectScopedBody(
     is BodyContextProjection.Timestamps -> BodyExecutionProjection.Scope(BlockShellScope.TimestampsScope)
     is BodyContextProjection.Deadline -> decodeDeadline()
     is BodyContextProjection.CredentialLease -> decodeCredentialBindings()
+    is BodyContextProjection.ToolActivation -> decodeToolRequirements()
+    is BodyContextProjection.EnvironmentActivation -> decodeEnvironmentReference()
 }
 
 /**
@@ -640,6 +673,76 @@ internal fun BlockStepNode.decodeDeadline(): BodyExecutionProjection {
 // The credential bindings are decoded HERE, in the pure projection,
 // so an invalid payload is a typed schema rejection before the acquisition effect runs and
 // before any child is dispatched. There is no second decode on the execution path.
+/**
+ * Decodes the requirements a `withTools` payload declares.
+ *
+ * The payload is the declaration only — a name, a version and an optional
+ * digest pin per tool. Anything else (a path, an empty list, a blank
+ * segment) is a typed [BodyExecutionProjection.InvalidInput] before any
+ * acquisition runs, so a malformed scope never reaches a provider.
+ */
+internal fun BlockStepNode.decodeToolRequirements(): BodyExecutionProjection {
+    val payload = Json.parseToJsonElement(this.payload.encoded).jsonObject
+    val tools = payload["tools"]?.jsonArray
+        ?: return BodyExecutionProjection.InvalidInput("withTools requires a tools array")
+    if (tools.isEmpty()) {
+        return BodyExecutionProjection.InvalidInput("withTools requires at least one tool requirement")
+    }
+    val requirements = mutableListOf<dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement>()
+    for (entry in tools) {
+        val tool = entry.jsonObjectOrNull()
+            ?: return BodyExecutionProjection.InvalidInput("withTools requirement must be an object")
+        val name = tool["name"]?.jsonPrimitive?.contentOrNull
+            ?: return BodyExecutionProjection.InvalidInput("withTools requirement requires a name")
+        val version = tool["version"]?.jsonPrimitive?.contentOrNull
+            ?: return BodyExecutionProjection.InvalidInput("withTools requirement '$name' requires a version")
+        val digest = tool["digest"]?.jsonPrimitive?.contentOrNull
+        try {
+            requirements.add(
+                dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement(
+                    name = name,
+                    version = version,
+                    digest = digest?.let { dev.rubentxu.pipeline.v2.domain.Digest(it) },
+                ),
+            )
+        } catch (invalid: IllegalArgumentException) {
+            return BodyExecutionProjection.InvalidInput("withTools requirement invalid: ${invalid.message}")
+        }
+    }
+    return BodyExecutionProjection.ToolActivation(requirements)
+}
+
+private fun kotlinx.serialization.json.JsonElement.jsonObjectOrNull():
+    kotlinx.serialization.json.JsonObject? =
+    this as? kotlinx.serialization.json.JsonObject
+
+/**
+ * Decodes the reference a `withEnvironment` payload declares.
+ *
+ * The payload is the identity only — a name, an optional revision and an
+ * optional lock. Anything else (a missing or blank name, a path segment with
+ * a separator) is a typed [BodyExecutionProjection.InvalidInput] before any
+ * resolution runs, so a malformed scope never reaches a provider.
+ */
+internal fun BlockStepNode.decodeEnvironmentReference(): BodyExecutionProjection {
+    val payload = Json.parseToJsonElement(this.payload.encoded).jsonObject
+    val name = payload["name"]?.jsonPrimitive?.contentOrNull
+        ?: return BodyExecutionProjection.InvalidInput("withEnvironment requires a name")
+    val revision = payload["revision"]?.jsonPrimitive?.contentOrNull
+    val lock = payload["lock"]?.jsonPrimitive?.contentOrNull
+    return try {
+        BodyExecutionProjection.EnvironmentActivation(
+            dev.rubentxu.pipeline.v2.domain.environment.EnvironmentReference(
+                name = name,
+                revision = revision,
+                lock = lock?.let { dev.rubentxu.pipeline.v2.domain.Digest(it) },
+            ),
+        )
+    } catch (invalid: IllegalArgumentException) {
+        BodyExecutionProjection.InvalidInput("withEnvironment reference invalid: ${invalid.message}")
+    }
+}
+
 internal fun BlockStepNode.decodeCredentialBindings(): BodyExecutionProjection =
     try {
         BodyExecutionProjection.CredentialLease(CredentialBindingsPayload.decode(payload.encoded))

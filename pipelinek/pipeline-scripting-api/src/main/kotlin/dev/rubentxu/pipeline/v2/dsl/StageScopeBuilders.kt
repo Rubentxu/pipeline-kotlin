@@ -252,6 +252,32 @@ open class StageScopeCore(
     internal var openingBlock: String? = null
 
     /**
+     * The read of the delivered values of the run, as the stage was handed it.
+     *
+     * The stage does not resolve a value by itself: the reader is the one the pipeline
+     * built over its own declaration and the map the run was given, so the stage and the
+     * pipeline cannot answer differently about one parameter. A stage built without a
+     * pipeline behind it carries the empty reader, and a read through it names the
+     * parameter it could not find.
+     */
+    internal var parameterReader: ParameterReader = ParameterReader.EMPTY
+
+    /**
+     * The typed value of the parameter [name], read while the plan is built.
+     *
+     * It answers the same value [PipelineScope.paramValue] answers, and it is the spelling
+     * a stage body uses to decide which steps it declares or which text it hands a step.
+     * The value is read while the plan is built, so it travels inside the plan and it is
+     * not read again when the step runs.
+     *
+     * @param name the name of the parameter, as the declaration spells it
+     * @throws IllegalArgumentException when [name] is not declared, when its effective value
+     *   does not fit the declared type, or when the declaration names a type this product
+     *   does not know
+     */
+    fun paramValue(name: String): ParameterValue = parameterReader.value(name)
+
+    /**
      * The scope a block of steps opens, with the NAME of the block.
      *
      * The scope carries the name, and with it the fact that the block has no
@@ -272,12 +298,14 @@ open class StageScopeCore(
             it.carrierRegistry = carrierRegistry
             it.inheritedEnvironment = visibleEnvironment()
             it.openingBlock = blockName
+            it.parameterReader = parameterReader
         }
 
     protected fun nestedScope(): StageScope =
         StageScope(stageName, runtimeConfig).also {
             it.carrierRegistry = carrierRegistry
             it.inheritedEnvironment = visibleEnvironment()
+            it.parameterReader = parameterReader
         }
 
     fun echo(text: String) {
@@ -473,12 +501,20 @@ open class StageScopeCore(
     /**
      * The value of the environment variable named [name].
      *
-     * The value is the one the STAGE declares, when the stage declares one: a
-     * stage that writes `environment { env("TARGET", "staging") }` reads
-     * "staging" here, in the stage and in the blocks the stage opens. A stage
-     * that declares nothing of its own reads the variables the PIPELINE
-     * declares, and what neither of them declares reads the environment of the
-     * PROCESS that builds the plan, through the runtime configuration port.
+     * The layers are read in this order, and the first that has an answer wins:
+     *
+     *  1. the value the STAGE declares, or the PIPELINE declares when the stage declares none
+     *     —`environment { env("TARGET", "staging") }`—;
+     *  2. the effective value of the parameter [name] the pipeline DECLARED with
+     *     `parameters { }` — the delivered value or the default of the declaration — the same
+     *     value the export writes into the environment of the steps;
+     *  3. the environment of the PROCESS that builds the plan, through the runtime
+     *     configuration port.
+     *
+     * A declared parameter wins over a variable of the process with the same name, so the body
+     * and a `sh` step see the same value unless a scope of the script overrides it; a scope
+     * that overrides it changes this view and the environment of the steps without rewriting
+     * [paramValue], which still answers the typed parameter.
      *
      * The read happens WHILE THE PLAN IS BUILT, so the value travels inside the
      * plan and a replay reproduces it. It is not read again when the step runs,
@@ -486,19 +522,21 @@ open class StageScopeCore(
      *
      * A variable that is not defined answers null and not an empty text: "not
      * declared" and "declared as empty" are two different statements, and only
-     * the second one is a value.
+     * the second one is a value. An absent parameter answers null.
      *
      * What it cannot answer is the material of a credential. A credential reaches
      * the step through the environment of the child process, and the environment
      * of this process never holds it.
      *
-     * The declaration is read as the script runs, so the `environment { }` block
-     * has to be written BEFORE the step that reads the variable.
+     * The declaration is read as the script runs, so the `environment { }` block and the
+     * `parameters { }` block have to be written BEFORE the step that reads the variable.
      *
      * @param name the name of the variable, as the operating system spells it
      */
     fun env(name: String): String? =
-        visibleEnvironment().values[name] ?: runtimeConfig.env(name)
+        visibleEnvironment().values[name]
+            ?: parameterReader.environmentValue(name)
+            ?: runtimeConfig.env(name)
 
     /**
      * The variables the STAGE declares.
@@ -873,6 +911,73 @@ open class StageScopeTopSteps(
 
     fun withEnv(overrides: Map<String, String>, block: StepBodyScope.() -> Unit) {
         withEnv(overrides.map { "${it.key}=${it.value}" }, block)
+    }
+
+    /**
+     * A `withTools` block: the steps it wraps run with the tools it declares
+     * activated around them.
+     *
+     * The block declares requirements — a name and a version per tool — and
+     * nothing else: no path travels into the plan, because where a release
+     * is installed is a fact of the machine that runs the body, answered
+     * when the body starts. A requirement no local installation satisfies
+     * refuses the block by name before any step of it runs.
+     *
+     * A read inside the block does not see the activation: `env("JAVA_HOME")`
+     * answers what the plan declares, and the tool's own variables reach
+     * the children through their process environment, never through the
+     * plan. The block therefore changes nothing in the scope it opens,
+     * unlike `withEnv`, whose declaration the plan can read because the
+     * author wrote the values.
+     *
+     * @param requirements the tools the block declares, by name and version.
+     * @param block the steps that run with them activated.
+     */
+    fun withTools(
+        requirements: List<dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement>,
+        block: StepBodyScope.() -> Unit,
+    ) {
+        val inner = blockScope("withTools")
+        inner.block()
+        sequence.declare(StepSpec.WithTools(requirements = requirements, steps = inner.steps()))
+    }
+
+    fun withTools(
+        vararg requirements: dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement,
+        block: StepBodyScope.() -> Unit,
+    ) {
+        withTools(requirements.toList(), block)
+    }
+
+    /**
+     * A `withEnvironment` block: the steps it wraps run with one reusable
+     * environment activated around them.
+     *
+     * The block declares a reference — a name, and the revision and lock
+     * that pin the definition it asks for — and nothing else. Which tools
+     * it activates, which plain variables it publishes and which credential
+     * references it binds are answered when the body starts, by resolving
+     * the reference against the environments the machine publishes; a
+     * reference whose pins no longer match refuses the block by name before
+     * any step of it runs.
+     *
+     * A read inside the block does not see the activation, exactly as with
+     * `withTools`: what the definition declares reaches the children through
+     * their process environment when the body runs, never through the plan
+     * the author read while compiling. Secrets are never among the answers
+     * a read can give, because the block declares references and the lease
+     * is taken when the body starts.
+     *
+     * @param reference the environment, by name and its pinned revision and lock.
+     * @param block the steps that run with the environment activated.
+     */
+    fun withEnvironment(
+        reference: dev.rubentxu.pipeline.v2.domain.environment.EnvironmentReference,
+        block: StepBodyScope.() -> Unit,
+    ) {
+        val inner = blockScope("withEnvironment")
+        inner.block()
+        sequence.declare(StepSpec.WithEnvironment(reference = reference, steps = inner.steps()))
     }
 
     /**

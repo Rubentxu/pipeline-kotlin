@@ -9,6 +9,45 @@ plugins {
     // they were.
     kotlin("plugin.serialization")
     `maven-publish`
+    // Selective mutation (the rules of the configuration of a run). Run
+    // explicitly::pipeline-runtime-api:pitest
+    id("info.solidsoft.pitest")
+}
+
+pitest {
+    junit5PluginVersion = "1.2.1"
+    // The verifier of an incremental retained read is the seam of this module: it is
+    // the one place that decides whether the bytes handed out are the bytes that were
+    // digested, and whether the handle behind them is released when the read
+    // succeeds, fails, or is abandoned before its end. A lane that mutated it would
+    // leave every read-back of a capture and of a stash unmeasured, and the digest
+    // the ports promise would be a promise without a witness.
+    //
+    // It is the ONLY seam named here, and not the stores around it, because the
+    // stores decide WHICH refusal answers a request and the verifier decides WHETHER
+    // the bytes that answer it are the bytes that were digested. The first is held
+    // by the laws of the retained store, over real trees of files; the second is
+    // held by no other row, and a mutation of it is invisible to them.
+    //
+    // TWO mutants of this seam SURVIVE, and they are recorded here instead of being
+    // killed: the two boundaries of the guard that a read of no bytes takes. A read
+    // of no bytes asks the source for no bytes and digests no bytes and counts no
+    // bytes, and a source that honours the contract of a stream answers no bytes to
+    // a request of no bytes, so the two branches of the guard agree and nothing the
+    // rows can observe tells them apart.
+    //
+    // They are NOT excluded from the seam: a number that hides its survivors is a
+    // number that cannot be read.
+    targetClasses = listOf(
+        "dev.rubentxu.pipeline.v2.runtime.capture.VerifiedRetainedInputStream*",
+    )
+    targetTests = listOf(
+        "dev.rubentxu.pipeline.v2.runtime.capture.VerifiedRetainedInputStreamTest",
+    )
+    threads = System.getenv("PIT_THREADS")?.toInt() ?: 4
+    timeoutConstInMillis = 10000
+    outputFormats = listOf("XML", "HTML")
+    mutators = listOf("DEFAULTS")
 }
 
 group = "dev.rubentxu.pipeline.v2"

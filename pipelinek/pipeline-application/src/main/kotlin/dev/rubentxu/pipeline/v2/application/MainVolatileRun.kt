@@ -119,12 +119,17 @@ private fun runVolatilePipelineOwned(
         definitionId = definition.definitionId,
     )
     val runId: String = identity.runId
+    // The PARAMETERS the run was given, read ONCE and BEFORE the compilation: the script builds
+    // its plan from these values while it is evaluated, and this same map is what the run
+    // validates against the declaration the compilation produces.
+    val deliveredParameters = RunParameters.delivered(config)
     val compilation = compileScriptForRun(
         eventStore = eventStore,
         runId = runId,
         scriptPath = scriptPath,
         pluginJars = config.pluginJars,
         telemetry = telemetry,
+        deliveredParameters = deliveredParameters,
     )
 
     val clock: dev.rubentxu.pipeline.v2.domain.durable.Clock = SystemClock()
@@ -148,7 +153,7 @@ private fun runVolatilePipelineOwned(
     // The PARAMETERS of the run: checked against the declaration the compilation just
     // produced, and carried by the run so a step can read the effective value. The check
     // is HERE because this is the first moment the product knows what the script declares.
-    val runParameters = RunParameters.effective(config, compiledPipeline)
+    val runParameters = RunParameters.effective(deliveredParameters, compiledPipeline)
 
     // The seams of this run, in the ONE order every run uses. The order is written down in
     // the contract (composeRunSeams) and not here, so that this branch and the durable one

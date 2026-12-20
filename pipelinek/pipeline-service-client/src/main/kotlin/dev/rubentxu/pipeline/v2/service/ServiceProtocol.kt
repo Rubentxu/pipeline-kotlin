@@ -1,11 +1,17 @@
 package dev.rubentxu.pipeline.v2.service
 
+import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.domain.RunId
 import dev.rubentxu.pipeline.v2.events.identity.EventCursor
 import dev.rubentxu.pipeline.v2.service.CredentialProviderWire.putAnswer
 import dev.rubentxu.pipeline.v2.service.CredentialProviderWire.putClose
 import dev.rubentxu.pipeline.v2.service.CredentialProviderWire.putPoll
 import dev.rubentxu.pipeline.v2.service.CredentialProviderWire.putRegister
+import dev.rubentxu.pipeline.v2.service.ToolProviderWire.putAnswer as putToolAnswer
+import dev.rubentxu.pipeline.v2.service.ToolProviderWire.putClose as putToolClose
+import dev.rubentxu.pipeline.v2.service.ToolProviderWire.putPoll as putToolPoll
+import dev.rubentxu.pipeline.v2.service.ToolProviderWire.putRegister as putToolRegister
+import dev.rubentxu.pipeline.v2.service.ToolProviderWire.putRenew as putToolRenew
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -128,6 +134,26 @@ object ServiceProtocol {
     const val MAX_STASH_IMPORTS: Int = 64
 
     /**
+     * The most parameter names one `run.start` may declare sensitive.
+     *
+     * The bound is the stash imports' own: a list of names a start carries
+     * is work the service does before answering, and a list that never
+     * ends is not a declaration but a document. A request over it is
+     * malformed.
+     */
+    const val MAX_SENSITIVE_PARAMETERS: Int = 64
+
+    /**
+     * The longest name a sensitive-parameters declaration may carry.
+     *
+     * A name longer than this names no parameter this product declares,
+     * because a parameter name is bounded by the shape every other name
+     * of the wire obeys. A name over it is a malformed line, and never a
+     * name that silently protects nothing.
+     */
+    const val MAX_SENSITIVE_PARAMETER_NAME_LENGTH: Int = 256
+
+    /**
      * The longest idempotency key a request may carry.
      *
      * The key is what makes a repeated request the SAME request, and it is
@@ -190,6 +216,16 @@ object ServiceProtocol {
     const val MAX_PROVIDER_POLL_WAIT_MILLIS: Long = 60_000L
 
     /**
+     * The longest renewal one `tool.provider.renew` may ask for, in milliseconds.
+     *
+     * A renewal extends the slice of an ask that is still being answered; a number bigger
+     * than this is not a renewal but a way to hold an ask open without answering it. The
+     * service also caps the slice by its own ask limit, which is smaller, and this bound is
+     * only what keeps the number a number — as with the wait of a poll.
+     */
+    const val MAX_PROVIDER_RENEW_MILLIS: Long = 60_000L
+
+    /**
      * The longest secret, in bytes, a credential provider may hand over in one answer.
      *
      * A credential is a token or a password, never a document: a value longer than this is
@@ -203,6 +239,21 @@ object ServiceProtocol {
      * [MAX_CREDENTIAL_VALUE_BYTES] bytes.
      */
     const val MAX_CREDENTIAL_VALUE_ENCODED_LENGTH: Int = (MAX_CREDENTIAL_VALUE_BYTES + 2) / 3 * 4
+
+    /**
+     * The longest path a tool descriptor may carry in one field.
+     *
+     * A root, a directory on `PATH` and an exported value are paths on the machine the run
+     * executes on. The bound is about the LINE: a longer text is not a path a run could use,
+     * and the descriptor travels inside the line limit.
+     */
+    const val MAX_TOOL_PATH_LENGTH: Int = 1024
+
+    /** The most directories one tool descriptor may put on `PATH`. */
+    const val MAX_TOOL_DIRECTORIES: Int = 64
+
+    /** The most variables one tool descriptor may export. */
+    const val MAX_TOOL_EXPORTS: Int = 64
 }
 
 /**
@@ -244,6 +295,85 @@ data class ServiceProviderReference(
     val provider: String,
     val keys: List<String>,
 )
+
+/**
+ * The local descriptor of one tool release, as a controller answers it.
+ *
+ * ## What it carries
+ *
+ * The release the descriptor is of —its [name], [version] and [digest]— and where that release
+ * is on the machine the run executes on: its installation [root], the [binDirectories] that go
+ * on `PATH` and the variables it [exports]. Every path is absolute: a relative one would mean
+ * a different place in every process that read it.
+ *
+ * ## What it never carries
+ *
+ * A secret or a detail of the backend that produced it. The descriptor is published to the
+ * run and ends up in the environment of its steps, so it is public by construction; a
+ * controller that needs to keep something back keeps it on its own side.
+ *
+ * @property name The name of the tool, with the same shape a requirement names.
+ * @property version The version of the release.
+ * @property digest The digest that identifies the content of the release.
+ * @property root The installation root of the release on this machine.
+ * @property binDirectories The directories of the release that go on `PATH`, in order.
+ * @property exports The variables the release exports, each value a path inside [root].
+ */
+data class ServiceToolDescriptor(
+    val name: String,
+    val version: String,
+    val digest: String,
+    val root: String,
+    val binDirectories: List<String>,
+    val exports: Map<String, String>,
+)
+
+/**
+ * Why a tool provider did not hand a release out, in the words a run may read.
+ *
+ * ## Why these words and nothing else
+ *
+ * Because each one names a different remedy and no other fact travels with a denial: not the
+ * backend that was asked, not the place it looked, not the reason it had beyond the case. A
+ * denial may carry the two facts a remedy needs —the version that is installed, or the digest
+ * the release actually carries— because those are facts about the release and not about the
+ * backend.
+ */
+sealed interface ServiceToolDenial {
+
+    /** The word the wire carries for this denial. */
+    val word: String
+
+    /** No release of the tool is held under the requested version. */
+    data object NotInstalled : ServiceToolDenial {
+        override val word: String = "not-installed"
+    }
+
+    /** A release is held, but it is a different version than the one requested. */
+    data class VersionMismatch(val installedVersion: String) : ServiceToolDenial {
+        override val word: String = "version-mismatch"
+    }
+
+    /** The held release carries a different digest than the one the requirement pins. */
+    data class DigestMismatch(val actualDigest: String) : ServiceToolDenial {
+        override val word: String = "digest-mismatch"
+    }
+
+    /** The held installation is there but its descriptor cannot be trusted as read. */
+    data object InvalidDescriptor : ServiceToolDenial {
+        override val word: String = "invalid-descriptor"
+    }
+
+    /**
+     * The provider could not answer for a reason of its own.
+     *
+     * [reason] is a fixed word of the failure —never a sentence— so that no detail of the
+     * backend travels to the run.
+     */
+    data class Unavailable(val reason: String) : ServiceToolDenial {
+        override val word: String = "unavailable"
+    }
+}
 
 /**
  * What a client decides about a question a run asked.
@@ -424,6 +554,38 @@ sealed interface ServiceRequest {
          * names, so a client that sent some can tell a service that ignored them.
          */
         val stashes: List<String> = emptyList(),
+        /**
+         * The tool provider session whose controller holds the releases of the run.
+         *
+         * `null` means the run's tools, if it asks for any, are the ones installed on this
+         * machine and resolved locally. A name means each tool the run asks for is requested,
+         * at the moment the run asks, from the controller that registered a session of that
+         * name under the SAME authorization, and answered with the descriptor of a release
+         * already installed on this machine. The name is never a lookup across authorizations
+         * and there is no fallback to the local installations.
+         *
+         * A service that does not advertise `tools.provider.v1` does not know the field; the
+         * answer echoes the name, so a client that sent one can tell a service that ignored it.
+         */
+        val toolProvider: String? = null,
+        /**
+         * The names of the parameters whose VALUES the service must not persist.
+         *
+         * The declaration is a list of NAMES and carries no value: a name is
+         * not a secret, and the value it protects never travels twice. A
+         * service that knows the field EXCLUDES those names from the snapshot
+         * of the parameters it writes for the child, so the value reaches the
+         * run through the channel that serves it at the moment of use —a
+         * credential, an environment the run is given— and never rests on a
+         * disk in clear. A service that does not know the field ignores it:
+         * the start is the start that always was, and a client that sent
+         * names can tell the two apart only by what the run later refuses.
+         *
+         * EMPTY means the request declares no name sensitive, which is the
+         * request that always was: the wire carries no key, and the snapshot
+         * is the snapshot of today, byte for byte.
+         */
+        val sensitiveParameters: List<String> = emptyList(),
     ) : ServiceRequest {
 
         /**
@@ -441,7 +603,8 @@ sealed interface ServiceRequest {
                 "idempotencyKey=$idempotencyKey, configuration=${configuration.size} entries, " +
                 "parameters=${parameters.size} values, " +
                 "configurationProvider=${configurationProvider?.provider}, " +
-                "credentialProvider=$credentialProvider, stashes=$stashes)"
+                "credentialProvider=$credentialProvider, stashes=$stashes, toolProvider=$toolProvider, " +
+                "sensitiveParameters=${sensitiveParameters.size} names)"
     }
 
     /**
@@ -574,6 +737,105 @@ sealed interface ServiceRequest {
 
     /** The request to CLOSE a credential provider session instead of letting its lease lapse. */
     data class CredentialClose(
+        override val schema: String,
+        val sessionId: String,
+    ) : ServiceRequest
+
+    /**
+     * The request to REGISTER a tool provider session.
+     *
+     * ## What a tool provider is
+     *
+     * The controller that holds the releases of the runs it starts. The [provider] name is
+     * the one a later `run.start` names; the session is a lease the controller holds by polling,
+     * exactly as for a credential provider, because the service never opens a connection to the
+     * controller.
+     *
+     * ## What the session never holds
+     *
+     * An installation. The controller hands the descriptor of a release over when a run asks,
+     * and the release itself is already on the machine the run executes on: this protocol
+     * transports the descriptor, never the tool.
+     */
+    data class ToolRegister(
+        override val schema: String,
+        val provider: String,
+    ) : ServiceRequest
+
+    /**
+     * The request to POLL a tool provider session: "has a run asked for a tool, or released one?".
+     *
+     * The service holds the request for at most [waitMillis] —bounded by its own limit— and
+     * answers either with the next acquisition a run is waiting for or with the release of one
+     * it held, or with an idle answer. The poll renews the lease of the session.
+     */
+    data class ToolPoll(
+        override val schema: String,
+        val sessionId: String,
+        val waitMillis: Long,
+    ) : ServiceRequest
+
+    /**
+     * The request to ANSWER what a poll asked: to hand a release over or to deny it.
+     *
+     * ## The shape
+     *
+     * [granted] is the decision, written on the wire as `grant` or `deny` and nothing else. A
+     * grant carries the [revision] of the definition the [descriptor] comes from and the
+     * descriptor itself; a denial carries a [denial] in the words of [ServiceToolDenial] and
+     * nothing else. The request that was answered is named by [requestId] and is answered once.
+     *
+     * ## What it never does
+     *
+     * It never renders the [descriptor]: [toString] shows the identity of the answer and its
+     * decision.
+     */
+    data class ToolAnswer(
+        override val schema: String,
+        val sessionId: String,
+        val requestId: String,
+        val granted: Boolean,
+        val revision: String?,
+        val descriptor: ServiceToolDescriptor?,
+        val denial: ServiceToolDenial?,
+    ) : ServiceRequest {
+
+        /** The request WITHOUT its descriptor: a diagnostic is not where an installation belongs. */
+        override fun toString(): String =
+            "ToolAnswer(schema=$schema, sessionId=$sessionId, requestId=$requestId, " +
+                "decision=${if (granted) "grant" else "deny"}, revision=$revision, " +
+                "descriptor=${descriptor?.let { "${it.name} ${it.version}" }})"
+    }
+
+    /**
+     * The request to RENEW the budget of an acquisition a poll asked for.
+     *
+     * ## What a renewal is
+     *
+     * The provider that is still working —installing, typically— asks for more of the slice
+     * before it runs out. [extendMillis] is the slice it asks for; zero asks for the slice the
+     * service grants by default, and the service caps any ask to its own slice and to the
+     * bound of the whole acquisition in any case.
+     *
+     * ## What it never does
+     *
+     * It never answers the ask: a renewal is not a grant and not a denial, and the request it
+     * names still has to be answered once, by the session it was handed to. It never revives
+     * an ask that already expired or was already answered.
+     *
+     * A service that does not serve this operation refuses it by name, so a client that needs
+     * the time for a long installation learns that the budget has no support here instead of
+     * discovering it when its answer arrives after a silent deadline.
+     */
+    data class ToolRenew(
+        override val schema: String,
+        val sessionId: String,
+        val requestId: String,
+        val extendMillis: Long,
+    ) : ServiceRequest
+
+    /** The request to CLOSE a tool provider session instead of letting its lease lapse. */
+    data class ToolClose(
         override val schema: String,
         val sessionId: String,
     ) : ServiceRequest
@@ -1284,6 +1546,33 @@ sealed interface ServiceRefusal {
     }
 
     /**
+     * A request about a tool provider session was refused.
+     *
+     * ## What it says
+     *
+     * Which rule the request broke —the name is not legal or is taken, the session is unknown or
+     * has lapsed, the request was answered already or belongs to another session, the descriptor
+     * does not hold its shape— in the [reason], and the same fact in prose in the [detail]. The
+     * [detail] never carries a value of a descriptor.
+     *
+     * ## Why it is NOT [CredentialProviderRefused]
+     *
+     * Because the client's action is different: a tool provider holds releases and a credential
+     * provider holds secrets, and a client that read one refusal as the other would repair the
+     * wrong session. A run start that is refused because its tool provider is not there is
+     * refused with this same word, since the session is what was asked for and is not there;
+     * and a service that was not composed to serve tool sessions refuses every operation of
+     * this family with it, by name, instead of pretending to know them.
+     */
+    data class ToolProviderRefused(val reason: String, val detail: String) : ServiceRefusal {
+        override val kind: String = "tool-provider-refused"
+        override val payload: JsonObject = buildJsonObject {
+            put("reason", JsonPrimitive(reason))
+            put("detail", JsonPrimitive(detail))
+        }
+    }
+
+    /**
      * The authorization is one this service knows, and its scope does not
      * cover CANCELLING a run.
      *
@@ -1533,69 +1822,24 @@ object ServiceCodec {
      * The shape [contract] travels as: an ARRAY of objects, one per parameter, in the order the
      * contract declares them.
      *
-     * Each object carries the parameter's `name` and `type`; its `defaultValue` only when it
-     * declares one, and its `choices` only when it has any. A parameter without a default is
-     * one a caller has to satisfy, so an absent `defaultValue` is a fact and not an omission.
-     *
-     * It is the shape `run.start` sends the contract in and the shape `describe.parameters`
-     * answers it in, so a client that hands back the contract it was described starts the run
-     * under the very declaration the service judged.
+     * The shape, its adapter for the first version of the wire and the digest of the
+     * declaration live in [ParameterContractCodec], because they are one topic: how a
+     * declaration travels. This object owns the shape of the LINE, and the declaration is what
+     * the line carries.
      */
-    fun encodeParameterContract(contract: List<dev.rubentxu.pipeline.v2.domain.ParameterSpec>): JsonArray =
-        JsonArray(contract.map { spec ->
-            buildJsonObject {
-                put("name", JsonPrimitive(spec.name))
-                put("type", JsonPrimitive(spec.type))
-                spec.defaultValue?.let { put("defaultValue", JsonPrimitive(it)) }
-                if (spec.choices.isNotEmpty()) {
-                    put("choices", JsonArray(spec.choices.map { JsonPrimitive(it) }))
-                }
-            }
-        })
+    fun encodeParameterContract(contract: List<ParameterSpec>): JsonArray =
+        ParameterContractCodec.encode(contract)
 
     /**
      * The identity of [contract]: the SHA-256, in lowercase hexadecimal, of its declaration in
      * the order it declares it.
      *
-     * ## What is hashed
-     *
-     * The UTF-8 bytes of a text in which every field says where it ends, so two declarations
-     * that differ in anything —a name, a type, a default, a choice, the presence of a default,
-     * the order of the parameters— never share the text:
-     *
-     * ```
-     * <count>;  then, per parameter:  <field name> <field type> <default> <count of choices>; <field choice>...
-     * ```
-     *
-     * where `<field x>` is the length of `x` in UTF-8 bytes, a colon and `x`, and `<default>`
-     * is `-` when the parameter declares none and `<field default>` when it does. A length
-     * starts with a digit and the absence is a dash, so an absent default and an empty one are
-     * not the same text, and `["a,b"]` and `["a", "b"]` are not the same choices.
-     *
-     * The service names a described contract with this digest, and a client recomputes it to
-     * know that the contract it received is the one the digest names.
+     * The text that is hashed, its injectivity and the compatibility of the digest with the
+     * first version of the wire are documented where the encoding lives:
+     * `ParameterContractCodec.digest`.
      */
-    fun parameterContractDigest(contract: List<dev.rubentxu.pipeline.v2.domain.ParameterSpec>): String {
-        val text = StringBuilder()
-        fun field(value: String) {
-            text.append(value.toByteArray(Charsets.UTF_8).size).append(':').append(value)
-        }
-        text.append(contract.size).append(';')
-        for (spec in contract) {
-            field(spec.name)
-            field(spec.type)
-            val defaultValue = spec.defaultValue
-            if (defaultValue == null) text.append('-') else field(defaultValue)
-            text.append(spec.choices.size).append(';')
-            spec.choices.forEach { field(it) }
-        }
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(text.toString().toByteArray(Charsets.UTF_8))
-        // The hex is written with the ROOT locale and not with the default one: the digest
-        // travels in the protocol, and a locale whose digits are not ASCII would write a
-        // digest that no other machine computes.
-        return digest.joinToString("") { String.format(java.util.Locale.ROOT, "%02x", it) }
-    }
+    fun parameterContractDigest(contract: List<ParameterSpec>): String =
+        ParameterContractCodec.digest(contract)
 
     /**
      * The line a record travels as.
@@ -1681,7 +1925,11 @@ object ServiceCodec {
      * The authorization travels with the request and not in a second line:
      * one question per connection is the wire's rule, and a handshake before
      * the question would make every client two round trips for one fact.
+     *
+     * The dispatch has one branch per request of the contract, so its count is the size
+     * of the contract and not a tangle to undo.
      */
+    @Suppress("CyclomaticComplexMethod")
     fun encode(request: ServiceRequest, credential: String?): String {
         val document = buildJsonObject {
             put("schema", JsonPrimitive(request.schema))
@@ -1733,6 +1981,11 @@ object ServiceCodec {
                 is ServiceRequest.CredentialPoll -> putPoll(request)
                 is ServiceRequest.CredentialAnswer -> putAnswer(request)
                 is ServiceRequest.CredentialClose -> putClose(request)
+                is ServiceRequest.ToolRegister -> putToolRegister(request)
+                is ServiceRequest.ToolPoll -> putToolPoll(request)
+                is ServiceRequest.ToolAnswer -> putToolAnswer(request)
+                is ServiceRequest.ToolRenew -> putToolRenew(request)
+                is ServiceRequest.ToolClose -> putToolClose(request)
             }
         }
         return Json.encodeToString(JsonObject.serializer(), document)
@@ -1887,7 +2140,14 @@ private fun decodeStartRun(request: JsonObject, schema: String, credential: Stri
         CredentialProviderWire.Named.Malformed -> return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
         is CredentialProviderWire.Named.Present -> named.name
     }
+    val toolProvider = when (val named = ToolProviderWire.startProvider(request)) {
+        ToolProviderWire.Named.Absent -> null
+        ToolProviderWire.Named.Malformed -> return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
+        is ToolProviderWire.Named.Present -> named.name
+    }
     val stashes = StashImportWire.decode(request)
+        ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
+    val sensitiveParameters = SensitiveParameterWire.decode(request)
         ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
     return ServiceDecoding.Decoded(
         ServiceRequest.StartRun(
@@ -1901,6 +2161,8 @@ private fun decodeStartRun(request: JsonObject, schema: String, credential: Stri
             configurationProvider = configurationProvider,
             credentialProvider = credentialProvider,
             stashes = stashes,
+            toolProvider = toolProvider,
+            sensitiveParameters = sensitiveParameters,
         ),
         credential,
     )
@@ -1963,8 +2225,12 @@ private fun JsonObjectBuilder.putStartRun(request: ServiceRequest.StartRun) {
         )
     }
     request.credentialProvider?.let { put("credentialProvider", JsonPrimitive(it)) }
+    request.toolProvider?.let { put("toolProvider", JsonPrimitive(it)) }
     if (request.stashes.isNotEmpty()) {
         put("stashes", JsonArray(request.stashes.map { JsonPrimitive(it) }))
+    }
+    if (request.sensitiveParameters.isNotEmpty()) {
+        put("sensitiveParameters", JsonArray(request.sensitiveParameters.map { JsonPrimitive(it) }))
     }
     if (request.parameterContract.isNotEmpty()) {
         put("parameterContract", ServiceCodec.encodeParameterContract(request.parameterContract))
@@ -2041,7 +2307,7 @@ private object ProviderWire {
                 ServiceDecoding.Decoded(ServiceRequest.RunConfigurationQuery(schema, runId), credential)
             }
         }
-        else -> CredentialProviderWire.decode(op, request, schema, credential)
+        else -> ToolProviderWire.decode(op, request, schema, credential)
     }
 
     /**
@@ -2197,15 +2463,48 @@ private object StashImportWire {
     }
 }
 
+/** The `sensitiveParameters` field of `run.start` as the line carries it. */
+private object SensitiveParameterWire {
+
+    /**
+     * The parameter names [request] declares sensitive, or null when it carries a shape the
+     * protocol does not admit: an ARRAY of non-empty texts, each no longer than
+     * [ServiceProtocol.MAX_SENSITIVE_PARAMETER_NAME_LENGTH], at most
+     * [ServiceProtocol.MAX_SENSITIVE_PARAMETERS] of them. An ABSENT field is the empty
+     * declaration, which is the request that always was. Whether a name is one the
+     * declaration knows, and whether the value it names was delivered, are the service's
+     * decision: this reader decides the SHAPE of the line and nothing else.
+     *
+     * ## Why a shape the protocol does not admit is malformed here and not refused later
+     *
+     * Because a declaration that cannot be read as names protects nothing, and a start
+     * that proceeds under it would persist in clear the very values the client came to
+     * protect. Refusing the line is the fail-closed answer: the client fixes the shape
+     * and repeats, and no value is written anywhere.
+     */
+    fun decode(request: JsonObject): List<String>? {
+        val element = request["sensitiveParameters"] ?: return emptyList()
+        val entries = element as? JsonArray ?: return null
+        if (entries.size > ServiceProtocol.MAX_SENSITIVE_PARAMETERS) return null
+        return entries.map { entry ->
+            val name = (entry as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+            if (name.isEmpty() || name.length > ServiceProtocol.MAX_SENSITIVE_PARAMETER_NAME_LENGTH) return null
+            name
+        }
+    }
+}
+
 /**
  * The declaration this line carries, or null when it carries a shape the protocol does not
  * admit.
  *
  * ## What the shape is
  *
- * An ARRAY of objects, each one a parameter: a name, a type, an optional default and an
- * optional set of choices. Every field is read as a TEXT, and a field that is not a text is
- * a shape the protocol does not admit.
+ * An ARRAY of objects, each one a parameter: a name, a type, an optional default, an optional
+ * set of choices, and the obligation and description this build adds. The reading is the
+ * ADAPTER [ParameterContractCodec.decodeParameterContract] documents: the first version of the wire is
+ * read as the declaration it names, and a field the shape does not name is a shape the
+ * protocol does not admit.
  *
  * ## What is NOT decided here
  *
@@ -2213,48 +2512,9 @@ private object StashImportWire {
  * the rules are the service's decision: it refuses them by name — `parameters-refused` —
  * and not here.
  */
-private fun JsonObject.parameterContract(): List<dev.rubentxu.pipeline.v2.domain.ParameterSpec>? {
+private fun JsonObject.parameterContract(): List<ParameterSpec>? {
     val element = this["parameterContract"] ?: return emptyList()
-    return decodeParameterContract(element)
-}
-
-/**
- * The declaration [element] is, read in the shape [ServiceCodec.encodeParameterContract]
- * writes, or null when it is not that shape.
- *
- * A name, a type or a choice that is BLANK is a shape the protocol does not admit, because no
- * parameter of the domain can carry it: it is answered with null here and not with the
- * exception the domain raises, since a line is a request or a refusal and never an exception.
- */
-internal fun decodeParameterContract(element: JsonElement): List<dev.rubentxu.pipeline.v2.domain.ParameterSpec>? {
-    val entries = element as? JsonArray ?: return null
-    val specs = mutableListOf<dev.rubentxu.pipeline.v2.domain.ParameterSpec>()
-    for (entry in entries) {
-        val spec = entry as? JsonObject ?: return null
-        val name = spec.text("name")?.takeIf { it.isNotBlank() } ?: return null
-        val type = spec.text("type")?.takeIf { it.isNotBlank() } ?: return null
-        val defaultValue = spec.text("defaultValue")
-        val choicesElement = spec["choices"]
-        val choices = if (choicesElement == null) {
-            emptyList()
-        } else {
-            val choiceEntries = choicesElement as? JsonArray ?: return null
-            val texts = mutableListOf<String>()
-            for (choice in choiceEntries) {
-                texts.add((choice as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null)
-            }
-            texts
-        }
-        specs.add(
-            dev.rubentxu.pipeline.v2.domain.ParameterSpec(
-                name = name,
-                type = type,
-                defaultValue = defaultValue,
-                choices = choices,
-            ),
-        )
-    }
-    return specs
+    return ParameterContractCodec.decodeParameterContract(element)
 }
 
 /**
@@ -2477,7 +2737,7 @@ private fun decodeRefusal(document: JsonObject): ServiceRefusal? {
         "answer-not-authorized", "input-answer-refused" ->
             decodeInputRefusal(kind, document)
 
-        "configuration-provider-refused", "credential-provider-refused" ->
+        "configuration-provider-refused", "credential-provider-refused", "tool-provider-refused" ->
             decodeProviderRefusal(kind, document)
 
         else -> decodeServiceRefusal(kind, document)
@@ -2499,6 +2759,10 @@ private fun decodeProviderRefusal(kind: String, document: JsonObject): ServiceRe
         document.str("detail") ?: return null,
     )
     "credential-provider-refused" -> ServiceRefusal.CredentialProviderRefused(
+        document.str("reason") ?: return null,
+        document.str("detail") ?: return null,
+    )
+    "tool-provider-refused" -> ServiceRefusal.ToolProviderRefused(
         document.str("reason") ?: return null,
         document.str("detail") ?: return null,
     )

@@ -1,6 +1,4 @@
 // dir restaura cwd tras error. El primer dir() falla (exit 1),
-// el segundo dir() debe partir del workspace raiz (no del subdirectorio
-// fallido) y verificarlo escribiendo pwd.
 pipeline {
     stages {
         stage("dir-restore") {

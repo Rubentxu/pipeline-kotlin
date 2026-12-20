@@ -125,6 +125,22 @@ interface StepBodyScopeOperations {
      */
     fun env(name: String): String?
 
+    /**
+     * READS the effective typed value of the parameter [name], while the plan is built.
+     *
+     * It answers the same value the stage and the pipeline answer: the value the run
+     * delivered for the declared parameter, or the default the declaration carries when the
+     * run delivered nothing, or [ParameterValue.Absent] when the declaration carries no
+     * default and nobody delivered it. The read happens while the plan is built, so the
+     * value travels inside the plan and it is not read again when a step runs.
+     *
+     * @param name the name of the parameter, as the declaration spells it
+     * @throws IllegalArgumentException when [name] is not declared, when its effective value
+     *   does not fit the declared type, or when the declaration names a type this product
+     *   does not know
+     */
+    fun paramValue(name: String): ParameterValue
+
     /** DECLARES the step that marks the body as unstable. */
     fun unstable(message: String)
 

@@ -60,11 +60,15 @@ object CoreArchiveArtifactsStep {
      * the step-result channel of the capture identity, so a consumer of the wire output
      * alone can name which captures a run took, not only how many. A payload decoded
      * from before the field existed answers with the empty list: absent ids state that
-     * the record names no captures, they never stand in for ones.
+     * the record names no captures, they never stand in for ones. [pendingCleanup] names
+     * the stashed previous visibles the committed batch could not remove, as the capture
+     * declared them: the captures stay valid either way, and an empty list means nothing
+     * stayed behind. No other store holds them.
      */
     data class ArchiveArtifactsOutput(
         val archivedCount: Int,
         val captureIds: List<String> = emptyList(),
+        val pendingCleanup: List<String> = emptyList(),
     ) : TypedStepOutput {
         override val outcome: StepOutcome get() = StepOutcome.Success
     }
@@ -92,6 +96,12 @@ object CoreArchiveArtifactsStep {
                                 "captureIds",
                                 JsonArray(value.captureIds.map { JsonPrimitive(it) }),
                             )
+                            if (value.pendingCleanup.isNotEmpty()) {
+                                put(
+                                    "pendingCleanup",
+                                    JsonArray(value.pendingCleanup.map { JsonPrimitive(it) }),
+                                )
+                            }
                         },
                     ),
                 )
@@ -128,6 +138,8 @@ object CoreArchiveArtifactsStep {
                 // A payload written before the field existed carries no capture identities;
                 // decoding it must not fail, and it must not invent identities either.
                 captureIds = (obj["captureIds"] as? JsonArray)?.map { it.jsonPrimitive.content }.orEmpty(),
+                // A payload written before the field existed carries no pending leftovers.
+                pendingCleanup = (obj["pendingCleanup"] as? JsonArray)?.map { it.jsonPrimitive.content }.orEmpty(),
             )
         }
     }
@@ -213,6 +225,9 @@ object CoreArchiveArtifactsStep {
                     ArchiveArtifactsOutput(
                         archivedCount = result.files.size,
                         captureIds = result.files.map { it.captureId.value },
+                        // The declared residue travels with the success instead of being
+                        // dropped: the captures resolve, and these paths still need reconciling.
+                        pendingCleanup = result.pendingCleanup.map { it.toString() },
                     )
                 }
                 is ArchiveArtifactsFailed -> ArchiveArtifactsFailureOutput(

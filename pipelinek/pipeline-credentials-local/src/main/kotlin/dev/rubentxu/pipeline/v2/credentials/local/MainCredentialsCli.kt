@@ -39,7 +39,9 @@ internal typealias StoreFactory = (Path, CharArray) -> LocalSecretStore
  * - `add [--kind <kind>] [--from-stdin] <id>` — stores a credential. Without
  *   `--from-stdin` the value is asked for at the terminal; with it, the value
  *   is read from standard input.
- * - `list` — lists all credential IDs with kind and scope (never values)
+ * - `list [--json]` — lists all credential IDs with kind and scope (never
+ *   values). With `--json` the same inventory is reported as one JSON
+ *   object, built from the store's metadata alone.
  * - `remove <id>` — removes a credential
  * - `rotate [--kind <kind>] [--from-stdin] <id>` — replaces a stored credential
  *   with a new value, read the same way `add` reads it.
@@ -312,9 +314,16 @@ object MainCredentialsCli {
     /**
      * `list` — what the store holds, redacted.
      *
-     * It owns NO argument: neither a positional one nor an option. A request
-     * that carries one is not a request of this verb, and it is refused naming
-     * the token before the store is looked at.
+     * It owns NO argument: neither a positional one, and the only option it
+     * owns is the one that chooses the FORM of the report. A request that
+     * carries any other token is not a request of this verb, and it is
+     * refused naming the token before the store is looked at.
+     *
+     * `--json` reports the same inventory as one JSON object, built from
+     * [LocalSecretStore.listMetadata] alone: the identifier, the kind, the
+     * scope and the state of each credential, and nothing else. The values
+     * are never opened on that path, so there is no value in the projection
+     * for a serializer to leak.
      */
     private fun list(
         args: List<String>,
@@ -324,20 +333,28 @@ object MainCredentialsCli {
         passphraseReader: () -> CharArray?,
         storeFactory: StoreFactory,
     ): CredentialsOutcome {
-        val foreign = args.firstOrNull()
-        if (foreign != null) {
-            err.println(CredentialsRefusal.of(CredentialsVerb.LIST, foreign))
-            return CredentialsOutcome.NOT_CARRIED_OUT
+        var json = false
+        for (token in args) {
+            if (token == CredentialsOption.JSON.flag && !json) {
+                json = true
+            } else {
+                err.println(CredentialsRefusal.of(CredentialsVerb.LIST, token))
+                return CredentialsOutcome.NOT_CARRIED_OUT
+            }
         }
         // Nothing to list means nothing to unlock: a store that is not there
         // does not need a key, and asking for one would be asking for the key
         // to a door that does not exist.
         if (!storeHoldsAnything(environment)) {
-            out.println("No credentials stored.")
+            out.println(if (json) """{"credentials":[]}""" else "No credentials stored.")
             return CredentialsOutcome.ANSWERED
         }
         return try {
             withStore(environment, passphraseReader, storeFactory) { store ->
+                if (json) {
+                    out.println(renderCredentialsJson(store.listMetadata()))
+                    return@withStore CredentialsOutcome.ANSWERED
+                }
                 val ids = store.list()
                 if (ids.isEmpty()) {
                     out.println("No credentials stored.")
@@ -371,6 +388,30 @@ object MainCredentialsCli {
             err.println("Error listing credentials: ${e.message}")
             CredentialsOutcome.NOT_CARRIED_OUT
         }
+    }
+
+    /**
+     * The inventory as one JSON object, built only from [CredentialMetadata].
+     *
+     * The projection carries no value, so rendering it cannot publish one:
+     * the fields written here are the identifier, the kind, the scope and
+     * the state, each escaped as a JSON string.
+     */
+    private fun renderCredentialsJson(metadata: List<CredentialMetadata>): String {
+        val entries = metadata.joinToString(",") { credential ->
+            buildString {
+                append("{\"id\":\"")
+                append(jsonEscape(credential.id))
+                append("\",\"kind\":\"")
+                append(jsonEscape(credential.kind))
+                append("\",\"scope\":\"")
+                append(jsonEscape(credential.scope))
+                append("\",\"state\":\"")
+                append(jsonEscape(credential.state))
+                append("\"}")
+            }
+        }
+        return """{"credentials":[$entries]}"""
     }
 
     private fun remove(
@@ -607,6 +648,24 @@ object MainCredentialsCli {
     private fun readCredential(kind: CredentialKind, fromStdin: Boolean, stdin: InputStream): Credential =
         if (fromStdin) StreamCredentialPrompts.read(kind, stdin)
         else CredentialPrompts.read(kind)
+}
+
+/** One string, escaped for the inside of a JSON string literal. */
+private fun jsonEscape(value: String): String = buildString {
+    for (char in value) {
+        when (char) {
+            '"' -> append("\\\"")
+            '\\' -> append("\\\\")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            else -> if (char.code < 0x20) {
+                append("\\u").append(char.code.toString(16).padStart(4, '0'))
+            } else {
+                append(char)
+            }
+        }
+    }
 }
 
 /**

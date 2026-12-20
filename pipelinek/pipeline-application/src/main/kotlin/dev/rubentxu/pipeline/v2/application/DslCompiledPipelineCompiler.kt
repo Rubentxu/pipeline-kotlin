@@ -118,6 +118,7 @@ object DslCompiledPipelineCompiler {
             id = definitionId,
             source = SourceDescriptor(sourcePath, Digest(sha256(sourceContent))),
             parameters = spec.parameters,
+            form = spec.form,
             stages = stages,
             // The variables the pipeline declares are the pipeline's own. The
             // stages carry them as their default, but the parts of the run that
@@ -325,49 +326,16 @@ object DslCompiledPipelineCompiler {
             // It used to be rewritten into a linear sequence of shell segments; now it
             // lowers through the SAME block machinery every other body family uses, and
             // its contract travels in the block payload.
-            is StepSpec.CatchError -> blockStepNode(
-                step = step,
-                parentToken = parentToken,
-                occurrence = occurrence,
-                scope = scope,
-            )
-            is StepSpec.WarnError -> blockStepNode(
-                step = step,
-                parentToken = parentToken,
-                occurrence = occurrence,
-                scope = scope,
-            )
-            is StepSpec.TimeoutBlock -> blockStepNode(
-                step = step,
-                parentToken = parentToken,
-                occurrence = occurrence,
-                scope = scope,
-            )
-            is StepSpec.RetryBlock -> blockStepNode(
-                step = step,
-                parentToken = parentToken,
-                occurrence = occurrence,
-                scope = scope,
-            )
-            is StepSpec.Dir -> blockStepNode(
-                step = step,
-                parentToken = parentToken,
-                occurrence = occurrence,
-                scope = scope,
-            )
-            is StepSpec.WithCredentialsBlock -> blockStepNode(
-                step = step,
-                parentToken = parentToken,
-                occurrence = occurrence,
-                scope = scope,
-            )
-            is StepSpec.Timestamps -> blockStepNode(
-                step = step,
-                parentToken = parentToken,
-                occurrence = occurrence,
-                scope = scope,
-            )
-            is StepSpec.WithEnv -> blockStepNode(
+            is StepSpec.CatchError,
+            is StepSpec.WarnError,
+            is StepSpec.TimeoutBlock,
+            is StepSpec.RetryBlock,
+            is StepSpec.Dir,
+            is StepSpec.WithCredentialsBlock,
+            is StepSpec.Timestamps,
+            is StepSpec.WithEnv,
+            is StepSpec.WithTools,
+            is StepSpec.WithEnvironment -> blockStepNode(
                 step = step,
                 parentToken = parentToken,
                 occurrence = occurrence,
@@ -501,6 +469,8 @@ object DslCompiledPipelineCompiler {
             is StepSpec.Dir -> step.steps
             is StepSpec.WithCredentialsBlock -> step.steps
             is StepSpec.WithEnv -> step.steps
+            is StepSpec.WithTools -> step.steps
+            is StepSpec.WithEnvironment -> step.steps
             is StepSpec.Timestamps -> step.steps
             is StepSpec.WaitUntilBlock -> step.body
             // The lock body children compile like every other block
@@ -549,6 +519,34 @@ object DslCompiledPipelineCompiler {
         is StepSpec.WithEnv -> Json.encodeToString(JsonObject.serializer(), buildJsonObject {
             put("kind", "withEnv")
             put("overrides", JsonArray(step.overrides.map { JsonPrimitive(it) }))
+        })
+        // The payload carries the requirements and nothing else: no location
+        // is fabricated while compiling, because which release is installed,
+        // and where, is answered by the machine that runs the body.
+        is StepSpec.WithTools -> Json.encodeToString(JsonObject.serializer(), buildJsonObject {
+            put("kind", "withTools")
+            put(
+                "tools",
+                JsonArray(
+                    step.requirements.map { requirement ->
+                        buildJsonObject {
+                            put("name", requirement.name)
+                            put("version", requirement.version)
+                            requirement.digest?.let { put("digest", it.value) }
+                        }
+                    },
+                ),
+            )
+        })
+        // The payload carries the reference and nothing else: a name and its
+        // pins. The definition it names is resolved when the body starts, so
+        // no variable value and no credential reference the author never
+        // wrote travels in the plan.
+        is StepSpec.WithEnvironment -> Json.encodeToString(JsonObject.serializer(), buildJsonObject {
+            put("kind", "withEnvironment")
+            put("name", step.reference.name)
+            step.reference.revision?.let { put("revision", it) }
+            step.reference.lock?.let { put("lock", it.value) }
         })
         is StepSpec.WithCredentialsBlock -> CredentialBindingsPayload.encode(
             step.bindings.map { it.toSpec() },

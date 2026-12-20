@@ -198,6 +198,17 @@ data class CliFlags(
      */
     val credentialBrokerPath: String? = null,
     /**
+     * The directory of the tool broker this run asks for its tools.
+     *
+     * The service creates it, private to the run, and hands the PATH to the child through the
+     * command line. The run holds no descriptor at its start: it asks the broker for a release
+     * only when a `withTools` scope acquires one.
+     *
+     * Absent means the run was given no tool broker, and that is the historical behaviour: the
+     * run resolves its tools from the installations of this machine.
+     */
+    val toolBrokerPath: String? = null,
+    /**
      * The values the caller delivers for the parameters the pipeline declares.
      *
      * They are RAW here: the rules that decide whether a value fits the declaration are the
@@ -209,6 +220,23 @@ data class CliFlags(
      * stage, in order. Empty means the run starts with no stash, the historical behaviour.
      */
     val stashImports: List<String> = emptyList(),
+    /**
+     * Whether the operator asked the invocation to ASK for the values the run needs.
+     *
+     * FALSE by default, and the default is the safe one: a run that asks a question nobody
+     * can answer is a run that waits for ever. The question is asked only when the operator
+     * asks for it, and the values are delivered when they cannot be asked for.
+     */
+    val interactive: Boolean = false,
+    /**
+     * The values the interactive session produced: the ones the invocation delivered plus
+     * the answers the operator gave.
+     *
+     * NULL when no session ran, and then the values of the run come from the snapshot or
+     * from the options, exactly as they did before. The field carries the WHOLE set, so
+     * the values of the run are read once and in one place.
+     */
+    val interactiveParameters: Map<String, String>? = null,
     /**
      * Whether the operator asked for the DESCRIPTION of the parameters instead of a run.
      *

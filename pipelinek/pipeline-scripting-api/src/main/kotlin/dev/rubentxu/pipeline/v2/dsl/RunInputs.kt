@@ -1,7 +1,9 @@
 package dev.rubentxu.pipeline.v2.dsl
 
 import dev.rubentxu.pipeline.v2.domain.ClientInputRules
+import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
+import dev.rubentxu.pipeline.v2.domain.option.ResolvedOptions
 
 /**
  * The parameters a run was started with, checked against the declaration of the pipeline.
@@ -46,8 +48,11 @@ class RunInputs private constructor(
      * The accepted values, by name.
      *
      * The map holds the EFFECTIVE values: the ones that were delivered plus the defaults of
-     * the parameters that were not. A parameter with a default is therefore always present,
-     * and a parameter without one is present because the caller had to deliver it.
+     * the optional parameters that were omitted. A required parameter is always present,
+     * because the caller had to deliver it, and an optional parameter that declares no
+     * default and was not delivered is ABSENT from the map. Absence and the empty text are
+     * therefore two states of the map: a name that is missing was not provisioned, and a
+     * name whose value is `""` was provisioned with the empty text.
      */
     val values: Map<String, String>,
 ) {
@@ -90,6 +95,16 @@ class RunInputs private constructor(
 
         /** The type of a parameter that accepts one of a closed set of texts. */
         const val TYPE_CHOICE: String = "choice"
+
+        /**
+         * The type of a parameter whose accepted set is decided by an authorized provider.
+         *
+         * The word names the SET and not the shape of the declaration: the shape of a
+         * declaration never depends on the values of a run. The texts this parameter accepts
+         * are the ones the provider named in its declaration offers, and the run is refused
+         * when the value it carries is not among them.
+         */
+        const val TYPE_DYNAMIC: String = "dynamic"
 
         /** The inputs that carry nothing: no declaration and no values. */
         val EMPTY: RunInputs = RunInputs(emptyList(), emptyMap())
@@ -135,16 +150,38 @@ class RunInputs private constructor(
          *     belong to the product;
          *  3. whether every delivered value names a parameter the declaration declares;
          *  4. whether every parameter the declaration requires was delivered;
-         *  5. whether every effective value fits the type of its parameter.
+         *  5. whether every effective value fits the type of its parameter;
+         *  6. whether every effective value satisfies the constraints its parameter declares.
          */
-        fun of(declaration: List<ParameterSpec>, raw: Map<String, String>): RunInputsOutcome {
+        fun of(declaration: List<ParameterSpec>, raw: Map<String, String>): RunInputsOutcome =
+            of(declaration, raw, ResolvedOptions.EMPTY)
+
+        /**
+         * The inputs of [declaration] and [raw], checked against the options [options] that
+         * are in effect.
+         *
+         * The [options] are the ones a provider answered for the values this run carries, and
+         * they are what a parameter that takes its texts from a provider is checked against.
+         * A parameter that declares a provider and has no options in effect is REFUSED: a
+         * run whose values are not checked against the set that is in effect is a run whose
+         * set nobody knows.
+         *
+         * The checks are the ones [of] applies, in the same order, and the options are the
+         * LAST thing that is checked: a value that does not fit its type is refused before
+         * anybody asks a provider whether the value is one of the options it offers.
+         */
+        fun of(
+            declaration: List<ParameterSpec>,
+            raw: Map<String, String>,
+            options: ResolvedOptions,
+        ): RunInputsOutcome {
             declarationRefusal(declaration)?.let { return RunInputsOutcome.Refused(it) }
 
             for (name in raw.keys) {
                 if (!NAME_PATTERN.matches(name)) {
                     return RunInputsOutcome.Refused(RunInputsRefusal.TheNameIsNotLegal(name))
                 }
-                if (isReserved(name)) {
+                if (ClientInputRules.isReserved(name)) {
                     return RunInputsOutcome.Refused(RunInputsRefusal.TheNameIsReserved(name))
                 }
             }
@@ -160,39 +197,147 @@ class RunInputs private constructor(
                 }
             }
 
-            val effective = LinkedHashMap<String, String>()
-            for ((name, spec) in declared) {
-                val delivered = raw[name]
-                if (delivered != null) {
-                    effective[name] = delivered
-                    continue
+            // The conditions of the declaration are resolved over the values the caller
+            // delivered, and the resolution decides which parameters are part of THIS run:
+            // an inactive parameter carries no value, is not exported and carries no
+            // obligation.
+            val resolution = ConditionalResolution.resolve(declaration, raw)
+
+            for (spec in declaration) {
+                if (!raw.containsKey(spec.name)) continue
+                if (resolution.stateOf(spec.name) == ParameterState.Inactive) {
+                    return RunInputsOutcome.Refused(RunInputsRefusal.TheParameterIsInactive(spec.name))
                 }
-                val default = spec.defaultValue
-                if (default == null) {
-                    return RunInputsOutcome.Refused(RunInputsRefusal.TheParameterIsMissing(name))
-                }
-                effective[name] = default
             }
 
-            for ((name, value) in effective) {
-                val spec = declared.getValue(name)
+            for (spec in declaration) {
+                if (spec.name !in resolution.required) continue
+                if (!raw.containsKey(spec.name)) {
+                    return RunInputsOutcome.Refused(RunInputsRefusal.TheParameterIsMissing(spec.name))
+                }
+            }
+
+            val effective = LinkedHashMap<String, String>()
+            for (spec in declaration) {
+                val value = resolution.values[spec.name] ?: continue
+                effective[spec.name] = value
                 if (!valueFits(spec, value)) {
                     return RunInputsOutcome.Refused(
-                        RunInputsRefusal.TheValueHasTheWrongType(name, spec.type),
+                        RunInputsRefusal.TheValueHasTheWrongType(spec.name, spec.type),
                     )
                 }
+                ParameterConstraintCheck.violation(spec, value)?.let { violation ->
+                    return RunInputsOutcome.Refused(
+                        RunInputsRefusal.TheValueBreaksAConstraint(
+                            spec.name,
+                            violation.constraint,
+                            violation.expected,
+                        ),
+                    )
+                }
+            }
+
+            OptionParameters.refusal(declaration, effective, options)?.let {
+                return RunInputsOutcome.Refused(it)
             }
 
             return RunInputsOutcome.Accepted(RunInputs(declaration.toList(), effective))
         }
 
         /**
+         * The typed value of the parameter [name] while the plan is built.
+         *
+         * It answers the same EFFECTIVE value [of] puts in the map of the run — the delivered
+         * value when there is one, the declaration's default otherwise, and ABSENT when there is
+         * neither — and it answers it as the CASE the declaration's type names. A text on a
+         * boolean declaration, or a text outside a closed set, never becomes a value: the read
+         * is refused instead, naming the parameter and the type it declares, and without
+         * repeating the delivered text.
+         *
+         * What it does NOT do is decide the admission of the run. A name the declaration does
+         * not declare is refused here because there is no value to answer; an unknown DELIVERED
+         * name that is never read is not refused here, and a required parameter that nobody
+         * delivered answers [ParameterValue.Absent] instead of a new refusal. Those two rules
+         * belong to [of], which the run applies once the declaration is complete.
+         *
+         * The declaration is the one collected SO FAR: the script is still being evaluated, so a
+         * parameter declared after the read is not declared while the read happens.
+         *
+         * @throws IllegalArgumentException when [name] is not declared, when the effective value
+         *   does not fit the declared type, or when the declaration names a type this product
+         *   does not know
+         */
+        internal fun effectiveValue(
+            declaration: List<ParameterSpec>,
+            delivered: Map<String, String>,
+            name: String,
+        ): ParameterValue {
+            val spec = declaration.lastOrNull { it.name == name }
+                ?: throw IllegalArgumentException(
+                    "the parameter '$name' is not declared by the pipeline",
+                )
+            val resolution = ConditionalResolution.resolve(declaration, delivered)
+            return when (val state = resolution.stateOf(name)) {
+                is ParameterState.Inactive -> ParameterValue.Inactive
+                is ParameterState.Absent -> ParameterValue.Absent
+                is ParameterState.Value -> {
+                    if (delivered.containsKey(name)) return typed(spec, state.text)
+                    if (!defaultFits(spec, spec.defaultValue)) throw defaultDoesNotFit(spec)
+                    typed(spec, state.text)
+                }
+            }
+        }
+
+        /**
+         * The typed value of the text [text] under [spec], or the refusal that it does not fit.
+         *
+         * The fit is decided by [valueFits], the same rule [of] applies to the effective values
+         * of a run, so a read cannot accept a value the admission of the run would refuse.
+         */
+        private fun typed(spec: ParameterSpec, text: String): ParameterValue = when (spec.type) {
+            TYPE_STRING -> ParameterValue.Text(text)
+            TYPE_BOOLEAN -> {
+                if (!valueFits(spec, text)) throw valueDoesNotFit(spec)
+                ParameterValue.Flag(text == "true")
+            }
+
+            TYPE_CHOICE -> {
+                if (!valueFits(spec, text)) throw valueDoesNotFit(spec)
+                ParameterValue.Choice(text)
+            }
+
+            TYPE_DYNAMIC -> {
+                if (!valueFits(spec, text)) throw valueDoesNotFit(spec)
+                ParameterValue.Choice(text)
+            }
+
+            else -> throw IllegalArgumentException(
+                "the parameter '${spec.name}' declares the type '${spec.type}', which this " +
+                    "product does not know",
+            )
+        }
+
+        /** The refusal of an effective value that does not fit the declaration of [spec]. */
+        private fun valueDoesNotFit(spec: ParameterSpec): IllegalArgumentException =
+            IllegalArgumentException(
+                "the value of the parameter '${spec.name}' does not fit the type '${spec.type}'",
+            )
+
+        /** The refusal of a default that does not fit the declaration of [spec]. */
+        private fun defaultDoesNotFit(spec: ParameterSpec): IllegalArgumentException =
+            IllegalArgumentException(
+                "the default of the parameter '${spec.name}' does not fit the type '${spec.type}'",
+            )
+
+        /**
          * The refusal of a declaration this product cannot check against, or nothing.
          *
          * A declaration is refused when it says a type the product does not know, when it
          * declares a name twice, when it declares a name that is not the product's to give,
-         * when a closed set carries nothing, when a type that is not closed carries a set, or
-         * when a default does not fit the type it is declared with.
+         * when a closed set carries nothing, when a type that is not closed carries a set,
+         * when a declared constraint is illegal for the type or contradicts another constraint,
+         * when a default does not fit the type it is declared with, or when a default breaks a
+         * constraint the declaration states.
          *
          * ## Why the default is checked HERE and not with the values
          *
@@ -215,7 +360,7 @@ class RunInputs private constructor(
                 if (!NAME_PATTERN.matches(spec.name)) {
                     return RunInputsRefusal.TheNameIsNotLegal(spec.name)
                 }
-                if (isReserved(spec.name)) {
+                if (ClientInputRules.isReserved(spec.name)) {
                     return RunInputsRefusal.TheNameIsReserved(spec.name)
                 }
                 if (!seen.add(spec.name)) {
@@ -242,6 +387,15 @@ class RunInputs private constructor(
                         }
                     }
 
+                    TYPE_DYNAMIC -> {
+                        if (spec.options == null) {
+                            return RunInputsRefusal.TheDeclarationIsNotLegal(
+                                "the parameter '${spec.name}' is of the type '$TYPE_DYNAMIC' and " +
+                                    "has to declare the provider its options come from",
+                            )
+                        }
+                    }
+
                     else -> {
                         return RunInputsRefusal.TheDeclarationIsNotLegal(
                             "the parameter '${spec.name}' declares the type '${spec.type}', which " +
@@ -249,11 +403,69 @@ class RunInputs private constructor(
                         )
                     }
                 }
-                val default = spec.defaultValue
-                if (default != null && !valueFits(spec, default)) {
+                if (spec.options != null && spec.type != TYPE_DYNAMIC) {
                     return RunInputsRefusal.TheDeclarationIsNotLegal(
-                        "the parameter '${spec.name}' declares the default '$default', which " +
-                            "does not fit the type '${spec.type}'",
+                        "the parameter '${spec.name}' declares the provider its options come " +
+                            "from and is of the type '${spec.type}', which takes its texts " +
+                            "from its own declaration",
+                    )
+                }
+                ParameterConstraintDeclaration.refusal(spec)?.let { return it }
+                val default = spec.defaultValue
+                if (default != ParameterDefault.Absent) {
+                    defaultRefusal(spec, default)?.let { return it }
+                }
+            }
+            OptionParameters.sourceRefusal(declaration)?.let { return it }
+            return ConditionalParameters.refusal(declaration)
+        }
+
+        /**
+         * The refusal of a default that does not fit its own declaration, or null when it
+         * does.
+         *
+         * A conditional default is judged BRANCH by branch: the default it chooses is the
+         * default of the parameter, so a branch that does not fit the declared type or that
+         * breaks a declared constraint is a defect of the author, exactly as a static default
+         * that does not fit is.
+         */
+        private fun defaultRefusal(
+            spec: ParameterSpec,
+            default: ParameterDefault,
+        ): RunInputsRefusal? {
+            if (default is ParameterDefault.Conditional) {
+                for (branch in listOf(default.whenTrue, default.whenFalse)) {
+                    if (branch == ParameterDefault.Absent) continue
+                    if (!defaultFits(spec, branch)) {
+                        return RunInputsRefusal.TheDeclarationIsNotLegal(
+                            "the parameter '${spec.name}' declares a conditional default whose " +
+                                "branch does not fit the type '${spec.type}'",
+                        )
+                    }
+                    val branchText = branch.textOrNull() ?: continue
+                    ParameterConstraintCheck.violation(spec, branchText)?.let { violation ->
+                        return RunInputsRefusal.TheDefaultBreaksAConstraint(
+                            spec.name,
+                            violation.constraint,
+                            violation.expected,
+                        )
+                    }
+                }
+                return null
+            }
+            if (!defaultFits(spec, default)) {
+                return RunInputsRefusal.TheDeclarationIsNotLegal(
+                    "the parameter '${spec.name}' declares the default '${default.textOrNull()}', " +
+                        "which does not fit the type '${spec.type}'",
+                )
+            }
+            val defaultText = default.textOrNull()
+            if (defaultText != null) {
+                ParameterConstraintCheck.violation(spec, defaultText)?.let { violation ->
+                    return RunInputsRefusal.TheDefaultBreaksAConstraint(
+                        spec.name,
+                        violation.constraint,
+                        violation.expected,
                     )
                 }
             }
@@ -266,29 +478,43 @@ class RunInputs private constructor(
          * A text fits a text. A text fits a boolean when it is `true` or `false`, and the
          * spelling is EXACT: a value that said `True` would be a text the caller can read but
          * the type cannot hold, and the run would have to guess which one the caller meant.
-         * A text fits a closed set when it is one of the texts of the set.
+         * A text fits a closed set when it is one of the texts of the set. A text fits a
+         * parameter whose set is decided by a provider, and whether it is one of the offered
+         * texts is checked against the options in effect.
          */
         private fun valueFits(spec: ParameterSpec, value: String): Boolean =
             when (spec.type) {
                 TYPE_STRING -> true
                 TYPE_BOOLEAN -> value == "true" || value == "false"
                 TYPE_CHOICE -> value in spec.choices
+                TYPE_DYNAMIC -> true
                 else -> false
             }
 
         /**
-         * Whether [name] begins with one of the product's own prefixes.
+         * Whether [default] fits the type of [spec].
          *
-         * A loop and not `any { }`: the rule is about EVERY prefix, and `any { }` is a
-         * function the compiler inlines into the caller, so the branch it introduces is not a
-         * line of this file.
+         * The default is TYPED, and the type of the declaration is what says which state fits:
+         * a boolean default is a [ParameterDefault.Flag] and never the text of a boolean, and a
+         * text default is a [ParameterDefault.Text] and never a flag. The state is not read
+         * from the text a default carries, so a declaration that spells the text "true" on a
+         * boolean parameter is refused instead of being reinterpreted as the boolean it names.
          */
-        private fun isReserved(name: String): Boolean {
-            for (prefix in RESERVED_PREFIXES) {
-                if (name.startsWith(prefix)) return true
+        private fun defaultFits(spec: ParameterSpec, default: ParameterDefault): Boolean =
+            when (default) {
+                is ParameterDefault.Absent -> false
+                is ParameterDefault.Conditional ->
+                    defaultFits(spec, default.whenTrue) && defaultFits(spec, default.whenFalse)
+
+                is ParameterDefault.Text -> when (spec.type) {
+                    TYPE_STRING -> true
+                    TYPE_CHOICE -> default.value in spec.choices
+                    TYPE_DYNAMIC -> true
+                    else -> false
+                }
+
+                is ParameterDefault.Flag -> spec.type == TYPE_BOOLEAN
             }
-            return false
-        }
 
         /**
          * The canonical text of a [declaration] and the [values] delivered against it, the one
@@ -332,13 +558,70 @@ class RunInputs private constructor(
                 .joinToString("|") { spec ->
                     val value = values[spec.name]
                     val choices = spec.choices.joinToString(",")
-                    val default = spec.defaultValue.orEmpty()
-                    spec.name.length.toString() + ":" + spec.name + "=" +
+                    val default = spec.defaultValue.textOrNull().orEmpty()
+                    val base = spec.name.length.toString() + ":" + spec.name + "=" +
                         spec.type.length.toString() + ":" + spec.type + "=" +
                         choices.length.toString() + ":" + choices + "=" +
                         default.length.toString() + ":" + default + "=" +
                         (value?.length ?: -1).toString() + ":" + value.orEmpty()
+                    val extensions = extensionsOf(spec)
+                    if (extensions.isEmpty()) base else base + "!" + extensions
                 }
+
+        /**
+         * The extension a declaration appends to its canonical text, or the empty text when
+         * the declaration states nothing the first encoding could not write.
+         *
+         * ## Why the extension exists
+         *
+         * Because the first encoding wrote neither the obligation nor the description of a
+         * declaration. Those facts are appended only when they say something the first
+         * encoding could not, so a request named by the first encoding keeps the text — and
+         * therefore the fingerprint — it had.
+         *
+         * ## Why the empty text carries no mark
+         *
+         * Because the first encoding wrote the empty default and the absent one with the same
+         * bytes, and a mark for the empty text would rename every request already recorded
+         * against a declaration with an empty default: a repetition of it after an upgrade
+         * would be answered as a conflict instead of with the run it named. The fingerprint is
+         * of the REQUEST and keeps the conflation the first encoding had; the identity of the
+         * DECLARATION — the digest the wire names a contract with — is what tells the empty
+         * text from the absence.
+         *
+         * ## What each mark is
+         *
+         * `r` and `o` say the parameter is required or optional when that differs from the
+         * rule the first encoding derived (no default required the value); `d` is the length
+         * of the description and the description itself; `c` is the length of the canonical
+         * text of the constraints and that text. Each mark is length-delimited, so a value
+         * cannot imitate another mark, and a declaration that carries none of them keeps the
+         * canonical text the first encoding wrote.
+         */
+        private fun extensionsOf(spec: ParameterSpec): String = buildString {
+            val derived = spec.defaultValue == ParameterDefault.Absent
+            if (spec.required != derived) append(if (spec.required) 'r' else 'o')
+            spec.description?.let { description ->
+                append('d').append(description.length.toString()).append(':').append(description)
+            }
+            if (!spec.constraints.isEmpty) {
+                val constraints = spec.constraints.canonicalText()
+                append('c').append(constraints.length.toString()).append(':').append(constraints)
+            }
+            val conditional = spec.defaultValue as? ParameterDefault.Conditional
+            if (conditional != null) {
+                val text = conditional.canonicalText()
+                append('w').append(text.length.toString()).append(':').append(text)
+            }
+            spec.activeIf?.let { condition ->
+                val text = condition.canonicalText()
+                append('i').append(text.length.toString()).append(':').append(text)
+            }
+            spec.requiredIf?.let { condition ->
+                val text = condition.canonicalText()
+                append('q').append(text.length.toString()).append(':').append(text)
+            }
+        }
     }
 }
 
@@ -436,13 +719,15 @@ sealed interface RunInputsRefusal {
     /**
      * A parameter the declaration requires was not delivered.
      *
-     * A parameter is required when it declares no default: the absence of the default IS the
-     * obligation, and it is the only place that obligation is written.
+     * The obligation is the `required` of the declaration and it is NOT read from the default:
+     * a required parameter has to be delivered even when it carries a default, and an optional
+     * parameter without a default that is not delivered stays absent instead of being refused
+     * here.
      */
     data class TheParameterIsMissing(val parameter: String) : RunInputsRefusal {
         override val reason: String = "the-parameter-is-missing"
         override val detail: String =
-            "the parameter '$parameter' declares no default, so it has to be delivered"
+            "the parameter '$parameter' is required by the declaration, so it has to be delivered"
     }
 
     /**
@@ -459,5 +744,156 @@ sealed interface RunInputsRefusal {
         override val reason: String = "the-parameter-has-the-wrong-type"
         override val detail: String =
             "the value of the parameter '$parameter' does not fit the type '$expected'"
+    }
+
+    /**
+     * A declared constraint is outside the vocabulary the product can judge.
+     *
+     * The declaration travelled as data and declares a constraint that does not apply to the
+     * parameter's type, contradicts itself, names a pattern outside the bounded dialect, or
+     * carries an empty or blank closed set. The [parameter] names which declaration; [constraint]
+     * names the constraint family; [why] says what is wrong with it.
+     */
+    data class TheConstraintIsNotLegal(
+        val parameter: String,
+        val constraint: String,
+        val why: String,
+    ) : RunInputsRefusal {
+        override val reason: String = "the-parameter-constraint-is-not-legal"
+        override val detail: String =
+            "the constraint '$constraint' of the parameter '$parameter' is not legal: $why"
+    }
+
+    /**
+     * A declared default breaks a constraint the same declaration states.
+     *
+     * The default is part of the declaration and the declaration is judged before any value
+     * exists: a default that does not satisfy its own constraint is a defect of the author and
+     * never of the caller. [constraint] names the constraint family and [expected] states the
+     * rule the default would have to satisfy.
+     */
+    data class TheDefaultBreaksAConstraint(
+        val parameter: String,
+        val constraint: String,
+        val expected: String,
+    ) : RunInputsRefusal {
+        override val reason: String = "the-parameter-default-breaks-a-constraint"
+        override val detail: String =
+            "the default of the parameter '$parameter' breaks the constraint '$constraint': expected $expected"
+    }
+
+    /**
+     * A condition of a parameter reads a parameter the declaration does not declare.
+     *
+     * A condition reads other parameters by name, and a name the declaration does not declare
+     * is a name nobody can resolve: the condition could never be evaluated, so the
+     * declaration is refused instead of being read with the name ignored. The [referenced]
+     * names the parameters it reads, and the [parameter] names the declaration that reads
+     * them.
+     */
+    data class TheConditionReferencesAnUndeclaredParameter(
+        val parameter: String,
+        val referenced: String,
+    ) : RunInputsRefusal {
+        override val reason: String = "the-condition-references-an-undeclared-parameter"
+        override val detail: String =
+            "the condition of the parameter '$parameter' reads the parameter(s) $referenced, " +
+                "which the declaration does not declare"
+    }
+
+    /**
+     * A comparison of a condition cannot relate its two sides.
+     *
+     * The [why] says which of the two sides cannot be related, and the [parameter] names the
+     * declaration that states the comparison. A comparison that could never hold is a defect
+     * of the author, and it is refused instead of being read as a rule that never fires.
+     */
+    data class TheConditionComparesIncompatibleTypes(
+        val parameter: String,
+        val why: String,
+    ) : RunInputsRefusal {
+        override val reason: String = "the-condition-compares-incompatible-types"
+        override val detail: String =
+            "the condition of the parameter '$parameter' compares sides that cannot be " +
+                "compared: $why"
+    }
+
+    /**
+     * The conditions of the declaration depend on each other in a cycle.
+     *
+     * The [cycle] names the parameters it goes through, so the author sees which
+     * declarations have to change. A cycle has no resolution order, and a condition that
+     * reads a value nobody could resolve is a rule nobody could keep.
+     */
+    data class TheConditionFormsACycle(val cycle: String) : RunInputsRefusal {
+        override val reason: String = "the-condition-forms-a-cycle"
+        override val detail: String =
+            "the conditions of the declaration depend on each other in a cycle: $cycle"
+    }
+
+    /**
+     * A value was delivered for a parameter that is not part of the run.
+     *
+     * A parameter whose condition does not hold is INACTIVE: it is not part of this run, it
+     * carries no value and it is not exported. A value delivered for it is a value the run
+     * has nowhere to put, and it is refused by name instead of being ignored.
+     */
+    data class TheParameterIsInactive(val parameter: String) : RunInputsRefusal {
+        override val reason: String = "the-parameter-is-inactive"
+        override val detail: String =
+            "the parameter '$parameter' is not part of this run because its condition does " +
+                "not hold, so no value can be delivered for it"
+    }
+
+    /**
+     * A delivered value or an effective default breaks a constraint its parameter declares.
+     *
+     * The value fits the type of the parameter and does not satisfy one of its declarative
+     * constraints. [constraint] names the constraint family and [expected] states the rule; the
+     * value itself is not echoed in the detail, so a refusal cannot publish a value the caller
+     * sent.
+     */
+    data class TheValueBreaksAConstraint(
+        val parameter: String,
+        val constraint: String,
+        val expected: String,
+    ) : RunInputsRefusal {
+        override val reason: String = "the-parameter-value-breaks-a-constraint"
+        override val detail: String =
+            "the value of the parameter '$parameter' breaks the constraint '$constraint': expected $expected"
+    }
+
+    /**
+     * A parameter takes its texts from a provider and no options in effect answer it.
+     *
+     * The options of a parameter that declares a provider are the ones a provider answered
+     * for the values this run carries, and a run whose values are not checked against the
+     * options in effect is a run whose set nobody knows. The [why] names which case it was:
+     * that no options answer the declaration, that they were resolved by another provider,
+     * or that they were resolved for other values of a dependency.
+     */
+    data class TheOptionsWereNotResolved(
+        val parameter: String,
+        val why: String,
+    ) : RunInputsRefusal {
+        override val reason: String = "the-options-were-not-resolved"
+        override val detail: String =
+            "the parameter '$parameter' takes its texts from an option provider, and the " +
+                "options in effect do not answer it: $why"
+    }
+
+    /**
+     * The value of a parameter is not one of the options in effect.
+     *
+     * The options in effect are the ones the provider offers NOW, and a value outside them
+     * is an option that went stale: it was offered before and is not offered any more, or it
+     * was never offered at all. The value itself is not echoed, so the refusal cannot
+     * publish what the caller delivered.
+     */
+    data class TheOptionIsStale(val parameter: String) : RunInputsRefusal {
+        override val reason: String = "the-option-is-stale"
+        override val detail: String =
+            "the value of the parameter '$parameter' is not one of the options in effect, so " +
+                "the option it names is stale"
     }
 }

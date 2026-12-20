@@ -372,12 +372,14 @@ class ConfigurationProviderStartTest {
     @Test
     fun `a request without a provider has the fingerprint it always had`() {
         val plain = ServiceRunSupervisor.digestOf("build.kts", null, RunConfiguration.EMPTY)
-        val withNone = ServiceRunSupervisor.digestOf("build.kts", null, RunConfiguration.EMPTY, provider = null)
+        val withNone = ServiceRunSupervisor.digestOf(
+            "build.kts", null, RunConfiguration.EMPTY, providers = ProviderBindings(),
+        )
         val withProvider = ServiceRunSupervisor.digestOf(
             "build.kts",
             null,
             RunConfiguration.EMPTY,
-            provider = ServiceProviderReference("ldap", listOf("REGION")),
+            providers = ProviderBindings(configurationProvider = ServiceProviderReference("ldap", listOf("REGION"))),
         )
 
         assertEquals(plain, withNone)

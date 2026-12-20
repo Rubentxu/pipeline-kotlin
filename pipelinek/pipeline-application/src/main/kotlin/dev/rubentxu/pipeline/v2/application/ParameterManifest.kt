@@ -1,6 +1,7 @@
 package dev.rubentxu.pipeline.v2.application
 
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
+import dev.rubentxu.pipeline.v2.service.ParameterContractCodec
 import dev.rubentxu.pipeline.v2.service.ServiceCodec
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -19,15 +20,16 @@ import java.util.HexFormat
  *
  * ## What a manifest is
  *
- * A JSON document that sits next to the script, as `<script>.parameters.json`, with exactly four
- * fields:
+ * A JSON document that sits next to the script, as `<script>.parameters.json`, with exactly
+ * five fields:
  *
  * ```json
  * {
  *   "schema": "pipelinek.parameter-manifest/1",
  *   "scriptSha256": "<SHA-256 of the script's bytes>",
  *   "contract": [ { "name": "target", "type": "string" }, ... ],
- *   "contractSha256": "<the digest ServiceCodec.parameterContractDigest names the contract with>"
+ *   "contractSha256": "<the digest ServiceCodec.parameterContractDigest names the contract with>",
+ *   "engineVersion": "<the version of the engine that wrote the manifest>"
  * }
  * ```
  *
@@ -39,6 +41,13 @@ import java.util.HexFormat
  * Because a field this build does not know is a field whose meaning nobody approved: a manifest
  * that carried one is refused as unreadable, and not read with the field ignored. The same holds
  * for every parameter of the contract.
+ *
+ * ## Why the engine names ITSELF in it
+ *
+ * Because the declaration is read by something that did not write it, and the reader has to know
+ * which engine produced the declaration it is about to admit. A manifest that named no engine
+ * would leave that link pending, and a pending link is a link nobody may rely on: the version
+ * of the engine is the one fact that says what the declaration means.
  *
  * ## What it does not carry
  *
@@ -57,12 +66,13 @@ internal object ParameterManifest {
     const val MAX_BYTES: Long = 1L shl 20
 
     /** The manifest of [contract], approved for the script whose bytes have [scriptSha256]. */
-    fun encode(scriptSha256: String, contract: List<ParameterSpec>): String {
+    fun encode(scriptSha256: String, contract: List<ParameterSpec>, engineVersion: String): String {
         val document = buildJsonObject {
             put(FIELD_SCHEMA, JsonPrimitive(SCHEMA))
             put(FIELD_SCRIPT, JsonPrimitive(scriptSha256))
             put(FIELD_CONTRACT, ServiceCodec.encodeParameterContract(contract))
             put(FIELD_CONTRACT_DIGEST, JsonPrimitive(ServiceCodec.parameterContractDigest(contract)))
+            put(FIELD_ENGINE_VERSION, JsonPrimitive(engineVersion))
         }
         return PRETTY.encodeToString(JsonObject.serializer(), document)
     }
@@ -102,24 +112,27 @@ internal object ParameterManifest {
             ?: return ParameterManifestReading.Unreadable(
                 "'$FIELD_CONTRACT_DIGEST' is not a SHA-256 in lowercase hexadecimal",
             )
+        val engineVersion = fields.text(FIELD_ENGINE_VERSION)?.takeIf { it.isNotBlank() }
+            ?: return ParameterManifestReading.Unreadable(
+                "'$FIELD_ENGINE_VERSION' is not the version of the engine that wrote the manifest",
+            )
         val entries = fields[FIELD_CONTRACT] as? JsonArray
             ?: return ParameterManifestReading.Unreadable("'$FIELD_CONTRACT' is not a list of parameters")
         val contract = ArrayList<ParameterSpec>(entries.size)
         for ((position, entry) in entries.withIndex()) {
-            val spec = try {
-                Json.decodeFromJsonElement(ParameterSpec.serializer(), entry)
-            } catch (_: SerializationException) {
-                null
-            } catch (_: IllegalArgumentException) {
-                null
-            }
+            val spec = ParameterContractCodec.decodeParameterSpec(entry, requireTextPrimitives = true)
             contract += spec ?: return ParameterManifestReading.Unreadable(
                 "the parameter at position $position of '$FIELD_CONTRACT' is not one this build reads: " +
-                    "a parameter carries a 'name' and a 'type' that are not blank, and maybe a " +
-                    "'defaultValue' and 'choices' that are texts",
+                    "a parameter carries a 'name' and a 'type' that are not blank, maybe a " +
+                    "'defaultValue', 'choices' and a 'description' that are texts, maybe a " +
+                    "'required' that is a boolean, maybe a 'constraints' object with the fields " +
+                    "'pattern', 'minLength', 'maxLength', 'minimum', 'maximum', 'enum' and " +
+                    "'format', and no field this build does not know",
             )
         }
-        return ParameterManifestReading.Read(ApprovedParameterManifest(scriptSha256, contract, contractSha256))
+        return ParameterManifestReading.Read(
+            ApprovedParameterManifest(scriptSha256, contract, contractSha256, engineVersion),
+        )
     }
 
     /**
@@ -152,18 +165,24 @@ internal object ParameterManifest {
     private const val FIELD_SCRIPT: String = "scriptSha256"
     private const val FIELD_CONTRACT: String = "contract"
     private const val FIELD_CONTRACT_DIGEST: String = "contractSha256"
+    private const val FIELD_ENGINE_VERSION: String = "engineVersion"
     private const val BLOCK_BYTES: Int = 8192
 
-    private val FIELDS: Set<String> = setOf(FIELD_SCHEMA, FIELD_SCRIPT, FIELD_CONTRACT, FIELD_CONTRACT_DIGEST)
+    private val FIELDS: Set<String> =
+        setOf(FIELD_SCHEMA, FIELD_SCRIPT, FIELD_CONTRACT, FIELD_CONTRACT_DIGEST, FIELD_ENGINE_VERSION)
     private val DIGEST: Regex = Regex("[0-9a-f]{64}")
     private val PRETTY: Json = Json { prettyPrint = true }
 }
 
-/** A manifest as it was read: the digest of its script, its declaration and the digest it names that declaration with. */
+/**
+ * A manifest as it was read: the digest of its script, its declaration, the digest it names
+ * that declaration with, and the version of the engine that wrote it.
+ */
 internal data class ApprovedParameterManifest(
     val scriptSha256: String,
     val contract: List<ParameterSpec>,
     val contractSha256: String,
+    val engineVersion: String,
 )
 
 /** What the reading of a manifest found. */

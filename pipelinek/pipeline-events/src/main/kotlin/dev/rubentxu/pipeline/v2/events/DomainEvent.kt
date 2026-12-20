@@ -1507,8 +1507,9 @@ data class HtmlReportEntry(
  *   by this runtime. Null says the event predates captured bundles; its entries name
  *   no capture and `targetPath` was the only locator.
  * @param entryPoints The entries a viewer opens first, each one a `relPath` of
- *   `entries`. Empty when the bundle holds no `index.html`: nothing is invented, and
- *   the viewer lists `entries` itself.
+ *   `entries`. This version admits one form of entry point: the `index.html` at the
+ *   root of the bundle, and only when the author wrote one. Empty when the bundle holds
+ *   no `index.html`: nothing is invented, and the viewer lists `entries` itself.
 */
 @Serializable
 @SerialName("HtmlReportPublished")

@@ -159,4 +159,26 @@ sealed interface ContextKind {
      * scope here.
      */
     data object CANCELLATION : ContextKind
+
+    /**
+     * The body runs with tools activated around it.
+     *
+     * The activation is acquired when the body starts and released when it
+     * ends; this kind names the dimension the scope owns and nothing about
+     * where the tools are installed. The frame the scope pushes records the
+     * identities of the releases it activated, never their paths.
+     */
+    data object TOOLS : ContextKind
+
+    /**
+     * The body runs with a reusable environment activated around it.
+     *
+     * The activation resolves its definition when the body starts and
+     * acquires what the definition declares — tools, plain variables and
+     * credential references — under one precedence rule. This kind names
+     * that dimension: it is neither the plain environment overlay nor the
+     * credential lease alone, because the scope owns all three together and
+     * releases them together.
+     */
+    data object ENVIRONMENT_ACTIVATION : ContextKind
 }

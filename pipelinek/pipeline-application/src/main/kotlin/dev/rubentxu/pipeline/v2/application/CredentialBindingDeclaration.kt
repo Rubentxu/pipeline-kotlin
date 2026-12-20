@@ -42,6 +42,13 @@ private fun StepSpec.declaresCredentialBinding(): Boolean = when (this) {
     is StepSpec.CatchError -> steps.any { it.declaresCredentialBinding() }
     is StepSpec.WarnError -> steps.any { it.declaresCredentialBinding() }
     is StepSpec.WithEnv -> steps.any { it.declaresCredentialBinding() }
+    is StepSpec.WithTools -> steps.any { it.declaresCredentialBinding() }
+    // A reference resolves at run time, so whether the environment it names
+    // binds a credential is not a fact the declaration walk can read. The
+    // scope therefore declares the possibility: a run that names an
+    // environment opens the store, and a definition that binds nothing
+    // never asks it for anything.
+    is StepSpec.WithEnvironment -> true
     is StepSpec.Dir -> steps.any { it.declaresCredentialBinding() }
     is StepSpec.Timestamps -> steps.any { it.declaresCredentialBinding() }
     is StepSpec.WaitUntilBlock -> body.any { it.declaresCredentialBinding() }

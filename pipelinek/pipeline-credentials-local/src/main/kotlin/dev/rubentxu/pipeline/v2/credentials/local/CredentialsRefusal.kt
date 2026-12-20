@@ -150,6 +150,9 @@ internal object CredentialsRefusal {
             "the kind of credential being written: ${MainCredentialsCli.CredentialKind.ALL_KINDS}"
 
         CredentialsOption.FROM_STDIN -> "reads the value from standard input"
+
+        CredentialsOption.JSON ->
+            "reports the stored credentials as JSON (ids, kinds and scopes only, never values)"
     }
 
     /** The name of the positional argument the verbs that take one take. */

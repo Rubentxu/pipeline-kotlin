@@ -33,8 +33,11 @@ import java.nio.file.Path
  * 2. PIPELINE_OP_COOKIE=__pipeline_protected__ (sentinel) inherited by wrapper + heartbeat.
  * 3. Wrapper OVERWRITES the sentinel with `PIPELINE_OP_COOKIE=<real>` where real = opId
  *    (embedded in file, not argv). The cookie-scan kill uses the REAL cookie, not the sentinel.
- * 4. Watchdog: cookie scan of /proc/<pid>/environ (same-UID), SIGTERM each match,
- *    5s grace (SoftKillWaitSeconds parity), then `kill -9 -<sid>`.
+ * 4. Watchdog and launcher cleanup share one termination authority: own processes are
+ *    discovered by the real cookie in /proc environ (same-UID), by membership in the
+ *    launcher-created session and by descent from the leader, and each is signalled by its
+ *    own pid only while its pid still names the enumerated process — never by group, because
+ *    a negative-pid kill reaches only the one group it names.
  * 5. Sentinel cookie initially protects wrapper machinery (heartbeat + result-writer);
  *    the wrapper overwrites it before the watchdog scans.
  * Durable sh Pattern</a>

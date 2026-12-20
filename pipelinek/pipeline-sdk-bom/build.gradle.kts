@@ -29,6 +29,8 @@ plugins {
 //     implementation("dev.rubentxu.pipelinek:pipelinek-runtime-api")
 //     implementation("dev.rubentxu.pipelinek:pipelinek-service-client")
 //     implementation("dev.rubentxu.pipelinek:pipelinek-scripting-definition")
+//     implementation("dev.rubentxu.pipelinek:pipelinek-step-sdk-api")
+//     implementation("dev.rubentxu.pipelinek:pipelinek-credentials-api")
 // That is convenience of RESOLUTION, and it is the whole of what this module does.
 // The distinction that matters: a contract is a set of TYPES a consumer compiles against and whose
 // bytes are guarded by `apiCheck`. `publishedContractModules` in the root build remains the single
@@ -64,6 +66,18 @@ dependencies {
         // The definition of a `.pipeline.kts`, so the IDE project that pins the platform
         // compiles its scripts with the definition of the same release as its DSL.
         api("dev.rubentxu.pipelinek:pipelinek-scripting-definition:${rootProject.version}")
+        // The contract a step author compiles against, so a project that pins
+        // the platform resolves the author contract at the same version as the
+        // contracts its steps already compile against.
+        api("dev.rubentxu.pipelinek:pipelinek-step-sdk-api:${rootProject.version}")
+        // The credentials contract, for the same reason: a provider that pins
+        // the platform resolves the scope and store vocabulary of that release
+        // without repeating the version.
+        api("dev.rubentxu.pipelinek:pipelinek-credentials-api:${rootProject.version}")
+        // The tooling implementation, for the same reason: a consumer that pins
+        // the platform resolves the installer the local runner uses, at the same
+        // version as the contracts it already compiles against.
+        api("dev.rubentxu.pipelinek:pipelinek-tooling:${rootProject.version}")
     }
 }
 

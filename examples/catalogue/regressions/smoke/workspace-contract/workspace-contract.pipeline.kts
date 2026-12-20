@@ -1,5 +1,4 @@
 // Regression canary for the workspace contract (the fix shipped in 0.39.1-rc1).
-// Verifies that sh() runs with cwd == /workspace (the workspace contract).
 pipeline {
     stages {
         stage("workspace-contract") {

@@ -2,9 +2,16 @@ package dev.rubentxu.pipeline.v2.application
 
 import dev.rubentxu.pipeline.v2.domain.CompiledPipeline
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
+import dev.rubentxu.pipeline.v2.domain.option.OptionProviderRegistry
+import dev.rubentxu.pipeline.v2.domain.option.OptionResolution
+import dev.rubentxu.pipeline.v2.domain.option.OptionResolver
+import dev.rubentxu.pipeline.v2.domain.option.ResolvedOptions
 import dev.rubentxu.pipeline.v2.domain.step.RunParameterValues
+import dev.rubentxu.pipeline.v2.dsl.OptionParameters
 import dev.rubentxu.pipeline.v2.dsl.RunInputs
 import dev.rubentxu.pipeline.v2.dsl.RunInputsOutcome
+import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironment
+import dev.rubentxu.pipeline.v2.runtime.ParameterEnvironmentOutcome
 
 /**
  * The parameters a run was started with, checked against the declaration the compilation
@@ -39,31 +46,101 @@ import dev.rubentxu.pipeline.v2.dsl.RunInputsOutcome
 internal object RunParameters {
 
     /**
+     * The values the run was given, from the ONE place they may come from.
+     *
+     * They are the `--param` options the operator wrote, or the snapshot the service wrote for
+     * the child it launched. A request that carries both is refused, because a run whose values
+     * came from two places has no single answer to "what were the parameters of this run". The
+     * refusal is printed where it is decided, like every other refusal of the parameters of a
+     * run.
+     *
+     * ## Why it is read BEFORE the compilation
+     *
+     * Because the script builds its plan from these values while it is evaluated, and the
+     * evaluation is the compilation. The SAME map is the one the run validates against the
+     * declaration the compilation produces, so the plan and the admission of the run cannot be
+     * built from two different readings of the run's own inputs.
+     */
+    fun delivered(config: CliFlags): Map<String, String> {
+        // The values an interactive session produced are the values of the run, and they
+        // were read ONCE: the session read the snapshot, asked the operator, and joined
+        // the answers to them. Reading the snapshot again here would read it a second time
+        // and could answer with a different set.
+        config.interactiveParameters?.let { return it }
+        val fromSnapshot = RunInputsReader.read(config.runInputsPath)
+        val fromOptions = config.parameters
+        if (fromSnapshot.isNotEmpty() && fromOptions.isNotEmpty()) {
+            ParameterRefusal.fromTwoPlaces()
+        }
+        return if (fromSnapshot.isNotEmpty()) fromSnapshot else fromOptions
+    }
+
+    /**
      * The parameters of the run, or the refusal that there are none.
      *
      * The [declaration] is the one the compilation produced: the truth, and not the contract
      * a client may have carried.
      */
-    fun of(config: CliFlags, declaration: List<ParameterSpec>): RunInputs {
-        val fromSnapshot = RunInputsReader.read(config.runInputsPath)
-        val fromOptions = config.parameters
-        if (fromSnapshot.isNotEmpty() && fromOptions.isNotEmpty()) {
-            throw CommandRefused(
-                CliExit.InvalidArgument(
-                    message = "the run was given parameters twice: a snapshot and an option. " +
-                        "The values of a run come from one place.",
-                ),
-            )
-        }
-        val delivered = if (fromSnapshot.isNotEmpty()) fromSnapshot else fromOptions
-        return when (val outcome = RunInputs.of(declaration, delivered)) {
+    fun of(config: CliFlags, declaration: List<ParameterSpec>): RunInputs =
+        of(delivered(config), declaration)
+
+    /**
+     * The parameters of the run whose values were already read as [delivered].
+     *
+     * It is the same check [of] applies, over the map that was read once and shared with the
+     * compilation that built the plan.
+     *
+     * A value the declaration does not accept is REFUSED where it is decided: the refusal is
+     * printed by [ParameterRefusal] — with the name of the parameter and the word of the rule
+     * that broke, and without the value the caller delivered — and it unwinds as a
+     * [CommandRefused] that the branch owning the run turns into its exit code.
+     */
+    fun of(delivered: Map<String, String>, declaration: List<ParameterSpec>): RunInputs =
+        of(delivered, declaration, OptionProviderRegistry.EMPTY)
+
+    /**
+     * The parameters of the run whose values were already read as [delivered], checked
+     * against the options the [registry] may resolve.
+     *
+     * The options are resolved BEFORE the admission and not during it: the admission checks
+     * the values against the options that are in effect, and the options that are in effect
+     * are the ones a provider answered for the values this run carries.
+     */
+    fun of(
+        delivered: Map<String, String>,
+        declaration: List<ParameterSpec>,
+        registry: OptionProviderRegistry,
+    ): RunInputs {
+        val options = resolveOptions(declaration, delivered, registry)
+        return when (val outcome = RunInputs.of(declaration, delivered, options)) {
             is RunInputsOutcome.Accepted -> outcome.inputs
-            is RunInputsOutcome.Refused -> throw CommandRefused(
-                CliExit.InvalidArgument(
-                    message = "the parameters of the run are refused: ${outcome.refusal.reason} " +
-                        "(${outcome.refusal.detail})",
-                ),
-            )
+            is RunInputsOutcome.Refused -> ParameterRefusal.againstDeclaration(outcome.refusal)
+        }
+    }
+
+    /**
+     * The options in effect for the parameters of [declaration] that take them from a
+     * provider.
+     *
+     * The resolution asks the providers the [registry] authorizes, and it asks them with the
+     * EFFECTIVE values of the run — the value a caller delivered or the one the declaration
+     * carries by default — because that is the value the question is about. A provider that
+     * is not authorized, a provider that refused and an answer that breaks a limit are
+     * refused by name, and the refusal is printed here, where the refusal of the parameters
+     * of a run is printed.
+     */
+    private fun resolveOptions(
+        declaration: List<ParameterSpec>,
+        delivered: Map<String, String>,
+        registry: OptionProviderRegistry,
+    ): ResolvedOptions {
+        RunInputs.declarationRefusal(declaration)?.let { refusal ->
+            ParameterRefusal.againstDeclaration(refusal)
+        }
+        val effective = OptionParameters.effectiveValues(declaration, delivered)
+        return when (val resolution = OptionResolver.resolveAll(declaration, effective, registry)) {
+            is OptionResolution.Available -> resolution.options
+            is OptionResolution.Refused -> ParameterRefusal.againstOptions(resolution.refusal)
         }
     }
 
@@ -77,10 +154,14 @@ internal object RunParameters {
      *
      * ## Where these values go
      *
-     * Into the run's own carrier, and through nothing else. A step reads them through the
-     * capability of the run: they do not become variables of the steps' processes and they
-     * do not reach the shell. The read has its own seam, and this is the value that seam
-     * carries.
+     * Into the run's own carrier, and from there to the TWO views of the same value: the
+     * typed read of a step through the capability of the run (`core.param`), and the
+     * environment of the run — the base environment of the steps and the `env(name)` view of
+     * the script's construction scopes — through the ONE projection of [ParameterEnvironment].
+     * The export is validated HERE, once, for the command line and the service alike: an
+     * effective value the environment cannot carry (a PATH anchor, a name the sandbox removes,
+     * a NUL) is refused by name before the run starts — printed to the operator before the
+     * refusal unwinds — and is never truncated or silently dropped.
      *
      * ## What it does not change
      *
@@ -90,9 +171,28 @@ internal object RunParameters {
     fun effective(
         config: CliFlags,
         compiledPipeline: CompiledPipeline?,
+    ): RunParameterValues = effective(delivered(config), compiledPipeline)
+
+    /**
+     * The effective values of the parameters this run was started with, for the values already
+     * read as [delivered].
+     *
+     * The same map the compilation received, checked by the same [of] against the declaration
+     * the compilation produced.
+     */
+    fun effective(
+        delivered: Map<String, String>,
+        compiledPipeline: CompiledPipeline?,
     ): RunParameterValues {
-        val inputs = compiledPipeline?.let { of(config, it.parameters) }
+        val inputs = compiledPipeline?.let { of(delivered, it.parameters) }
             ?: return RunParameterValues.EMPTY
-        return RunParameterValues.of(inputs.values)
+        val values = RunParameterValues.of(inputs.values)
+        when (val exported = ParameterEnvironment.export(values)) {
+            is ParameterEnvironmentOutcome.Accepted -> return values
+            is ParameterEnvironmentOutcome.Refused ->
+                // The operator is told the refusal HERE, before the unwinding: the branch that
+                // owns the run turns a CommandRefused into an exit code and prints nothing.
+                ParameterRefusal.againstEnvironment(exported)
+        }
     }
 }

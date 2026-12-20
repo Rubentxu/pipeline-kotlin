@@ -59,8 +59,10 @@
     "pipeline-output": "EXPERIMENTAL",
     "pipeline-runtime-api": "EXPERIMENTAL",
     "pipeline-credentials-api": "EXPERIMENTAL",
+    "api": "EXPERIMENTAL",
     "pipeline-service-client": "EXPERIMENTAL",
     "pipeline-scripting-definition": "EXPERIMENTAL",
+    "pipeline-tooling": "EXPERIMENTAL",
     "pipeline-application": "EXPERIMENTAL"
   },
   "rationale": {
@@ -167,9 +169,8 @@
       "published-contract-exceptions.json (per this file's own _comment, rule 3)."
     ],
     "pipeline-credentials-api": [
-      "EXPERIMENTAL, and the reason is specific rather than convenient: this module is NOT",
-      "published as a Maven coordinate - it resolves from no repository, and it is absent from",
-      "the published SDK - but its bytes DO travel with every release, inside the product's",
+      "EXPERIMENTAL, and the reason is specific rather than convenient: this module's bytes",
+      "DO travel with every release, inside the product's",
       "own distribution ZIP, as lib/pipeline-credentials-api-<version>.jar. A module whose",
       "bytes are published is a published surface even when it is not a resolvable",
       "coordinate, so the rule that decides a break of it is the same rule that decides a",
@@ -179,12 +180,28 @@
       "distribution shipped, so a break of it is a fact the door can name instead of a fact",
       "only the tree's own committed baseline can see. The receipt for such a break is an",
       "entry of published-contract-exceptions.json, and it carries the census that shows",
-      "who was reachable: the module has no consumer outside this repository, because no",
-      "external consumer resolves it and the examples resolve only the published SDK.",
-      "What this classification does NOT do is promote the module: it does not add it to the",
-      "SDK, and it does not make its ABI a promise to a consumer that does not exist. It says",
+      "who was reachable: before this publication the module had no consumer outside",
+      "this repository, because no external consumer resolved it and the examples",
+      "resolve only the published SDK.",
+      "What this classification does NOT do is promote the module: the classification alone",
+      "adds nothing to the SDK and makes no promise by itself. It says",
       "that the bytes travel, and therefore that changing them is a versioned break that has",
       "to be recorded rather than a quiet edit."
+    ],
+    "api": [
+      "EXPERIMENTAL, and the reason is specific: this module is the nested project",
+      ":pipeline-step-sdk:api, published as pipelinek-step-sdk-api, the contract a step",
+      "author compiles against. The maturity contract is keyed by module, and the module",
+      "the artifact declares in its own bytes is the project name `api`: the key above is",
+      "that name, and the published name is a different fact that meets it in the",
+      "artifact, the same way pipeline-domain meets pipelinek-domain.",
+      "",
+      "Its first publication as a Maven coordinate is the first release whose previous",
+      "published surface for it is EMPTY: everything it publishes is an addition, and",
+      "the second ABI reading says so rather than refusing to compare.",
+      "",
+      "EXPERIMENTAL is the honest classification because no external consumer has",
+      "compiled against this coordinate yet."
     ],
     "pipeline-service-client": [
       "EXPERIMENTAL, and the reason is specific: this module is the FIRST artifact that",

@@ -3,7 +3,10 @@ package dev.rubentxu.pipeline.v2.application
 import dev.rubentxu.pipeline.v2.application.observation.SelectorCompileResult
 import dev.rubentxu.pipeline.v2.application.observation.compileQuery
 import dev.rubentxu.pipeline.v2.credentials.api.SecretPatternRegistry
+import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
+import dev.rubentxu.pipeline.v2.dsl.ParameterDescription
+import dev.rubentxu.pipeline.v2.runtime.RuntimeApiVersion
 import dev.rubentxu.pipeline.v2.scripting.CompiledScriptCache
 import dev.rubentxu.pipeline.v2.scripting.JarCompiledScriptCache
 import kotlinx.serialization.json.Json
@@ -272,6 +275,11 @@ class ValidateVerbIntegrationTest {
         val read = assertInstanceOf(ParameterManifestReading.Read::class.java, ParameterManifest.read(out), out)
         assertEquals(DECLARED, read.manifest.contract, "the manifest does not carry the declaration in its order")
         assertEquals(ParameterManifest.digestOf(dir.resolve(MANIFESTED)), read.manifest.scriptSha256)
+        assertEquals(
+            RuntimeApiVersion.current().toString(),
+            read.manifest.engineVersion,
+            "the manifest does not name the engine that wrote it",
+        )
         assertFalse(out.contains(LITERAL), "a literal of the script's body reached the manifest:\n$out")
 
         Files.writeString(dir.resolve(MANIFESTED + ParameterManifest.SUFFIX), out)
@@ -306,6 +314,41 @@ class ValidateVerbIntegrationTest {
 
         assertEquals(CliExit.SUCCESS, exit, out + err)
         assertEquals("VALIDATION SUCCESSFUL", err.trim())
+    }
+
+    @Test
+    fun `the description validate prints is the schema of the declaration`() {
+        val (exit, out, err) = validate(MANIFESTED, DECLARING, "--describe-parameters")
+
+        assertEquals(CliExit.SUCCESS, exit, out + err)
+        assertEquals("", err, "describing the declaration is not a refusal")
+        val description = Json.parseToJsonElement(out).jsonObject
+        assertEquals(ParameterDescription.DIALECT, description["\$schema"]?.jsonPrimitive?.content)
+        val properties = description["properties"] as JsonObject
+        assertEquals("staging", (properties["target"] as JsonObject)["default"]?.jsonPrimitive?.content)
+        assertTrue("dryRun" in properties, "the boolean the script declares is not described:\n$out")
+    }
+
+    @Test
+    fun `a declaration a run refuses is not described as a parameter schema`() {
+        val cases = listOf(
+            "illegal-pattern.pipeline.kts" to (ILLEGAL_PATTERN to "the-parameter-constraint-is-not-legal"),
+            "inconsistent-length.pipeline.kts" to (INCONSISTENT_LENGTH to "the-parameter-constraint-is-not-legal"),
+            "empty-closed-set.pipeline.kts" to (EMPTY_CLOSED_SET to "the-parameter-constraint-is-not-legal"),
+            "broken-default.pipeline.kts" to (BROKEN_DEFAULT to "the-parameter-default-breaks-a-constraint"),
+        )
+        for ((name, row) in cases) {
+            val (script, reason) = row
+            val (exit, out, err) = validate(name, script, "--describe-parameters")
+
+            assertEquals(CliExit.INVALID_ARGUMENT, exit, out + err)
+            assertEquals(2, exit.code, "the invalid-argument exit is the one the CLI serves for a refusal")
+            assertEquals("", out, "a schema was emitted for a declaration a run refuses")
+            assertTrue(reason in err, "the refusal does not name its reason '$reason':\n$err")
+            assertTrue(err.trim().startsWith("VALIDATION FAILED: no parameter description:"), err)
+            assertFalse(err.contains("Exception"), "the refusal was reported as an exception:\n$err")
+            assertFalse(err.contains("\tat "), "the refusal carried a stack trace:\n$err")
+        }
     }
 
     private companion object {
@@ -406,10 +449,76 @@ class ValidateVerbIntegrationTest {
             }
         """.trimIndent()
 
+        val ILLEGAL_PATTERN = """
+            pipeline {
+                parameters {
+                    string("x") {
+                        pattern("(a)\\1")
+                    }
+                }
+                stages {
+                    stage("build") {
+                        sh("echo hello")
+                    }
+                }
+            }
+        """.trimIndent()
+
+        val INCONSISTENT_LENGTH = """
+            pipeline {
+                parameters {
+                    string("x") {
+                        length(min = 4, max = 2)
+                    }
+                }
+                stages {
+                    stage("build") {
+                        sh("echo hello")
+                    }
+                }
+            }
+        """.trimIndent()
+
+        val EMPTY_CLOSED_SET = """
+            pipeline {
+                parameters {
+                    string("x") {
+                        allowed()
+                    }
+                }
+                stages {
+                    stage("build") {
+                        sh("echo hello")
+                    }
+                }
+            }
+        """.trimIndent()
+
+        val BROKEN_DEFAULT = """
+            pipeline {
+                parameters {
+                    string("x", defaultValue = "BAD") {
+                        pattern("[a-z]+")
+                    }
+                }
+                stages {
+                    stage("build") {
+                        sh("echo hello")
+                    }
+                }
+            }
+        """.trimIndent()
+
         val DECLARED = listOf(
-            ParameterSpec("target", "string", "staging"),
+            ParameterSpec("target", "string", ParameterDefault.Text("staging"), required = false),
             ParameterSpec("dryRun", "boolean"),
-            ParameterSpec("region", "choice", "eu", listOf("eu", "us")),
+            ParameterSpec(
+                "region",
+                "choice",
+                ParameterDefault.Text("eu"),
+                listOf("eu", "us"),
+                required = false,
+            ),
         )
     }
 }

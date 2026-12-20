@@ -1,6 +1,7 @@
 package dev.rubentxu.pipeline.v2.runtime
 
 import dev.rubentxu.pipeline.v2.domain.step.StepCapability
+import java.nio.file.Path
 
 /**
  * Capability key under which the engine supplies the [dev.rubentxu.pipeline.v2.events.EventSink] to a
@@ -405,9 +406,14 @@ interface PublishHtmlOperations {
      * when the directory is absent or nothing matched — never for a directory that could
      * not be read) with a closed [PublishHtmlSkipReason], or [PublishHtmlFailed] with
      * [dev.rubentxu.pipeline.v2.domain.FailureKind.SCRIPT] for user errors
-     * (empty match, traversal, symbolic link, over a size or count limit) and
+     * (empty match, traversal, symbolic link, an entry of the tree that is not a regular
+     * file, over a size or count limit) and
      * [dev.rubentxu.pipeline.v2.domain.FailureKind.INFRASTRUCTURE] for I/O errors.
      * A refused publication leaves no capture behind.
+     *
+     * An entry of the report tree that is neither a regular file nor a directory is
+     * refused with its cause, and [PublishHtmlInput.allowMissing] does not turn that
+     * refusal into a skip: an entry that cannot be captured is not an absence.
      */
     fun publish(input: PublishHtmlInput): PublishHtmlResult
 }
@@ -459,13 +465,21 @@ sealed interface PublishHtmlResult
  * @param entries One entry per captured file, each with the capture identity it is read back by.
  * @param targetPath Informational location of the visible copies; never a locator to infer from.
  * @param publicationId Opaque identity of this publication, distinct for every call.
- * @param entryPoints The `relPath`s of [entries] a viewer opens first; empty without an `index.html`.
+ * @param entryPoints The `relPath`s of [entries] a viewer opens first. This version admits
+ *   one form of entry point: the `index.html` at the root of the bundle, and only when the
+ *   author wrote one. A bundle without it declares no entry point, and the consumer lists
+ *   [entries] itself; no page is generated to stand in for it.
+ * @param pendingCleanup The stashed previous visibles the committed batch could not remove:
+ *   the publication is valid either way, and removing them reconciles the store. An empty
+ *   list means nothing stayed behind. This is the archive capture's declared residue
+ *   travelling in memory to the publication — no other store holds it.
  */
 data class PublishHtmlPublished(
     val entries: List<dev.rubentxu.pipeline.v2.events.HtmlReportEntry>,
     val targetPath: String,
     val publicationId: String,
     val entryPoints: List<String>,
+    val pendingCleanup: List<Path> = emptyList(),
 ) : PublishHtmlResult
 
 /**

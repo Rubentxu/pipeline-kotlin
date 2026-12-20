@@ -165,6 +165,15 @@ public final class dev/rubentxu/pipeline/v2/domain/BoundPurpose$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public final class dev/rubentxu/pipeline/v2/domain/BoundedRegex {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/BoundedRegex;
+	public static final field MAX_PATTERN_LENGTH I
+	public static final field MAX_REPETITION I
+	public final fun anchored (Ljava/lang/String;)Ljava/lang/String;
+	public final fun matches (Ljava/lang/String;Ljava/lang/String;)Z
+	public final fun refusalOf (Ljava/lang/String;)Ljava/lang/String;
+}
+
 public final class dev/rubentxu/pipeline/v2/domain/Capability {
 	public static final synthetic fun box-impl (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/Capability;
 	public static fun constructor-impl (Ljava/lang/String;)Ljava/lang/String;
@@ -226,6 +235,7 @@ public final class dev/rubentxu/pipeline/v2/domain/ClientInputRules {
 	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ClientInputRules;
 	public final fun getNAME_PATTERN ()Lkotlin/text/Regex;
 	public final fun getRESERVED_PREFIXES ()Ljava/util/List;
+	public final fun isReserved (Ljava/lang/String;)Z
 }
 
 public abstract interface class dev/rubentxu/pipeline/v2/domain/CompileResult {
@@ -313,9 +323,10 @@ public final class dev/rubentxu/pipeline/v2/domain/CompiledExecutionUnit$Single 
 
 public final class dev/rubentxu/pipeline/v2/domain/CompiledPipeline {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/CompiledPipeline$Companion;
-	public synthetic fun <init> (Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1-GV7yv6Y ()Ljava/lang/String;
+	public final fun component10 ()Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;
 	public final fun component2 ()Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;
 	public final fun component3 ()Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;
 	public final fun component4 ()Ljava/util/List;
@@ -324,10 +335,11 @@ public final class dev/rubentxu/pipeline/v2/domain/CompiledPipeline {
 	public final fun component7 ()Ljava/util/List;
 	public final fun component8 ()Ldev/rubentxu/pipeline/v2/domain/PostSpec;
 	public final fun component9-mHb7fao ()Ljava/lang/String;
-	public final fun copy-_tr2vc0 (Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/CompiledPipeline;
-	public static synthetic fun copy-_tr2vc0$default (Ldev/rubentxu/pipeline/v2/domain/CompiledPipeline;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/CompiledPipeline;
+	public final fun copy-zsM2k5Y (Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;)Ldev/rubentxu/pipeline/v2/domain/CompiledPipeline;
+	public static synthetic fun copy-zsM2k5Y$default (Ldev/rubentxu/pipeline/v2/domain/CompiledPipeline;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/SourceDescriptor;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/PostSpec;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/CompiledPipeline;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getEnvironment ()Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;
+	public final fun getForm ()Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;
 	public final fun getId-GV7yv6Y ()Ljava/lang/String;
 	public final fun getOptions ()Ljava/util/List;
 	public final fun getParameters ()Ljava/util/List;
@@ -448,8 +460,22 @@ public final class dev/rubentxu/pipeline/v2/domain/ContextKind$ENVIRONMENT : dev
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class dev/rubentxu/pipeline/v2/domain/ContextKind$ENVIRONMENT_ACTIVATION : dev/rubentxu/pipeline/v2/domain/ContextKind {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ContextKind$ENVIRONMENT_ACTIVATION;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class dev/rubentxu/pipeline/v2/domain/ContextKind$OUTPUT_DECORATOR : dev/rubentxu/pipeline/v2/domain/ContextKind {
 	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ContextKind$OUTPUT_DECORATOR;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ContextKind$TOOLS : dev/rubentxu/pipeline/v2/domain/ContextKind {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ContextKind$TOOLS;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -604,6 +630,41 @@ public final class dev/rubentxu/pipeline/v2/domain/ContextOverlay$Environment$Co
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public final class dev/rubentxu/pipeline/v2/domain/ContextOverlay$EnvironmentActivation : dev/rubentxu/pipeline/v2/domain/ContextOverlay {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ContextOverlay$EnvironmentActivation$Companion;
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3-mHb7fao ()Ljava/lang/String;
+	public final fun component4 ()Ljava/util/List;
+	public final fun component5 ()Ljava/util/List;
+	public final fun copy-9p3HRpg (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/ContextOverlay$EnvironmentActivation;
+	public static synthetic fun copy-9p3HRpg$default (Ldev/rubentxu/pipeline/v2/domain/ContextOverlay$EnvironmentActivation;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ContextOverlay$EnvironmentActivation;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCredentials ()Ljava/util/List;
+	public final fun getLock-mHb7fao ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getRevision ()Ljava/lang/String;
+	public final fun getTools ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ContextOverlay$EnvironmentActivation$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ContextOverlay$EnvironmentActivation$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ContextOverlay$EnvironmentActivation;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ContextOverlay$EnvironmentActivation;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ContextOverlay$EnvironmentActivation$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class dev/rubentxu/pipeline/v2/domain/ContextOverlay$OutputDecorator : dev/rubentxu/pipeline/v2/domain/ContextOverlay {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ContextOverlay$OutputDecorator$Companion;
 	public fun <init> (Ljava/lang/String;)V
@@ -686,6 +747,33 @@ public final synthetic class dev/rubentxu/pipeline/v2/domain/ContextOverlay$Time
 }
 
 public final class dev/rubentxu/pipeline/v2/domain/ContextOverlay$TimeoutOverlay$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ContextOverlay$Tools : dev/rubentxu/pipeline/v2/domain/ContextOverlay {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ContextOverlay$Tools$Companion;
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/ContextOverlay$Tools;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ContextOverlay$Tools;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ContextOverlay$Tools;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReleases ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ContextOverlay$Tools$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ContextOverlay$Tools$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ContextOverlay$Tools;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ContextOverlay$Tools;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ContextOverlay$Tools$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
@@ -1104,6 +1192,152 @@ public final class dev/rubentxu/pipeline/v2/domain/FailureKind$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public final class dev/rubentxu/pipeline/v2/domain/FormDescriptor {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/FormDescriptor$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/util/List;Ljava/util/List;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;Ljava/util/List;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;Ljava/util/List;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFields ()Ljava/util/List;
+	public final fun getGroups ()Ljava/util/List;
+	public final fun getPages ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/FormDescriptor$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/FormDescriptor$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/FormDescriptor$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/FormField {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/FormField$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/FormWidget;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/FormWidget;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ldev/rubentxu/pipeline/v2/domain/FormWidget;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/FormWidget;)Ldev/rubentxu/pipeline/v2/domain/FormField;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/FormField;Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/FormWidget;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/FormField;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getWidget ()Ldev/rubentxu/pipeline/v2/domain/FormWidget;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/FormField$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/FormField$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/FormField;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/FormField;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/FormField$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/FormGroup {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/FormGroup$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/FormGroup;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/FormGroup;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/FormGroup;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFields ()Ljava/util/List;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/FormGroup$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/FormGroup$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/FormGroup;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/FormGroup;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/FormGroup$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/FormPage {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/FormPage$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/FormPage;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/FormPage;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/FormPage;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFields ()Ljava/util/List;
+	public final fun getGroups ()Ljava/util/List;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/FormPage$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/FormPage$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/FormPage;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/FormPage;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/FormPage$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/FormWidget : java/lang/Enum {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/FormWidget$Companion;
+	public static final field SELECT Ldev/rubentxu/pipeline/v2/domain/FormWidget;
+	public static final field TEXT Ldev/rubentxu/pipeline/v2/domain/FormWidget;
+	public static final field TEXTAREA Ldev/rubentxu/pipeline/v2/domain/FormWidget;
+	public static final field TOGGLE Ldev/rubentxu/pipeline/v2/domain/FormWidget;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/FormWidget;
+	public static fun values ()[Ldev/rubentxu/pipeline/v2/domain/FormWidget;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/FormWidget$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public abstract interface class dev/rubentxu/pipeline/v2/domain/IdGenerator {
 	public abstract fun next ()Ljava/lang/String;
 }
@@ -1295,6 +1529,35 @@ public final class dev/rubentxu/pipeline/v2/domain/OperationId$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public final class dev/rubentxu/pipeline/v2/domain/OptionDependency {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/OptionDependency$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/OptionDependency;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/OptionDependency;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/OptionDependency;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getParameter ()Ljava/lang/String;
+	public final fun getType ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/OptionDependency$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/OptionDependency$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/OptionDependency;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/OptionDependency;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/OptionDependency$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class dev/rubentxu/pipeline/v2/domain/OptionSpec {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/OptionSpec$Companion;
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
@@ -1325,20 +1588,466 @@ public final class dev/rubentxu/pipeline/v2/domain/OptionSpec$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public abstract interface class dev/rubentxu/pipeline/v2/domain/ParameterCondition {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Companion;
+	public abstract fun canonicalText ()Ljava/lang/String;
+	public abstract fun referencedParameters ()Ljava/util/Set;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$All : dev/rubentxu/pipeline/v2/domain/ParameterCondition {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$All$Companion;
+	public fun <init> (Ljava/util/List;)V
+	public fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$All;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$All;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$All;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getConditions ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun referencedParameters ()Ljava/util/Set;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterCondition$All$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$All$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$All;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$All;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$All$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Any : dev/rubentxu/pipeline/v2/domain/ParameterCondition {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Any$Companion;
+	public fun <init> (Ljava/util/List;)V
+	public fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Any;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Any;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Any;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getConditions ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun referencedParameters ()Ljava/util/Set;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Any$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Any$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Any;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Any;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Any$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison : dev/rubentxu/pipeline/v2/domain/ParameterCondition {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison$Companion;
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;)V
+	public fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;
+	public final fun component2 ()Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+	public final fun component3 ()Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison;Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLeft ()Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;
+	public final fun getOperator ()Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+	public final fun getRight ()Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;
+	public fun hashCode ()I
+	public fun referencedParameters ()Ljava/util/Set;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Comparison$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$DefaultImpls {
+	public static fun canonicalText (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;)Ljava/lang/String;
+	public static fun referencedParameters (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;)Ljava/util/Set;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Not : dev/rubentxu/pipeline/v2/domain/ParameterCondition {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Not$Companion;
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;)V
+	public fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Not;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Not;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Not;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCondition ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
+	public fun hashCode ()I
+	public fun referencedParameters ()Ljava/util/Set;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Not$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Not$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Not;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition$Not;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterCondition$Not$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterConstraints {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Long;Ljava/lang/Long;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Long;Ljava/lang/Long;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/Integer;
+	public final fun component3 ()Ljava/lang/Integer;
+	public final fun component4 ()Ljava/lang/Long;
+	public final fun component5 ()Ljava/lang/Long;
+	public final fun component6 ()Ljava/util/List;
+	public final fun component7 ()Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;
+	public final fun copy (Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Long;Ljava/lang/Long;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;)Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Long;Ljava/lang/Long;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAllowedValues ()Ljava/util/List;
+	public final fun getFormat ()Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;
+	public final fun getMaxLength ()Ljava/lang/Integer;
+	public final fun getMaximum ()Ljava/lang/Long;
+	public final fun getMinLength ()Ljava/lang/Integer;
+	public final fun getMinimum ()Ljava/lang/Long;
+	public final fun getPattern ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isEmpty ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterConstraints$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterConstraints$Companion {
+	public final fun getNONE ()Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/domain/ParameterDefault {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Companion;
+	public abstract fun canonicalText ()Ljava/lang/String;
+	public abstract fun textOrNull ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Absent : dev/rubentxu/pipeline/v2/domain/ParameterDefault {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Absent;
+	public fun canonicalText ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+	public fun textOrNull ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional : dev/rubentxu/pipeline/v2/domain/ParameterDefault {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional$Companion;
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;)V
+	public fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
+	public final fun component2 ()Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;
+	public final fun component3 ()Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;)Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCondition ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
+	public final fun getWhenFalse ()Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;
+	public final fun getWhenTrue ()Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;
+	public fun hashCode ()I
+	public fun textOrNull ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Conditional$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterDefault$DefaultImpls {
+	public static fun canonicalText (Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;)Ljava/lang/String;
+	public static fun textOrNull (Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;)Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Flag : dev/rubentxu/pipeline/v2/domain/ParameterDefault {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Flag$Companion;
+	public fun <init> (Z)V
+	public fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Z
+	public final fun copy (Z)Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Flag;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Flag;ZILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Flag;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Z
+	public fun hashCode ()I
+	public fun textOrNull ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Flag$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Flag$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Flag;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Flag;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Flag$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Text : dev/rubentxu/pipeline/v2/domain/ParameterDefault {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Text$Companion;
+	public fun <init> (Ljava/lang/String;)V
+	public fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Text;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Text;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Text;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun textOrNull ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Text$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Text$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Text;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault$Text;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterDefault$Text$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterFormat : java/lang/Enum {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterFormat$Companion;
+	public static final field DATE Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;
+	public static final field DATE_TIME Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;
+	public static final field EMAIL Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;
+	public static final field IPV4 Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;
+	public static final field UUID Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;
+	public final fun accepts (Ljava/lang/String;)Z
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getWireName ()Ljava/lang/String;
+	public static fun valueOf (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;
+	public static fun values ()[Ldev/rubentxu/pipeline/v2/domain/ParameterFormat;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterFormat$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/domain/ParameterOperand {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Companion;
+	public abstract fun canonicalText ()Ljava/lang/String;
+	public abstract fun referencedParameters ()Ljava/util/Set;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOperand$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOperand$DefaultImpls {
+	public static fun canonicalText (Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;)Ljava/lang/String;
+	public static fun referencedParameters (Ldev/rubentxu/pipeline/v2/domain/ParameterOperand;)Ljava/util/Set;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOperand$Field : dev/rubentxu/pipeline/v2/domain/ParameterOperand {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Field$Companion;
+	public fun <init> (Ljava/lang/String;)V
+	public fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Field;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Field;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Field;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun referencedParameters ()Ljava/util/Set;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterOperand$Field$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Field$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Field;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Field;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOperand$Field$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal : dev/rubentxu/pipeline/v2/domain/ParameterOperand {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal$Companion;
+	public fun <init> (Ljava/lang/String;)V
+	public fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun referencedParameters ()Ljava/util/Set;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOperand$Literal$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOperator : java/lang/Enum {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterOperator$Companion;
+	public static final field EQUALS Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+	public static final field GREATER_OR_EQUAL Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+	public static final field GREATER_THAN Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+	public static final field LESS_OR_EQUAL Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+	public static final field LESS_THAN Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+	public static final field NOT_EQUALS Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+	public static fun values ()[Ldev/rubentxu/pipeline/v2/domain/ParameterOperator;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOperator$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOptionSource {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun canonicalText ()Ljava/lang/String;
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDependencies ()Ljava/util/List;
+	public final fun getProviderId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/ParameterOptionSource$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/ParameterOptionSource$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class dev/rubentxu/pipeline/v2/domain/ParameterSpec {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/ParameterSpec$Companion;
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;
 	public final fun component2 ()Ljava/lang/String;
-	public final fun component3 ()Ljava/lang/String;
+	public final fun component3 ()Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;
 	public final fun component4 ()Ljava/util/List;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;
-	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;
+	public final fun component5 ()Z
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;
+	public final fun component8 ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
+	public final fun component9 ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;Ljava/lang/String;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;Ljava/util/List;ZLjava/lang/String;Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/ParameterSpec;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActiveIf ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
 	public final fun getChoices ()Ljava/util/List;
-	public final fun getDefaultValue ()Ljava/lang/String;
+	public final fun getConstraints ()Ldev/rubentxu/pipeline/v2/domain/ParameterConstraints;
+	public final fun getDefaultValue ()Ldev/rubentxu/pipeline/v2/domain/ParameterDefault;
+	public final fun getDescription ()Ljava/lang/String;
 	public final fun getName ()Ljava/lang/String;
+	public final fun getOptions ()Ldev/rubentxu/pipeline/v2/domain/ParameterOptionSource;
+	public final fun getRequired ()Z
+	public final fun getRequiredIf ()Ldev/rubentxu/pipeline/v2/domain/ParameterCondition;
 	public final fun getType ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -2823,6 +3532,7 @@ public final class dev/rubentxu/pipeline/v2/domain/credentials/ZipBindingSpec : 
 
 public final class dev/rubentxu/pipeline/v2/domain/digest/Sha256 {
 	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/digest/Sha256;
+	public final fun finish (Ljava/security/MessageDigest;)Ljava/lang/String;
 	public final fun isSha256Hex (Ljava/lang/String;)Z
 	public final fun ofBytes ([B)Ljava/lang/String;
 	public final fun ofBytesPrefix ([BI)Ljava/lang/String;
@@ -5260,6 +5970,266 @@ public final class dev/rubentxu/pipeline/v2/domain/durable/WaitUntilReconciliati
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentComposition {
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentComposition$Composed : dev/rubentxu/pipeline/v2/domain/environment/EnvironmentComposition {
+	public fun <init> (Ljava/util/Map;)V
+	public final fun component1 ()Ljava/util/Map;
+	public final fun copy (Ljava/util/Map;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentComposition$Composed;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentComposition$Composed;Ljava/util/Map;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentComposition$Composed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEnvironment ()Ljava/util/Map;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentComposition$Refused : dev/rubentxu/pipeline/v2/domain/environment/EnvironmentComposition {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentComposition$Refused;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentComposition$Refused;Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentComposition$Refused;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReason ()Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentProvider {
+	public abstract fun resolve (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentResolution;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference$Companion;
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3-XttMAQo ()Ljava/lang/String;
+	public final fun copy-Dv8tnT0 (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;
+	public static synthetic fun copy-Dv8tnT0$default (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLock-XttMAQo ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getRevision ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal {
+	public abstract fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public abstract fun getMessage ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$ConflictingVariable : dev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal {
+	public fun <init> (Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;
+	public final fun component3 ()Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;
+	public final fun copy (Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$ConflictingVariable;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$ConflictingVariable;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$ConflictingVariable;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public final fun getFirstSource ()Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getSecondSource ()Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;
+	public final fun getVariable ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$InvalidDefinition : dev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$InvalidDefinition;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$InvalidDefinition;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$InvalidDefinition;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$LockMismatch : dev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal {
+	public synthetic fun <init> (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;
+	public final fun component2-mHb7fao ()Ljava/lang/String;
+	public final fun component3-mHb7fao ()Ljava/lang/String;
+	public final fun copy-sc1pPys (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$LockMismatch;
+	public static synthetic fun copy-sc1pPys$default (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$LockMismatch;Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$LockMismatch;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getComputed-mHb7fao ()Ljava/lang/String;
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getPinned-mHb7fao ()Ljava/lang/String;
+	public final fun getReference ()Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$NotFound : dev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$NotFound;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$NotFound;Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$NotFound;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getReference ()Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$ReservedVariable : dev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal {
+	public fun <init> (Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;
+	public final fun copy (Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$ReservedVariable;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$ReservedVariable;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$ReservedVariable;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getSource ()Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;
+	public final fun getVariable ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$RevisionMismatch : dev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;Ljava/lang/String;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$RevisionMismatch;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$RevisionMismatch;Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$RevisionMismatch;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getReference ()Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;
+	public final fun getResolvedRevision ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$ToolRefused : dev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$ToolRefused;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$ToolRefused;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$ToolRefused;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getReason ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$Unavailable : dev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$Unavailable;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$Unavailable;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$Unavailable;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$UnsupportedCredentialType : dev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2-znhjOio ()Ljava/lang/String;
+	public final fun copy-Bf3yznE (Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$UnsupportedCredentialType;
+	public static synthetic fun copy-Bf3yznE$default (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$UnsupportedCredentialType;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal$UnsupportedCredentialType;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCredentialsId-znhjOio ()Ljava/lang/String;
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public final fun getKind ()Ljava/lang/String;
+	public fun getMessage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentResolution {
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentResolution$Refused : dev/rubentxu/pipeline/v2/domain/environment/EnvironmentResolution {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentResolution$Refused;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentResolution$Refused;Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentResolution$Refused;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReason ()Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentResolution$Resolved : dev/rubentxu/pipeline/v2/domain/environment/EnvironmentResolution {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/environment/ReusableEnvironment;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/environment/ReusableEnvironment;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/environment/ReusableEnvironment;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentResolution$Resolved;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentResolution$Resolved;Ldev/rubentxu/pipeline/v2/domain/environment/ReusableEnvironment;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentResolution$Resolved;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDefinition ()Ldev/rubentxu/pipeline/v2/domain/environment/ReusableEnvironment;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource : java/lang/Enum {
+	public static final field CREDENTIALS Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;
+	public static final field TOOLS Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;
+	public static final field VARIABLES Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;
+	public final fun getDisplayName ()Ljava/lang/String;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;
+	public static fun values ()[Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentVariableSource;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/environment/ReusableEnvironment {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;
+	public final fun component5 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/environment/ReusableEnvironment;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/environment/ReusableEnvironment;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/environment/ReusableEnvironment;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCredentials ()Ljava/util/List;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getRevision ()Ljava/lang/String;
+	public final fun getTools ()Ljava/util/List;
+	public final fun getVariables ()Ldev/rubentxu/pipeline/v2/domain/EnvironmentSpec;
+	public fun hashCode ()I
+	public final fun lockDigest-mHb7fao ()Ljava/lang/String;
+	public final fun pinnedReference ()Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/environment/ReusableEnvironmentKt {
+	public static final fun checkAgainst (Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentReference;Ldev/rubentxu/pipeline/v2/domain/environment/ReusableEnvironment;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentRefusal;
+	public static final fun composeReusableEnvironment (Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/environment/ReusableEnvironment;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/environment/EnvironmentComposition;
+	public static final fun negotiatedVariable (Ldev/rubentxu/pipeline/v2/domain/credentials/CredentialBindingSpec;)Ljava/lang/String;
+}
+
 public final class dev/rubentxu/pipeline/v2/domain/identity/InvalidResourceRefException : java/lang/IllegalArgumentException {
 	public fun <init> (Ljava/lang/String;)V
 }
@@ -5700,6 +6670,194 @@ public final class dev/rubentxu/pipeline/v2/domain/isolation/TrustIntent : java/
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/isolation/TrustIntent;
 	public static fun values ()[Ldev/rubentxu/pipeline/v2/domain/isolation/TrustIntent;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/domain/option/OptionAnswer {
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionAnswer$Offered : dev/rubentxu/pipeline/v2/domain/option/OptionAnswer {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/option/OptionAnswer$Offered;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/OptionAnswer$Offered;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/OptionAnswer$Offered;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValues ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionAnswer$Refused : dev/rubentxu/pipeline/v2/domain/option/OptionAnswer {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;)Ldev/rubentxu/pipeline/v2/domain/option/OptionAnswer$Refused;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/OptionAnswer$Refused;Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/OptionAnswer$Refused;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRefusal ()Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionDependencyValue {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/option/OptionDependencyValue;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/OptionDependencyValue;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/OptionDependencyValue;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getParameter ()Ljava/lang/String;
+	public final fun getType ()Ljava/lang/String;
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/domain/option/OptionProvider {
+	public abstract fun getProviderId ()Ljava/lang/String;
+	public abstract fun options (Ljava/lang/String;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/option/OptionAnswer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionProviderRegistry {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/option/OptionProviderRegistry$Companion;
+	public synthetic fun <init> (Ljava/util/Map;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getAuthorizedIds ()Ljava/util/Set;
+	public final fun providerOf (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/option/OptionProvider;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionProviderRegistry$Companion {
+	public final fun getEMPTY ()Ldev/rubentxu/pipeline/v2/domain/option/OptionProviderRegistry;
+	public final fun of ([Ldev/rubentxu/pipeline/v2/domain/option/OptionProvider;)Ldev/rubentxu/pipeline/v2/domain/option/OptionProviderRegistry;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/domain/option/OptionRefusal {
+	public abstract fun getDetail ()Ljava/lang/String;
+	public abstract fun getParameter ()Ljava/lang/String;
+	public abstract fun getReason ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheDependencyIsMissing : dev/rubentxu/pipeline/v2/domain/option/OptionRefusal {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheDependencyIsMissing;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheDependencyIsMissing;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheDependencyIsMissing;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDependency ()Ljava/lang/String;
+	public fun getDetail ()Ljava/lang/String;
+	public fun getParameter ()Ljava/lang/String;
+	public fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheOptionsAreNotBounded : dev/rubentxu/pipeline/v2/domain/option/OptionRefusal {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheOptionsAreNotBounded;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheOptionsAreNotBounded;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheOptionsAreNotBounded;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getDetail ()Ljava/lang/String;
+	public final fun getLimit ()Ljava/lang/String;
+	public fun getParameter ()Ljava/lang/String;
+	public final fun getProviderId ()Ljava/lang/String;
+	public fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheProviderIsNotAuthorized : dev/rubentxu/pipeline/v2/domain/option/OptionRefusal {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheProviderIsNotAuthorized;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheProviderIsNotAuthorized;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheProviderIsNotAuthorized;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getDetail ()Ljava/lang/String;
+	public fun getParameter ()Ljava/lang/String;
+	public final fun getProviderId ()Ljava/lang/String;
+	public fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheProviderRefused : dev/rubentxu/pipeline/v2/domain/option/OptionRefusal {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheProviderRefused;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheProviderRefused;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal$TheProviderRefused;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getDetail ()Ljava/lang/String;
+	public fun getParameter ()Ljava/lang/String;
+	public final fun getProviderId ()Ljava/lang/String;
+	public fun getReason ()Ljava/lang/String;
+	public final fun getWhy ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/domain/option/OptionResolution {
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionResolution$Available : dev/rubentxu/pipeline/v2/domain/option/OptionResolution {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/option/ResolvedOptions;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/option/ResolvedOptions;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/option/ResolvedOptions;)Ldev/rubentxu/pipeline/v2/domain/option/OptionResolution$Available;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/OptionResolution$Available;Ldev/rubentxu/pipeline/v2/domain/option/ResolvedOptions;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/OptionResolution$Available;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getOptions ()Ldev/rubentxu/pipeline/v2/domain/option/ResolvedOptions;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionResolution$Refused : dev/rubentxu/pipeline/v2/domain/option/OptionResolution {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;)Ldev/rubentxu/pipeline/v2/domain/option/OptionResolution$Refused;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/OptionResolution$Refused;Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/OptionResolution$Refused;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRefusal ()Ldev/rubentxu/pipeline/v2/domain/option/OptionRefusal;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/OptionResolver {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/option/OptionResolver;
+	public static final field MAX_OPTIONS I
+	public static final field MAX_VALUE_LENGTH I
+	public final fun resolveAll (Ljava/util/List;Ljava/util/Map;Ldev/rubentxu/pipeline/v2/domain/option/OptionProviderRegistry;)Ldev/rubentxu/pipeline/v2/domain/option/OptionResolution;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/ResolvedOptions {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/option/ResolvedOptions$Companion;
+	public synthetic fun <init> (Ljava/util/Map;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getParameters ()Ljava/util/Set;
+	public final fun of (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/option/ResolvedParameterOptions;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/ResolvedOptions$Companion {
+	public final fun getEMPTY ()Ldev/rubentxu/pipeline/v2/domain/option/ResolvedOptions;
+	public final fun of (Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/option/ResolvedOptions;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/option/ResolvedParameterOptions {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/option/ResolvedParameterOptions;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/option/ResolvedParameterOptions;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/option/ResolvedParameterOptions;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDependencies ()Ljava/util/List;
+	public final fun getParameter ()Ljava/lang/String;
+	public final fun getProviderId ()Ljava/lang/String;
+	public final fun getValues ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class dev/rubentxu/pipeline/v2/domain/post/PostCondition : java/lang/Enum {
@@ -7443,8 +8601,24 @@ public final class dev/rubentxu/pipeline/v2/domain/step/BodyContextProjection$En
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class dev/rubentxu/pipeline/v2/domain/step/BodyContextProjection$EnvironmentActivation : dev/rubentxu/pipeline/v2/domain/step/BodyContextProjection {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/step/BodyContextProjection$EnvironmentActivation;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getRequiredContextKind ()Ldev/rubentxu/pipeline/v2/domain/ContextKind;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class dev/rubentxu/pipeline/v2/domain/step/BodyContextProjection$Timestamps : dev/rubentxu/pipeline/v2/domain/step/BodyContextProjection {
 	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/step/BodyContextProjection$Timestamps;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getRequiredContextKind ()Ldev/rubentxu/pipeline/v2/domain/ContextKind;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/step/BodyContextProjection$ToolActivation : dev/rubentxu/pipeline/v2/domain/step/BodyContextProjection {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/step/BodyContextProjection$ToolActivation;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getRequiredContextKind ()Ldev/rubentxu/pipeline/v2/domain/ContextKind;
 	public fun hashCode ()I
@@ -7937,6 +9111,25 @@ public final class dev/rubentxu/pipeline/v2/domain/step/BodyRuntimeValue$Directo
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class dev/rubentxu/pipeline/v2/domain/step/BodyRuntimeValue$EnvironmentActivationValue : dev/rubentxu/pipeline/v2/domain/step/BodyRuntimeValue {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3-mHb7fao ()Ljava/lang/String;
+	public final fun component4 ()Ljava/util/List;
+	public final fun component5 ()Ljava/util/List;
+	public final fun copy-9p3HRpg (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/step/BodyRuntimeValue$EnvironmentActivationValue;
+	public static synthetic fun copy-9p3HRpg$default (Ldev/rubentxu/pipeline/v2/domain/step/BodyRuntimeValue$EnvironmentActivationValue;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/step/BodyRuntimeValue$EnvironmentActivationValue;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCredentials ()Ljava/util/List;
+	public final fun getLock-mHb7fao ()Ljava/lang/String;
+	public final fun getMaterializations ()Ljava/util/List;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getRevision ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class dev/rubentxu/pipeline/v2/domain/step/BodyRuntimeValue$EnvironmentValue : dev/rubentxu/pipeline/v2/domain/step/BodyRuntimeValue {
 	public fun <init> (Ljava/util/Map;)V
 	public final fun component1 ()Ljava/util/Map;
@@ -7951,6 +9144,17 @@ public final class dev/rubentxu/pipeline/v2/domain/step/BodyRuntimeValue$Environ
 public final class dev/rubentxu/pipeline/v2/domain/step/BodyRuntimeValue$None : dev/rubentxu/pipeline/v2/domain/step/BodyRuntimeValue {
 	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/step/BodyRuntimeValue$None;
 	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/step/BodyRuntimeValue$ToolValue : dev/rubentxu/pipeline/v2/domain/step/BodyRuntimeValue {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/step/BodyRuntimeValue$ToolValue;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/step/BodyRuntimeValue$ToolValue;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/step/BodyRuntimeValue$ToolValue;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMaterializations ()Ljava/util/List;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -8237,6 +9441,17 @@ public final class dev/rubentxu/pipeline/v2/domain/step/ExecutionContextPatch$En
 public final class dev/rubentxu/pipeline/v2/domain/step/ExecutionContextPatch$None : dev/rubentxu/pipeline/v2/domain/step/ExecutionContextPatch {
 	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/step/ExecutionContextPatch$None;
 	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/step/ExecutionContextPatch$Tools : dev/rubentxu/pipeline/v2/domain/step/ExecutionContextPatch {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/step/ExecutionContextPatch$Tools;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/step/ExecutionContextPatch$Tools;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/step/ExecutionContextPatch$Tools;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMaterializations ()Ljava/util/List;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -9847,6 +11062,682 @@ public abstract interface class dev/rubentxu/pipeline/v2/domain/step/artifact/Wo
 public final class dev/rubentxu/pipeline/v2/domain/step/artifact/WorkspaceMaterializationPlanner {
 	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/step/artifact/WorkspaceMaterializationPlanner;
 	public final fun plan (Ldev/rubentxu/pipeline/v2/domain/step/artifact/MaterializationRequest;)Ldev/rubentxu/pipeline/v2/domain/step/artifact/MaterializationPlan;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/domain/tool/ToolAcquisition {
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolAcquisition$Acquired : dev/rubentxu/pipeline/v2/domain/tool/ToolAcquisition {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/tool/ToolHandle;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolHandle;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/tool/ToolHandle;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolAcquisition$Acquired;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolAcquisition$Acquired;Ldev/rubentxu/pipeline/v2/domain/tool/ToolHandle;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolAcquisition$Acquired;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHandle ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolHandle;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolAcquisition$Refused : dev/rubentxu/pipeline/v2/domain/tool/ToolAcquisition {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolAcquisition$Refused;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolAcquisition$Refused;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolAcquisition$Refused;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReason ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue$Companion;
+	public fun <init> ()V
+	public fun <init> (ILjava/util/List;Ljava/util/List;Ljava/util/List;Z)V
+	public synthetic fun <init> (ILjava/util/List;Ljava/util/List;Ljava/util/List;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/util/List;
+	public final fun component5 ()Z
+	public final fun copy (ILjava/util/List;Ljava/util/List;Ljava/util/List;Z)Ldev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue;ILjava/util/List;Ljava/util/List;Ljava/util/List;ZILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAllowedBackends ()Ljava/util/List;
+	public final fun getAllowedSources ()Ljava/util/List;
+	public final fun getOffline ()Z
+	public final fun getRecipes ()Ljava/util/List;
+	public final fun getSchema ()I
+	public fun hashCode ()I
+	public final fun platformsFor (Ljava/lang/String;Ljava/lang/String;)Ljava/util/List;
+	public final fun recipeFor-M1UgiWI (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRecipe;
+	public final fun sourceApproved (Ljava/lang/String;)Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolCatalogue$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/domain/tool/ToolComposition {
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolComposition$Composed : dev/rubentxu/pipeline/v2/domain/tool/ToolComposition {
+	public fun <init> (Ljava/util/Map;)V
+	public final fun component1 ()Ljava/util/Map;
+	public final fun copy (Ljava/util/Map;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolComposition$Composed;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolComposition$Composed;Ljava/util/Map;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolComposition$Composed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEnvironment ()Ljava/util/Map;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolComposition$Refused : dev/rubentxu/pipeline/v2/domain/tool/ToolComposition {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolComposition$Refused;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolComposition$Refused;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolComposition$Refused;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReason ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/domain/tool/ToolHandle : java/lang/AutoCloseable {
+	public abstract fun close ()V
+	public abstract fun getMaterialization ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolMaterialization;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits$Companion;
+	public static final field DEFAULT_MAX_INSTALLED_BYTES J
+	public static final field DEFAULT_MAX_INSTALLED_FILES I
+	public static final field DEFAULT_MAX_OUTPUT_BYTES J
+	public static final field DEFAULT_TIMEOUT_SECONDS J
+	public fun <init> ()V
+	public fun <init> (JJJI)V
+	public synthetic fun <init> (JJJIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun component4 ()I
+	public final fun copy (JJJI)Ldev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits;JJJIILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMaxInstalledBytes ()J
+	public final fun getMaxInstalledFiles ()I
+	public final fun getMaxOutputBytes ()J
+	public final fun getTimeoutSeconds ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolInstallLimits$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolLock {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/tool/ToolLock$Companion;
+	public fun <init> ()V
+	public fun <init> (ILjava/util/List;)V
+	public synthetic fun <init> (ILjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (ILjava/util/List;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolLock;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolLock;ILjava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolLock;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun find-M1UgiWI (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolLockEntry;
+	public final fun getEntries ()Ljava/util/List;
+	public final fun getSchema ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+	public final fun withEntry (Ldev/rubentxu/pipeline/v2/domain/tool/ToolLockEntry;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolLock;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/tool/ToolLock$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/tool/ToolLock$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolLock;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/tool/ToolLock;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolLock$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolLockEntry {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/tool/ToolLockEntry$Companion;
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3-FjNVBZ4 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7-mHb7fao ()Ljava/lang/String;
+	public final fun copy-CfPGedM (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolLockEntry;
+	public static synthetic fun copy-CfPGedM$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolLockEntry;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolLockEntry;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBackend ()Ljava/lang/String;
+	public final fun getDigest-mHb7fao ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getPlatform-FjNVBZ4 ()Ljava/lang/String;
+	public final fun getSource ()Ljava/lang/String;
+	public final fun getToolSpec ()Ljava/lang/String;
+	public final fun getVersion ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/tool/ToolLockEntry$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/tool/ToolLockEntry$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolLockEntry;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/tool/ToolLockEntry;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolLockEntry$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolMaterialization {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/tool/ToolMaterialization$Companion;
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRelease;Ljava/lang/String;Ljava/util/List;Ljava/util/Map;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRelease;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/util/Map;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRelease;Ljava/lang/String;Ljava/util/List;Ljava/util/Map;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolMaterialization;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolMaterialization;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRelease;Ljava/lang/String;Ljava/util/List;Ljava/util/Map;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolMaterialization;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBinDirectories ()Ljava/util/List;
+	public final fun getExports ()Ljava/util/Map;
+	public final fun getRelease ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRelease;
+	public final fun getRoot ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/tool/ToolMaterialization$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/tool/ToolMaterialization$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolMaterialization;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/tool/ToolMaterialization;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolMaterialization$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolPlatform {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/tool/ToolPlatform$Companion;
+	public static final synthetic fun box-impl (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolPlatform;
+	public static fun constructor-impl (Ljava/lang/String;)Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public static fun equals-impl (Ljava/lang/String;Ljava/lang/Object;)Z
+	public static final fun equals-impl0 (Ljava/lang/String;Ljava/lang/String;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static fun hashCode-impl (Ljava/lang/String;)I
+	public fun toString ()Ljava/lang/String;
+	public static fun toString-impl (Ljava/lang/String;)Ljava/lang/String;
+	public final synthetic fun unbox-impl ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/tool/ToolPlatform$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/tool/ToolPlatform$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize-4VbP1XU (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/String;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize-3t0L1XY (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/String;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolPlatform$Companion {
+	public final fun current-FjNVBZ4 ()Ljava/lang/String;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/domain/tool/ToolProvider {
+	public abstract fun acquire (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolAcquisition;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolProviderKt {
+	public static final fun composeToolEnvironment (Ljava/lang/String;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolComposition;
+	public static final fun verificationRefusal (Ldev/rubentxu/pipeline/v2/domain/tool/ToolMaterialization;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRecipe {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/Map;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3-FjNVBZ4 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Ljava/util/List;
+	public final fun component8 ()Ljava/util/Map;
+	public final fun component9 ()Ljava/util/List;
+	public final fun copy-mWQyjS8 (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/Map;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRecipe;
+	public static synthetic fun copy-mWQyjS8$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRecipe;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/Map;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRecipe;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBackend ()Ljava/lang/String;
+	public final fun getBinDirs ()Ljava/util/List;
+	public final fun getExecutables ()Ljava/util/List;
+	public final fun getExports ()Ljava/util/Map;
+	public final fun getKey ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getPlatform-FjNVBZ4 ()Ljava/lang/String;
+	public final fun getSource ()Ljava/lang/String;
+	public final fun getToolSpec ()Ljava/lang/String;
+	public final fun getVersion ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/tool/ToolRecipe$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/tool/ToolRecipe$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRecipe;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRecipe;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public abstract interface class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public abstract fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public abstract fun getMessage ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$BackendNotAllowed : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$BackendNotAllowed;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$BackendNotAllowed;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$BackendNotAllowed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBackend ()Ljava/lang/String;
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getRequirement ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$CatalogueInvalid : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$CatalogueInvalid;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$CatalogueInvalid;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$CatalogueInvalid;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$ConflictingExports : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$ConflictingExports;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$ConflictingExports;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$ConflictingExports;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public final fun getFirstTool ()Ljava/lang/String;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getSecondTool ()Ljava/lang/String;
+	public final fun getVariable ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$ContentMismatch : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public synthetic fun <init> (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public final fun component2-mHb7fao ()Ljava/lang/String;
+	public final fun component3-mHb7fao ()Ljava/lang/String;
+	public final fun copy-sc1pPys (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$ContentMismatch;
+	public static synthetic fun copy-sc1pPys$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$ContentMismatch;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$ContentMismatch;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActual-mHb7fao ()Ljava/lang/String;
+	public final fun getExpected-mHb7fao ()Ljava/lang/String;
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getRequirement ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$DigestMismatch : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public synthetic fun <init> (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public final fun component2-mHb7fao ()Ljava/lang/String;
+	public final fun component3-mHb7fao ()Ljava/lang/String;
+	public final fun copy-sc1pPys (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$DigestMismatch;
+	public static synthetic fun copy-sc1pPys$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$DigestMismatch;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$DigestMismatch;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActual-mHb7fao ()Ljava/lang/String;
+	public final fun getExpected-mHb7fao ()Ljava/lang/String;
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getRequirement ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$DuplicateTool : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$DuplicateTool;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$DuplicateTool;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$DuplicateTool;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$IncompatiblePlatform : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$IncompatiblePlatform;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$IncompatiblePlatform;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$IncompatiblePlatform;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActual ()Ljava/lang/String;
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getRequired ()Ljava/lang/String;
+	public final fun getRequirement ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InstallationCancelled : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InstallationCancelled;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InstallationCancelled;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InstallationCancelled;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getRequirement ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InstallationFailed : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InstallationFailed;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InstallationFailed;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InstallationFailed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getRequirement ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InstallationTimedOut : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;J)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public final fun component2 ()J
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;J)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InstallationTimedOut;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InstallationTimedOut;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;JILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InstallationTimedOut;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getRequirement ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public final fun getTimeoutSeconds ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InstallerUnavailable : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InstallerUnavailable;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InstallerUnavailable;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InstallerUnavailable;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InvalidDescriptor : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InvalidDescriptor;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InvalidDescriptor;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$InvalidDescriptor;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getRequirement ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$NotInstalled : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$NotInstalled;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$NotInstalled;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$NotInstalled;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getRequirement ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$NotRelocatable : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$NotRelocatable;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$NotRelocatable;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$NotRelocatable;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getRequirement ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$OfflineUnavailable : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$OfflineUnavailable;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$OfflineUnavailable;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$OfflineUnavailable;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getRequirement ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$ReservedExport : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$ReservedExport;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$ReservedExport;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$ReservedExport;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getTool ()Ljava/lang/String;
+	public final fun getVariable ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$SourceNotApproved : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$SourceNotApproved;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$SourceNotApproved;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$SourceNotApproved;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getRequirement ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public final fun getSource ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$Unavailable : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$Unavailable;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$Unavailable;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$Unavailable;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getReason ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$Unconfigured : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$Unconfigured;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public fun getMessage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$VersionMismatch : dev/rubentxu/pipeline/v2/domain/tool/ToolRefusal {
+	public fun <init> (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;)V
+	public final fun component1 ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$VersionMismatch;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$VersionMismatch;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRefusal$VersionMismatch;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getFailureKind ()Ldev/rubentxu/pipeline/v2/domain/FailureKind;
+	public final fun getInstalledVersion ()Ljava/lang/String;
+	public fun getMessage ()Ljava/lang/String;
+	public final fun getRequirement ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRelease {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/tool/ToolRelease$Companion;
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3-mHb7fao ()Ljava/lang/String;
+	public final fun copy-qzwx6tk (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRelease;
+	public static synthetic fun copy-qzwx6tk$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRelease;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRelease;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDigest-mHb7fao ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getVersion ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun satisfies ()Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/tool/ToolRelease$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/tool/ToolRelease$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRelease;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRelease;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRelease$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRequirement {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement$Companion;
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3-XttMAQo ()Ljava/lang/String;
+	public final fun copy-Dv8tnT0 (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public static synthetic fun copy-Dv8tnT0$default (Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDigest-XttMAQo ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getVersion ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/domain/tool/ToolRequirement$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/domain/tool/ToolRequirement$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public abstract interface class dev/rubentxu/pipeline/v2/domain/workspace/DestructiveAuthorization {

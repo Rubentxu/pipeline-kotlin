@@ -3,7 +3,14 @@ package dev.rubentxu.pipeline.v2.domain
 import dev.rubentxu.pipeline.v2.domain.post.PostCondition
 import kotlinx.serialization.Serializable
 
-/** Immutable, inspectable pipeline definition produced before execution. */
+/**
+ * Immutable, inspectable pipeline definition produced before execution.
+ *
+ * The [form] is the presentation the pipeline declares for its [parameters], and it is
+ * `null` for a pipeline that declares none: a pipeline that says nothing about how its
+ * parameters are shown is described by the parameters alone. The form is not an authority:
+ * which values are accepted is the declaration's, and the form never changes it.
+ */
 @Serializable
 data class CompiledPipeline(
     val id: DefinitionId,
@@ -15,6 +22,7 @@ data class CompiledPipeline(
     val stages: List<StageNode>,
     val post: PostSpec? = null,
     val pluginLockDigest: Digest,
+    val form: FormDescriptor? = null,
 ) {
     init {
         require(stages.map(StageNode::id).toSet().size == stages.size) {
@@ -171,25 +179,52 @@ sealed interface StageOption {
  *
  * The name and the type must not be blank: a parameter nobody can name, or
  * whose type is empty, is a declaration no caller could satisfy. The type is
- * a name and not a parsed type — the domain does not interpret it. The
- * default is the text a caller may supply instead of a value; `null` means
- * the parameter declares none.
+ * a name and not a parsed type — the domain does not interpret it.
+ *
+ * The [defaultValue] is the value a caller may supply instead of a value: a
+ * [ParameterDefault], so "declares no default" ([ParameterDefault.Absent]),
+ * "declares the empty text" ([ParameterDefault.Text] with an empty value)
+ * and "declares a value" are three distinct declarations, and a boolean
+ * default is a [ParameterDefault.Flag] rather than a text.
+ *
+ * The [required] is the obligation the declaration states, and it is
+ * INDEPENDENT of the default: a parameter may be required and carry a
+ * default, and required-ness is never inferred from the presence or absence
+ * of [defaultValue]. The [description] is the explanation a form generated
+ * from the contract reads; `null` means the parameter declares none.
  *
  * The [choices] are the texts a parameter of a closed set accepts, and they
  * are EMPTY for a parameter whose type is not closed. The domain does not
  * read them either: it carries the declaration, and whoever validates a
  * value against it is the one that knows what the type means.
  *
- * A parameter with no default is a parameter a caller has to satisfy: the
- * obligation is derived from the absence of the default and not stored as a
- * field of its own, because there is only one way for it to be written.
+ * The [constraints] are the declarative rules a text value has to satisfy:
+ * a bounded regular expression, a length range, an integer range, a closed
+ * set and a named format, carried as data. The domain carries them and does
+ * not interpret them; the validator of the parameter channel judges whether
+ * they are legal, whether they fit the declared type and whether a value or
+ * a default satisfies them.
+ *
+ * The [activeIf] and the [requiredIf] are the CONDITIONAL rules of the
+ * parameter, carried as the typed expression they are: [activeIf] says when
+ * the parameter is part of the run at all — a parameter whose condition does
+ * not hold is INACTIVE, and an inactive parameter carries no value and is not
+ * exported — and [requiredIf] says when the obligation of the parameter
+ * holds. Both read other declared parameters, so a declaration whose
+ * conditions form a cycle cannot be resolved and is refused.
  */
 @Serializable
 data class ParameterSpec(
     val name: String,
     val type: String,
-    val defaultValue: String? = null,
+    val defaultValue: ParameterDefault = ParameterDefault.Absent,
     val choices: List<String> = emptyList(),
+    val required: Boolean = true,
+    val description: String? = null,
+    val constraints: ParameterConstraints = ParameterConstraints.NONE,
+    val activeIf: ParameterCondition? = null,
+    val requiredIf: ParameterCondition? = null,
+    val options: ParameterOptionSource? = null,
 ) {
     init {
         require(name.isNotBlank()) { "ParameterSpec.name must not be blank" }
@@ -628,6 +663,43 @@ sealed interface ContextOverlay {
      */
     @Serializable
     data class RetryOverlay(val count: Int, val conditions: List<String>?) : ContextOverlay
+
+    /**
+     * The tool releases a body scope activated around its children.
+     *
+     * The frame records identities only: which release of which tool ran,
+     * under the digest that verified it. Where a release is installed is a
+     * fact of the machine that acquired it, and a path recorded here would
+     * age into a lie on any other machine — and into a dangling reference
+     * on this one once the scope that held it has ended.
+     */
+    @Serializable
+    data class Tools(
+        val releases: List<dev.rubentxu.pipeline.v2.domain.tool.ToolRelease>,
+    ) : ContextOverlay
+
+    /**
+     * The reusable environment a body scope activated around its children.
+     *
+     * The frame records identities only: which environment ran, at which
+     * revision, under which lock, which tool releases it activated and
+     * which credentials it bound — by identifier, never by value, and with
+     * no path, because where a release or a materialized file lives is a
+     * fact of the machine that acquired it for this scope. A record that
+     * held either would age into a lie on any other machine, and a record
+     * that held a secret value would publish what the scope exists to keep
+     * out of the journal. Rebuilding the scope on a later attempt starts
+     * from these identities: the definition is resolved again against its
+     * pins, and the tools and credentials are acquired again.
+     */
+    @Serializable
+    data class EnvironmentActivation(
+        val name: String,
+        val revision: String,
+        val lock: Digest,
+        val tools: List<dev.rubentxu.pipeline.v2.domain.tool.ToolRelease>,
+        val credentials: List<CredentialsId>,
+    ) : ContextOverlay
 }
 
 /**

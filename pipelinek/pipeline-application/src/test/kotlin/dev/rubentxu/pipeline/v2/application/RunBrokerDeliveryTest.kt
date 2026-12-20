@@ -57,6 +57,60 @@ class RunBrokerDeliveryTest {
     }
 
     @Test
+    fun `a sealed tool run with no broker factory names a credential broker in the child argv`(@TempDir root: Path) {
+        val port = FakePort { request, sink -> sink.append(receiptOf(request)) }
+        val toolSessions = ToolProviderSessions().apply {
+            assertInstanceOf(ProviderRegistrationOutcome.Registered::class.java, register("digest-of-the-client", "tools"))
+        }
+        val supervisor = supervisor(
+            root,
+            port,
+            brokers = null,
+            credentialSessions = CredentialProviderSessions(),
+            toolSessions = toolSessions,
+            brokersRoot = root.resolve("brokers"),
+        )
+
+        val outcome = supervisor.start(request(toolProvider = "tools"))
+
+        assertInstanceOf(ServiceStartOutcome.Accepted::class.java, outcome)
+        val argv = argvOf(port.requests.single())
+        val credentialBroker = argv[argv.indexOf(CREDENTIAL_BROKER_OPTION) + 1]
+        val toolBroker = argv[argv.indexOf(TOOL_BROKER_OPTION) + 1]
+        assertEquals(credentialBroker, toolBroker, "one lease directory carries both brokers of the remote run")
+        assertTrue(
+            Path.of(credentialBroker).startsWith(root.resolve("brokers")),
+            "the broker directory is the lease below the brokers root: $credentialBroker",
+        )
+    }
+
+    @Test
+    fun `an unsealed tool run with no broker factory keeps the local credential seam`(@TempDir root: Path) {
+        val port = FakePort { request, sink -> sink.append(receiptOf(request)) }
+        val toolSessions = ToolProviderSessions().apply {
+            assertInstanceOf(ProviderRegistrationOutcome.Registered::class.java, register("digest-of-the-client", "tools"))
+        }
+        val supervisor = supervisor(
+            root,
+            port,
+            brokers = null,
+            credentialSessions = null,
+            toolSessions = toolSessions,
+            brokersRoot = root.resolve("brokers"),
+        )
+
+        val outcome = supervisor.start(request(toolProvider = "tools"))
+
+        assertInstanceOf(ServiceStartOutcome.Accepted::class.java, outcome)
+        val argv = argvOf(port.requests.single())
+        assertFalse(
+            argv.contains(CREDENTIAL_BROKER_OPTION),
+            "a run of a service that was not sealed keeps opening its credentials locally, as it always did",
+        )
+        assertTrue(argv.contains(TOOL_BROKER_OPTION), "the tool broker is still named")
+    }
+
+    @Test
     fun `a broker that cannot be opened stops the run before the child exists and says why in fixed words`(
         @TempDir root: Path,
     ) {
@@ -123,6 +177,9 @@ class RunBrokerDeliveryTest {
         root: Path,
         port: DurableTaskRuntime,
         brokers: RunBrokerFactory?,
+        credentialSessions: CredentialProviderSessions? = null,
+        toolSessions: ToolProviderSessions? = null,
+        brokersRoot: Path? = null,
     ): ServiceRunSupervisor {
         val scripts = Files.createDirectories(root.resolve("scripts"))
         Files.writeString(scripts.resolve("build.kts"), "print(1)")
@@ -148,7 +205,12 @@ class RunBrokerDeliveryTest {
                 startDeadlineMillis = 5_000L,
             ),
             supervisionRoot = root.resolve("supervisions"),
-            collaborators = ServiceCollaborators(brokers = brokers),
+            collaborators = ServiceCollaborators(
+                brokers = brokers,
+                credentialSessions = credentialSessions,
+                toolSessions = toolSessions,
+                brokersRoot = brokersRoot,
+            ),
         )
     }
 
@@ -158,11 +220,13 @@ class RunBrokerDeliveryTest {
     private fun request(
         script: String = "build.kts",
         clientDigest: String = "digest-of-the-client",
+        toolProvider: String? = null,
     ): ServiceStartRequest = ServiceStartRequest(
         script = script,
         workspace = null,
         idempotencyKey = null,
         credentialDigest = clientDigest,
+        toolProvider = toolProvider,
     )
 
     /**
@@ -208,5 +272,6 @@ class RunBrokerDeliveryTest {
 
     private companion object {
         const val CREDENTIAL_BROKER_OPTION = "--credential-broker"
+        const val TOOL_BROKER_OPTION = "--tool-broker"
     }
 }

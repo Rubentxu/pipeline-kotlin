@@ -1,43 +1,5 @@
 
 // The telemetry export, at the boundary a consumer actually reaches it.
-//
-// THE GUARANTEE UNDER TRIAL
-//
-// A consumer that asks the product for a run's telemetry gets an export it
-// can USE: every line names the trace it belongs to, the branches of a
-// parallel stage are distinguishable from one another, the OpenTelemetry
-// rendering carries that same trace together with the run's metrics in the
-// TWO standard documents a collector reads, says WHICH producer published
-// them, and the OpenTelemetry shape asked for on its own is REFUSED instead
-// of rendered with no run behind it.
-//
-// The unit rows guard the projection and the parser. What they cannot reach
-// is the seam between them: a real run, a real event store, the real binary
-// and the real exit code. This scenario walks that seam once, on purpose,
-// so the wiring has a witness.
-//
-// WHY A NESTED RUN
-//
-// The export describes a run that has ALREADY finished, so the scenario has
-// to produce one before it can read it. The run below is a nested one, with
-// its own database and its own control root inside this scenario's own
-// workspace: it shares no state with the scenario that observes it, and its
-// run id is READ from the control root it wrote, never invented.
-//
-// WHY THE MARKERS AND NOT AN ABORT
-//
-// Each check prints its own marker when it holds and its own failure token
-// when it does not, and the run carries on to the next one. The verdict
-// comes from the `expect-stdout` directives above: a missing marker is a red
-// row that NAMES the guarantee that was lost, instead of a run that stopped
-// at the first failure and hid the rest. The failure tokens never contain
-// an expected marker, so a failure can never be read as a pass.
-//
-// HOW THE PRODUCT IS REACHED
-//
-// Through the entry point the launcher writes for this scenario, which
-// carries this scenario's own clock: a question that hangs stops with the
-// scenario instead of hanging the suite.
 
 val product = System.getenv("PIPELINEK_E2E_PRODUCT")
     ?: error("PIPELINEK_E2E_PRODUCT is not set: this scenario must run under examples/run.sh")
@@ -46,9 +8,6 @@ pipeline {
     stages {
         stage("telemetry") {
             // The nested run: three branches inside one stage, so a span id
-            // built from the stage and the ordinal alone would collapse them
-            // into one and the export would describe a run that never
-            // happened.
             sh(
                 """
                 cat > inner.pipeline.kts <<'INNER'
@@ -88,10 +47,6 @@ pipeline {
             )
 
             // The export, line by line. Every line has to name the trace it
-            // belongs to: a reader that receives ONE line -- the last one, a
-            // line filtered out of a stream -- has to be able to say which
-            // run it is looking at without consulting the header that came
-            // before it.
             sh(
                 """
                 run_id="${'$'}(cat run-id.txt 2>/dev/null || true)"
@@ -129,15 +84,6 @@ pipeline {
             )
 
             // The same export, rendered in the OpenTelemetry shape: two
-            // standard documents, one carrying the trace of the run it
-            // describes and one carrying the metrics a collector reads. It
-            // is the SAME export, not another one -- the policy ran once
-            // and only the shape changed.
-            //
-            // TWO documents, because a collector reads spans in a trace
-            // request and metrics in a metrics request, and a document
-            // carrying both is a document no collector accepts. One request
-            // per line, so the export stays a stream a consumer can tail.
             sh(
                 """
                 run_id="${'$'}(cat run-id.txt 2>/dev/null || true)"
@@ -183,8 +129,6 @@ pipeline {
             )
 
             // The shape asked for on its own: it renders the telemetry
-            // export, so without the export it has no run to render, and the
-            // product says so instead of printing an empty document.
             sh(
                 """
                 run_id="${'$'}(cat run-id.txt 2>/dev/null || true)"

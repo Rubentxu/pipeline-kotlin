@@ -162,7 +162,14 @@ class JUnitResultsStepDefinition : StepDefinition<JUnitResultsInput, JUnitResult
             // larger chunks efficiently without crossing our cap.
             BufferedInputStream(rawStream, 64 * 1024).use { stream ->
                 try {
-                    JUnitReportParser.parse(stream, reportPath.toString())
+                    // The budget the input declares is the budget the parser
+                    // holds the document to: the cap is applied while the report
+                    // is read, and not only to the size of the file.
+                    JUnitReportParser.parse(
+                        stream,
+                        reportPath.toString(),
+                        JUnitParseLimits(maxBytes = input.maxReportBytes),
+                    )
                 } catch (e: JUnitReportParseException) {
                     return@StepHandler JUnitResultsOutput(
                         summary = emptySummary(reportPath),

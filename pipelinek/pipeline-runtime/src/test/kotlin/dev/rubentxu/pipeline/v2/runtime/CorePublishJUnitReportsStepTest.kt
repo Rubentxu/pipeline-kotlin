@@ -169,6 +169,24 @@ class CorePublishJUnitReportsStepTest {
         override fun openCapture(receipt: CaptureReceipt): CapturedBytesResult = delegate.openCapture(receipt)
     }
 
+    /**
+     * The production adapter, wrapped so the workspace changes ONCE, right after the
+     * step's own selection and before the copy's: the exact window the budget law must
+     * survive — the tree the publication selected is not the tree the copy retains.
+     */
+    private class MutatingBeforeCapture(
+        private val delegate: ArchiveArtifactsOperations,
+        private val mutationRoot: Path,
+        private val mutation: (Path) -> Unit,
+    ) : ArchiveArtifactsOperations {
+        override fun archive(input: ArchiveArtifactsInput): ArchiveArtifactsResult {
+            mutation(mutationRoot)
+            return delegate.archive(input)
+        }
+
+        override fun openCapture(receipt: CaptureReceipt): CapturedBytesResult = delegate.openCapture(receipt)
+    }
+
     private class Seams(
         private val site: ExecutionLocation,
         private val ops: ArchiveArtifactsOperations,
@@ -234,6 +252,36 @@ class CorePublishJUnitReportsStepTest {
         ArchiveArtifactsSuccess(relPaths.map { receipt(it) }),
         workspace,
     )
+
+    /** The context the limits are asked against, with the capture port the verdict reads from. */
+    private fun contextWith(ops: ArchiveArtifactsOperations): StepHandlerContext = StepHandlerContext(
+        runId = RunId("run-1"),
+        stepIndex = 0,
+        capabilities = Seams(
+            site = ExecutionLocation(
+                workspace = WorkspaceLease.Managed(workspace),
+                cwd = workspace,
+            ),
+            ops = ops,
+        ),
+    )
+
+    /**
+     * The retention tree of the stage holds NOTHING: no digest address, no capture record
+     * and no visible copy. A refused capture must not leave a publication behind that a
+     * consumer could read as an archived one.
+     */
+    private fun assertNothingRetained() {
+        val stageDir = controlRoot.resolve("artefacts/run-1/stage-a")
+        if (!Files.isDirectory(stageDir)) return
+        val stream = Files.walk(stageDir)
+        try {
+            val leftovers = stream.filter { Files.isRegularFile(it) }.toList()
+            assertTrue(leftovers.isEmpty(), "the refused capture left bytes behind: $leftovers")
+        } finally {
+            stream.close()
+        }
+    }
 
     // ---- AC #1: the producer declares type and format; nothing is guessed from names ----
 
@@ -544,6 +592,213 @@ class CorePublishJUnitReportsStepTest {
             "the refusal names the aggregate the set carries, got: ${failed.message}",
         )
         assertEquals(0, ops.readBacks.size, "the aggregate ceiling decides before the first byte leaves the store")
+    }
+
+    @Test
+    fun `a selection at the exact published reports limit succeeds while excess stops before archiving`() {
+        Files.createDirectories(workspace.resolve("r"))
+        Files.writeString(workspace.resolve("r/a.xml"), surefireXml)
+        Files.writeString(workspace.resolve("r/b.xml"), vitestXml)
+        val context = StepHandlerContext(
+            runId = RunId("run-1"),
+            stepIndex = 0,
+            capabilities = Seams(
+                site = ExecutionLocation(
+                    workspace = WorkspaceLease.Managed(workspace),
+                    cwd = workspace,
+                ),
+                ops = successOps("r/a.xml", "r/b.xml"),
+            ),
+        )
+
+        val exact = CorePublishJUnitReportsStep.executeWithLimits(
+            input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+            ctx = context,
+            maxPublishedReports = 2,
+        )
+        assertEquals(2, assertInstanceOf(PublishedReportsOutput::class.java, exact).receipts.size)
+
+        Files.writeString(workspace.resolve("r/c.xml"), surefireXml)
+        Files.writeString(workspace.resolve("r/d.xml"), vitestXml)
+        val excessOps = successOps("r/a.xml", "r/b.xml", "r/c.xml", "r/d.xml")
+        val excessCtx = StepHandlerContext(
+            runId = RunId("run-1"),
+            stepIndex = 0,
+            capabilities = Seams(
+                site = ExecutionLocation(
+                    workspace = WorkspaceLease.Managed(workspace),
+                    cwd = workspace,
+                ),
+                ops = excessOps,
+            ),
+        )
+
+        val refused = CorePublishJUnitReportsStep.executeWithLimits(
+            input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+            ctx = excessCtx,
+            maxPublishedReports = 2,
+        )
+        val failed = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, refused)
+        assertEquals(FailureKind.USER, failed.failureKind)
+        assertTrue(failed.message.contains("ceiling of 2"), failed.message)
+        assertTrue(excessOps.inputs.isEmpty(), "excess selection must stop before invoking the capture port")
+    }
+
+    @Test
+    fun `an unreadable directory during JUnit selection fails as infrastructure even when optional`() {
+        val locked = Files.createDirectories(workspace.resolve("locked"))
+        Files.writeString(locked.resolve("a.xml"), surefireXml)
+        assertTrue(locked.toFile().setExecutable(false) && locked.toFile().setReadable(false))
+        try {
+            val ops = successOps()
+            val output = execute(
+                PublishJUnitReportsInput(artifacts = "locked/*.xml", required = false),
+                ops,
+            )
+
+            val failed = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, output)
+            assertEquals(FailureKind.INFRASTRUCTURE, failed.failureKind)
+            assertTrue(failed.message.contains(locked.toString()), failed.message)
+            assertTrue(ops.inputs.isEmpty(), "an unreadable directory must not invoke the capture port")
+        } finally {
+            locked.toFile().setReadable(true)
+            locked.toFile().setExecutable(true)
+        }
+    }
+
+    @Test
+    fun `overflowing aggregate receipt sizes are refused before any read-back`() {
+        Files.createDirectories(workspace.resolve("r"))
+        Files.writeString(workspace.resolve("r/a.xml"), surefireXml)
+        val huge = (Long.MAX_VALUE / 2L) + 10L
+        val ops = FakeArchiveOps(
+            ArchiveArtifactsSuccess(
+                listOf(
+                    receiptNaming("g/huge-1.xml", BlobId("0".repeat(64)), huge),
+                    receiptNaming("g/huge-2.xml", BlobId("1".repeat(64)), huge),
+                ),
+            ),
+            workspace,
+        )
+
+        val output = execute(PublishJUnitReportsInput(artifacts = "r/*.xml"), ops)
+
+        val failed = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, output)
+        assertEquals(FailureKind.USER, failed.failureKind)
+        assertTrue(failed.message.contains("more than"), failed.message)
+        assertTrue(failed.message.contains("aggregate ceiling"), failed.message)
+        assertEquals(0, ops.readBacks.size)
+    }
+
+    @Test
+    fun `a capture whose total is the largest representable one is refused naming the total it holds`() {
+        Files.createDirectories(workspace.resolve("r"))
+        Files.writeString(workspace.resolve("r/a.xml"), surefireXml)
+        val ops = FakeArchiveOps(
+            ArchiveArtifactsSuccess(
+                listOf(receiptNaming("g/huge.xml", BlobId("0".repeat(64)), Long.MAX_VALUE)),
+            ),
+            workspace,
+        )
+
+        val output = execute(PublishJUnitReportsInput(artifacts = "r/*.xml"), ops)
+
+        val failed = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, output)
+        assertEquals(FailureKind.USER, failed.failureKind)
+        assertTrue(failed.message.contains(Long.MAX_VALUE.toString()), failed.message)
+        assertEquals(0, ops.readBacks.size)
+    }
+
+    @Test
+    fun `a budget of zero reports and a budget of zero bytes are limits and not crashes`() {
+        Files.createDirectories(workspace.resolve("r"))
+        Files.writeString(workspace.resolve("r/a.xml"), surefireXml)
+
+        val noReports = CorePublishJUnitReportsStep.executeWithLimits(
+            input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+            ctx = contextWith(successOps()),
+            maxPublishedReports = 0,
+        )
+        val refusedByCount = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, noReports)
+        assertEquals(FailureKind.USER, refusedByCount.failureKind)
+        assertTrue(refusedByCount.message.contains("ceiling of 0"), refusedByCount.message)
+
+        val noBytes = CorePublishJUnitReportsStep.executeWithLimits(
+            input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+            ctx = contextWith(successOps("r/a.xml")),
+            maxTotalPublishedBytes = 0L,
+        )
+        val refusedByBytes = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, noBytes)
+        assertEquals(FailureKind.USER, refusedByBytes.failureKind)
+        assertTrue(refusedByBytes.message.contains("aggregate ceiling"), refusedByBytes.message)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            CorePublishJUnitReportsStep.executeWithLimits(
+                input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+                ctx = contextWith(successOps()),
+                maxPublishedReports = -1,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            CorePublishJUnitReportsStep.executeWithLimits(
+                input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+                ctx = contextWith(successOps()),
+                maxTotalPublishedBytes = -1L,
+            )
+        }
+    }
+
+    @Test
+    fun `a set at the exact aggregate byte ceiling is published while one byte over is refused before read-back`() {
+        Files.createDirectories(workspace.resolve("r"))
+        val fileA = workspace.resolve("r/a.xml")
+        val fileB = workspace.resolve("r/b.xml")
+        Files.writeString(fileA, surefireXml)
+        Files.writeString(fileB, vitestXml)
+        val exactTotal = Files.size(fileA) + Files.size(fileB)
+
+        val exactOps = successOps("r/a.xml", "r/b.xml")
+        val exactCtx = StepHandlerContext(
+            runId = RunId("run-1"),
+            stepIndex = 0,
+            capabilities = Seams(
+                site = ExecutionLocation(
+                    workspace = WorkspaceLease.Managed(workspace),
+                    cwd = workspace,
+                ),
+                ops = exactOps,
+            ),
+        )
+        val exact = CorePublishJUnitReportsStep.executeWithLimits(
+            input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+            ctx = exactCtx,
+            maxTotalPublishedBytes = exactTotal,
+        )
+        val published = assertInstanceOf(PublishedReportsOutput::class.java, exact)
+        assertEquals(2, published.receipts.size)
+        assertEquals(exactTotal, published.receipts.sumOf { it.sizeBytes })
+
+        val overOps = successOps("r/a.xml", "r/b.xml")
+        val overCtx = StepHandlerContext(
+            runId = RunId("run-1"),
+            stepIndex = 0,
+            capabilities = Seams(
+                site = ExecutionLocation(
+                    workspace = WorkspaceLease.Managed(workspace),
+                    cwd = workspace,
+                ),
+                ops = overOps,
+            ),
+        )
+        val over = CorePublishJUnitReportsStep.executeWithLimits(
+            input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+            ctx = overCtx,
+            maxTotalPublishedBytes = exactTotal - 1L,
+        )
+        val failed = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, over)
+        assertEquals(FailureKind.USER, failed.failureKind)
+        assertTrue(failed.message.contains("aggregate ceiling"), failed.message)
+        assertEquals(0, overOps.readBacks.size)
     }
 
     @Test
@@ -918,6 +1173,30 @@ class CorePublishJUnitReportsStepTest {
     }
 
     @Test
+    fun `the declared residue of a committed batch travels with the publication`() {
+        Files.createDirectories(workspace.resolve("r"))
+        Files.writeString(workspace.resolve("r/ok.xml"), surefireXml)
+        val pending = tempDir.resolve("control").resolve(".backup-left-behind")
+        val ops = FakeArchiveOps(
+            ArchiveArtifactsSuccess(
+                files = listOf(receipt("r/ok.xml")),
+                pendingCleanup = listOf(pending),
+                cleanupCause = java.io.IOException("the store went away"),
+            ),
+            workspace,
+        )
+
+        val output = execute(PublishJUnitReportsInput(artifacts = "r/*.xml"), ops)
+
+        val published = assertInstanceOf(PublishedReportsOutput::class.java, output)
+        assertEquals(
+            listOf(pending.toString()),
+            published.pendingCleanup,
+            "the declared residue travels with the publication instead of being dropped",
+        )
+    }
+
+    @Test
     fun `the output codec carries every publication form through a round-trip`() {
         // The scripted form decodes this codec's text to hand the value back to the script, so
         // every fact of the three forms must survive encode→decode: a renamed output key dies
@@ -936,8 +1215,19 @@ class CorePublishJUnitReportsStepTest {
                     tests = 0, failures = 0, errors = 0, skipped = 0,
                 ),
             ),
+            pendingCleanup = listOf(".backup-1"),
         )
         assertEquals(published, codec.decode(codec.encode(published)))
+        // A payload written before the field existed declares no leftovers, never invented ones.
+        val legacy = assertInstanceOf(
+            PublishedReportsOutput::class.java,
+            codec.decode(
+                EncodedStepValue(
+                    """{"kind":"junitPublish","status":"PUBLISHED","group":"unit","reports":[]}""",
+                ),
+            ),
+        )
+        assertEquals(emptyList<String>(), legacy.pendingCleanup)
 
         val absent = AbsentOptionalReportsOutput(artifacts = "r/**/*.xml", group = null)
         assertEquals(absent, codec.decode(codec.encode(absent)))
@@ -1040,5 +1330,176 @@ class CorePublishJUnitReportsStepTest {
         assertEquals(1, sink.appended.filterIsInstance<ArtifactArchived>().size, "the capture happened before the parse")
         val retention = controlRoot.resolve("artefacts/run-1/stage-a/_blobs")
         assertTrue(Files.list(retention).use { it.findAny().isPresent }, "the captured bytes are the ones the parse refused")
+    }
+
+    // ---- the budget belongs to the copy that retains the bytes ----
+    //
+    // The publication's ceilings are not a preflight: the operation that copies is the
+    // one that retains the bytes, so it is the one that consumes them. These rows are
+    // measured against the PRODUCTION adapter, over the window where the tree changes
+    // between the step's own selection and the copy's — the window in which the copy
+    // used to take more than the publication allowed, and to keep it.
+
+    @Test
+    fun `the publication hands its budget to the copy that retains the bytes`() {
+        Files.createDirectories(workspace.resolve("r"))
+        Files.writeString(workspace.resolve("r/a.xml"), surefireXml)
+        val ops = successOps("r/a.xml")
+
+        CorePublishJUnitReportsStep.executeWithLimits(
+            input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+            ctx = contextWith(ops),
+            maxPublishedReports = 7,
+            maxTotalPublishedBytes = 4096L,
+        )
+
+        val limits = ops.inputs.single().captureLimits
+        assertEquals(
+            ArchiveCaptureLimits(
+                maxFiles = 7,
+                maxTotalBytes = 4096L,
+                maxFileBytes = PublishJUnitReportsInput.DEFAULT_MAX_REPORT_BYTES,
+            ),
+            limits,
+            "the copy must receive the budget of the publication that owns the capture",
+        )
+    }
+
+    @Test
+    fun `a set that grew between the selection and the capture is refused by the copy, and nothing of it is retained`() {
+        // THE LAW, and the window it survives: the tree grows AFTER the step's selection
+        // and BEFORE the copy's own. The selection passed; the copy is the owner of the
+        // budget, so the copy refuses the set that no longer fits — and retains nothing
+        // of it: no bytes, no capture record, and no archive announcing it.
+        Files.createDirectories(workspace.resolve("r"))
+        Files.writeString(workspace.resolve("r/a.xml"), surefireXml)
+        Files.createDirectories(controlRoot)
+        val sink = RecordingSink()
+        val adapter = ArchiveArtifactsOperationsAdapter(
+            runIdString = "run-1",
+            stageIdentity = StageIdentity(name = "stage-a", index = 0),
+            controlDirRoot = controlRoot,
+            eventSink = sink,
+            executionLocation = ExecutionLocation(
+                workspace = WorkspaceLease.Managed(workspace),
+                cwd = workspace,
+            ),
+        )
+        val ops = MutatingBeforeCapture(adapter, workspace) { root ->
+            Files.writeString(root.resolve("r/b.xml"), vitestXml)
+        }
+
+        val refused = CorePublishJUnitReportsStep.executeWithLimits(
+            input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+            ctx = contextWith(ops),
+            maxPublishedReports = 1,
+        )
+
+        val failed = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, refused)
+        assertEquals(FailureKind.USER, failed.failureKind)
+        assertTrue(failed.message.contains("ceiling of 1"), failed.message)
+        assertTrue(
+            failed.message.contains("capture failed"),
+            "the refusal must come from the copy that retains the bytes, got: ${failed.message}",
+        )
+        assertNothingRetained()
+        assertTrue(
+            sink.appended.none { it is ArtifactArchived },
+            "a refused publication must not be announced as archived",
+        )
+    }
+
+    @Test
+    fun `a report that grew between the selection and the capture is refused by the copy's byte budget, and what the copy took is taken back`() {
+        // The same window, measured in BYTES: the first report fits the ceiling and is
+        // retained; the second one grows past what is left before the copy reads it. The
+        // copy refuses — and takes back the bytes it had already retained, so no
+        // publication survives that looks like a success.
+        Files.createDirectories(workspace.resolve("r"))
+        Files.writeString(workspace.resolve("r/a.xml"), surefireXml)
+        Files.createDirectories(controlRoot)
+        val sink = RecordingSink()
+        val adapter = ArchiveArtifactsOperationsAdapter(
+            runIdString = "run-1",
+            stageIdentity = StageIdentity(name = "stage-a", index = 0),
+            controlDirRoot = controlRoot,
+            eventSink = sink,
+            executionLocation = ExecutionLocation(
+                workspace = WorkspaceLease.Managed(workspace),
+                cwd = workspace,
+            ),
+        )
+        val ceiling = surefireXml.length.toLong() * 2
+        val ops = MutatingBeforeCapture(adapter, workspace) { root ->
+            // The first report doubles AFTER the selection; the second one appears with
+            // the size that no longer fits beside it.
+            Files.writeString(root.resolve("r/a.xml"), surefireXml + surefireXml)
+            Files.writeString(root.resolve("r/b.xml"), surefireXml)
+        }
+
+        val refused = CorePublishJUnitReportsStep.executeWithLimits(
+            input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+            ctx = contextWith(ops),
+            maxTotalPublishedBytes = ceiling,
+        )
+
+        val failed = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, refused)
+        assertEquals(FailureKind.USER, failed.failureKind)
+        assertTrue(failed.message.contains("ceiling of $ceiling"), failed.message)
+        assertTrue(
+            failed.message.contains("capture failed"),
+            "the refusal must come from the copy that retains the bytes, got: ${failed.message}",
+        )
+        assertNothingRetained()
+        assertTrue(
+            sink.appended.none { it is ArtifactArchived },
+            "a refused publication must not be announced as archived",
+        )
+    }
+
+    @Test
+    fun `the receipt names the bytes the copy retained when the report changed between the selection and the capture`() {
+        // The receipt is minted from what the STORE holds, never from what the selection
+        // measured: the report that grew before the copy read it is published with the
+        // grown size and with the summary of the grown bytes.
+        Files.createDirectories(workspace.resolve("r"))
+        Files.writeString(workspace.resolve("r/a.xml"), surefireXml)
+        Files.createDirectories(controlRoot)
+        val sink = RecordingSink()
+        val adapter = ArchiveArtifactsOperationsAdapter(
+            runIdString = "run-1",
+            stageIdentity = StageIdentity(name = "stage-a", index = 0),
+            controlDirRoot = controlRoot,
+            eventSink = sink,
+            executionLocation = ExecutionLocation(
+                workspace = WorkspaceLease.Managed(workspace),
+                cwd = workspace,
+            ),
+        )
+        val ops = MutatingBeforeCapture(adapter, workspace) { root ->
+            Files.writeString(root.resolve("r/a.xml"), rewrittenXml)
+        }
+
+        val published = assertInstanceOf(
+            PublishedReportsOutput::class.java,
+            CorePublishJUnitReportsStep.executeWithLimits(
+                input = PublishJUnitReportsInput(artifacts = "r/*.xml"),
+                ctx = contextWith(ops),
+            ),
+        )
+
+        val report = published.receipts.single()
+        assertEquals(rewrittenXml.length.toLong(), report.sizeBytes, "the receipt names the RETAINED bytes")
+        assertEquals(Sha256.ofText(rewrittenXml), report.sha256)
+        val blob = controlRoot.resolve("artefacts/run-1/stage-a/_blobs").resolve(report.sha256)
+        assertEquals(report.sizeBytes, Files.size(blob), "the retained bytes are the ones the receipt names")
+        val capturedSummary = JUnitReportParser.parse(Files.newInputStream(blob), "blob")
+        assertEquals(capturedSummary.tests, report.tests, "the summary is the parse of the retained bytes")
+        assertEquals(capturedSummary.failures, report.failures)
+        assertNotEquals(
+            3,
+            report.tests,
+            "the summary describes the report the copy retained, not the one the selection saw",
+        )
     }
 }

@@ -120,6 +120,27 @@ data class RunPolicy(
      */
     val parameters: dev.rubentxu.pipeline.v2.domain.step.RunParameterValues =
         dev.rubentxu.pipeline.v2.domain.step.RunParameterValues.EMPTY,
+    /**
+     * The provider the run resolves its `withTools` scopes through.
+     *
+     * It is a POLICY input: it is what the caller was given — the installations of this machine,
+     * or the broker of a controller the run was started under. It is null by default, and null
+     * means "the installations of this machine", which is the historical behaviour: a run that
+     * was given no provider resolves its tools locally, and a run that was given one never
+     * looks there. The two are never combined.
+     */
+    val toolProvider: dev.rubentxu.pipeline.v2.domain.tool.ToolProvider? = null,
+    /**
+     * The provider the run resolves its `withEnvironment` references through.
+     *
+     * It is a POLICY input: it is what the caller was given — the catalogue of
+     * this machine, or the source a controller the run was started under
+     * publishes. It is null by default, and null means "the catalogue of this
+     * machine", which is the historical behaviour: a run that was given no
+     * provider resolves its environments locally, and a run that was given one
+     * never looks there. The two are never combined.
+     */
+    val environmentProvider: dev.rubentxu.pipeline.v2.domain.environment.EnvironmentProvider? = null,
 )
 
 /**

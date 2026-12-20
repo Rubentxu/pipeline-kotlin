@@ -1,5 +1,4 @@
 // dir() subdirectory semantics + effective cwd coherence.
-// Enters a subdir via dir(), writes through sh, verifies fileExists there.
 pipeline {
     stages {
         stage("dir-contract") {

@@ -214,6 +214,29 @@ class ServiceCredentialBrokersTest {
     }
 
     @Test
+    fun `a connected-only service that grants no credential still composes a broker factory and opens nothing`() {
+        val opened = AtomicInteger(0)
+
+        val composed = composeServiceBrokers(
+            authorizations = authorizations(grants = emptySet()),
+            brokersRoot = tmp.resolve("brokers"),
+            environment = mapOf(CredentialsStorePath.ENV_VAR to tmp.resolve("store.bin").toString()),
+            opening = {
+                opened.incrementAndGet()
+                ServiceCredentialAccess.Opened(ProviderDouble())
+            },
+            connectedOnly = true,
+        )
+
+        val result = assertInstanceOf(ServiceBrokers.Composed::class.java, composed)
+        val factory = checkNotNull(result.factory) { "remote tooling needs a broker factory even with no credential granted" }
+        assertNull(result.provider, "and no local provider behind it: the remote run has nowhere local to look")
+        assertNull(factory.localProvider(), "the factory hands out no local provider")
+        assertTrue(factory.grantsFor(TOKEN).isEmpty(), "zero permissions were granted")
+        assertEquals(0, opened.get(), "the local store is not opened to compose a factory with no provider")
+    }
+
+    @Test
     fun `a store that cannot be opened is a service that does not start`() {
         val composed = composeServiceBrokers(
             authorizations = authorizations(grants = GRANTS),

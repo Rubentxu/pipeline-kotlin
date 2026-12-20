@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.application
 
+import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.service.ServiceCodec
 import dev.rubentxu.pipeline.v2.service.ServiceRefusal
@@ -120,7 +121,10 @@ class ApprovedManifestDescriberTest {
     fun `a name a start refuses is refused here with the same refusal`() {
         approved(SCRIPT, BODY, CONTRACT)
         val outside = Files.writeString(root.resolve("outside.kts"), BODY)
-        Files.writeString(root.resolve("outside.kts" + ParameterManifest.SUFFIX), ParameterManifest.encode(ParameterManifest.digestOf(outside), CONTRACT))
+        Files.writeString(
+            root.resolve("outside.kts" + ParameterManifest.SUFFIX),
+            ParameterManifest.encode(ParameterManifest.digestOf(outside), CONTRACT, ENGINE_VERSION),
+        )
 
         for (name in listOf("../outside.kts", outside.toString(), "", "missing.kts")) {
             assertEquals(
@@ -144,7 +148,7 @@ class ApprovedManifestDescriberTest {
         val script = Files.writeString(scripts.resolve(name), body)
         Files.writeString(
             scripts.resolve(name + ParameterManifest.SUFFIX),
-            ParameterManifest.encode(ParameterManifest.digestOf(script), contract),
+            ParameterManifest.encode(ParameterManifest.digestOf(script), contract, ENGINE_VERSION),
         )
     }
 
@@ -156,11 +160,12 @@ class ApprovedManifestDescriberTest {
 
     private companion object {
         const val SCRIPT: String = "deploy.pipeline.kts"
+        const val ENGINE_VERSION: String = "0.109.0"
         const val BODY: String = "pipeline { }\n"
 
         val CONTRACT: List<ParameterSpec> = listOf(
             ParameterSpec("target", "string"),
-            ParameterSpec("region", "choice", "eu", listOf("eu", "us")),
+            ParameterSpec("region", "choice", ParameterDefault.Text("eu"), listOf("eu", "us"), required = false),
         )
     }
 }

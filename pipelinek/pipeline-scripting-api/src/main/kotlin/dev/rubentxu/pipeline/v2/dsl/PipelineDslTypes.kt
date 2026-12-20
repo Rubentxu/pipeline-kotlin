@@ -39,6 +39,18 @@ data class PipelineSpec(
      * entry at all.
      */
     val post: PostConditionSpec = PostConditionSpec(),
+
+    /**
+     * The PRESENTATION the pipeline declares for its [parameters].
+     *
+     * It is `null` for a pipeline that declares none, and that is a different statement from
+     * declaring a form with no fields: a pipeline that says nothing about how its parameters
+     * are shown is described by the parameters alone.
+     *
+     * The presentation is not an authority. Which values are accepted is the declaration's,
+     * and the presentation never changes it.
+     */
+    val form: dev.rubentxu.pipeline.v2.domain.FormDescriptor? = null,
 )
 
 /**

@@ -60,6 +60,9 @@ import dev.rubentxu.pipeline.v2.runtime.materialization.WORKSPACE_FILE_MATERIALI
  * | `workspace.file.materialize.v1` | EXPERIMENTAL | `v0.103.0`  |
  * | `stash.generation.read.v1`    | EXPERIMENTAL | `v0.103.0`    |
  * | `stash.import.v1`             | EXPERIMENTAL | `v0.103.0`    |
+ * | `tools.provider.v1`           | EXPERIMENTAL | `v0.105.0`    |
+ * | `tools.provider.withoutcredentials.v1` | EXPERIMENTAL | `v0.109.0` |
+ * | `tools.provider.acquirebudget.v1` | EXPERIMENTAL | `v0.109.0` |
  *
  * The table used to live in a second file, inside the module that implements
  * the runtime ports, and that file claimed to be the canonical one. It was a
@@ -203,7 +206,7 @@ import dev.rubentxu.pipeline.v2.runtime.materialization.WORKSPACE_FILE_MATERIALI
  * or to refuse — never to assume.
  */
 object SdkCapabilities {
-    /** All 17 capabilities this build knows. */
+    /** Every capability this build knows. */
     val ALL: List<CapabilityEntry> = listOf(
         CapabilityEntry(
             // Announced, and NOT delivered by this build. The output plane's refusal vocabulary
@@ -396,6 +399,40 @@ object SdkCapabilities {
             id = STASH_IMPORT_CAPABILITY_ID,
             status = CapabilityStatus.EXPERIMENTAL,
             firstPublished = "v0.103.0",
+        ),
+        CapabilityEntry(
+            // The tool provider sessions of the service: `tool.provider.*` and the
+            // `toolProvider` field of `run.start`. A build that does not list this id serves
+            // none of them and refuses a start that names one, and a consumer learns that here
+            // instead of from a refused session. EXPERIMENTAL because the shape may still
+            // change.
+            id = "tools.provider.v1",
+            status = CapabilityStatus.EXPERIMENTAL,
+            firstPublished = "v0.105.0",
+        ),
+        CapabilityEntry(
+            // The tool provider sessions of a sealed service with no credential granted: a run may
+            // name a tool provider and no credential provider, and the service serves its tools
+            // while its child is given a credential broker that holds no local provider and
+            // refuses every credential it is asked for. A build that does not list this id offers
+            // no such run, so a consumer refuses explicitly instead of granting a credential
+            // nobody will use. EXPERIMENTAL because the shape may still change.
+            id = "tools.provider.withoutcredentials.v1",
+            status = CapabilityStatus.EXPERIMENTAL,
+            firstPublished = "v0.109.0",
+        ),
+        CapabilityEntry(
+            // The budget of a tool acquisition: a poll answers with the relative time an ask
+            // has left and the time until it can no longer be renewed, and the provider renews
+            // the slice while it works, bounded by the deadline of the run that asked and by
+            // the longest ask a session allows. A build that does not list this id hands the
+            // ask over with no budget and knows no renewal, so a consumer that needs the time
+            // for a long installation refuses explicitly instead of racing a silent deadline.
+            // A consumer that never renews reads the same poll as before, with no budget on
+            // it. EXPERIMENTAL because the shape may still change.
+            id = "tools.provider.acquirebudget.v1",
+            status = CapabilityStatus.EXPERIMENTAL,
+            firstPublished = "v0.109.0",
         ),
     )
 

@@ -70,6 +70,9 @@ GIT_ENV = {
 def load_classifier():
     spec = importlib.util.spec_from_file_location("classify_diff_under_test", CLASSIFIER)
     module = importlib.util.module_from_spec(spec)
+    # dataclasses resolves the class's module through sys.modules while the
+    # module is still executing, so it must be registered before exec_module.
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -496,6 +499,8 @@ class MutantsAreKilled(unittest.TestCase):
         """Whether the law, run over the mutated COPY, fails. The cheap laws go first."""
         text = source.read_text()
         self.assertEqual(1, text.count(old), f"mutant {name!r}: the text it mutates is not there exactly once")
+        if not laws:
+            raise RuntimeError(f"{name}: did not measure (no law was run)")
         with tempfile.TemporaryDirectory() as scratch:
             mutated = Path(scratch) / source.name
             mutated.write_text(text.replace(old, new))
@@ -504,8 +509,14 @@ class MutantsAreKilled(unittest.TestCase):
                     [sys.executable, str(Path(__file__).resolve()), law],
                     env={**GIT_ENV, variable: str(mutated)}, capture_output=True, text=True,
                 )
-                if result.returncode != 0:
+                # Only a failed assertion kills: under mutation the runner
+                # answers 3 for that alone, and any other non-zero answer --
+                # a copy that does not load, an executor error, a selection
+                # that ran no case -- measured nothing and earns no credit.
+                if result.returncode == 3:
                     return True
+                if result.returncode != 0:
+                    raise RuntimeError(f"{name}: {law} did not measure (exit {result.returncode})")
         return False
 
     def survivors(self, mutants, source: Path, variable: str, laws: list[str]) -> list[str]:
@@ -514,6 +525,32 @@ class MutantsAreKilled(unittest.TestCase):
                 lambda m: self.judge(m[0], source, m[1], m[2], variable, laws), mutants,
             ))
         return [m[0] for m, killed in zip(mutants, verdicts) if not killed]
+
+    def test_an_unchanged_copy_is_not_a_kill(self):
+        source = CLASSIFIER.read_text()
+        self.assertFalse(self.judge(
+            "an unchanged copy", CLASSIFIER, source, source,
+            "CLASSIFY_DIFF_UNDER_TEST", ["ClassifierLaw", "SyntheticDiffsThroughGit"],
+        ))
+
+    def test_a_copy_that_does_not_load_is_not_measured_not_killed(self):
+        source = CLASSIFIER.read_text()
+        with self.assertRaisesRegex(RuntimeError, "did not measure"):
+            self.judge(
+                "a copy that does not load", CLASSIFIER, source,
+                'raise ImportError("diagnostic")\n',
+                "CLASSIFY_DIFF_UNDER_TEST", ["ClassifierLaw"],
+            )
+
+    def test_a_selection_that_measures_nothing_is_not_measured(self):
+        # Under mutation this class is skipped as a whole, so selecting only
+        # it runs cases that measure nothing: no credit may come out of it.
+        source = CLASSIFIER.read_text()
+        with self.assertRaisesRegex(RuntimeError, "did not measure"):
+            self.judge(
+                "a selection that measures nothing", CLASSIFIER, source, source,
+                "CLASSIFY_DIFF_UNDER_TEST", ["MutantsAreKilled"],
+            )
 
     def test_every_mutant_of_the_classifier_is_killed(self):
         self.assertEqual([], self.survivors(
@@ -545,4 +582,12 @@ if __name__ == "__main__":
         print(f"selection by diff: {count} mutants, every one killed by the law")
     elif result.wasSuccessful() and not arguments:
         print(f"selection by diff: {result.testsRun} laws held")
+    if UNDER_MUTATION:
+        # The judge reads these codes: 3 is a failed assertion and nothing
+        # else; 2 is a run that measured nothing (an error, a skipped case
+        # or no case at all), so it can neither kill nor spare a mutant.
+        if result.errors or result.skipped or not result.testsRun:
+            sys.exit(2)
+        if result.failures:
+            sys.exit(3)
     sys.exit(0 if result.wasSuccessful() else 1)

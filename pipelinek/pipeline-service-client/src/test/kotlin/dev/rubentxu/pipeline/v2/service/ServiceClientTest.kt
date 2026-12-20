@@ -6,6 +6,7 @@ import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.runtime.inspect.RuntimeObservation
 import dev.rubentxu.pipeline.v2.runtime.inspect.TerminalObservation
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -292,6 +293,84 @@ class ServiceClientTest {
 
         val started = answer.value<ServiceRunStart>()
         assertEquals(mapOf("dryRun" to "false"), started.parameters)
+    }
+
+    @Test
+    fun `a start that declares a parameter sensitive negotiates first and the answer reflects no secret`() {
+        // The support is asked BEFORE the start: a service that does not know
+        // the field would persist the literal value in clear, so the client
+        // sends it nothing sensitive. A capable service echoes the NAMES and
+        // the non-sensitive values —never the sensitive one.
+        val channel = FakeChannel(
+            listOf(
+                """{"schema":"pipelinek.service/2","kind":"answer",""" +
+                    """"result":{"schema":"pipelinek.service/2","productVersion":"1.2.3","supportsSensitiveParameters":true}}""",
+                """{"schema":"pipelinek.service/2","kind":"answer","result":{""" +
+                    """"runId":"run-1","correlationId":"corr-1","ownerId":"owner-1",""" +
+                    """"startedAtMs":1700,"configuration":{},"parameters":{"target":"staging"},"sensitiveParameters":["apiToken"]}}""",
+            ),
+        )
+
+        val answer = client(channel).startRun(
+            script = "build.kts",
+            parameters = mapOf("apiToken" to "s3cr3t-value", "target" to "staging"),
+            sensitiveParameters = listOf("apiToken"),
+        )
+
+        val started = answer.value<ServiceRunStart>()
+        assertEquals(mapOf("target" to "staging"), started.parameters)
+        assertEquals(2, channel.written.size)
+        assertTrue(channel.written[0].contains("\"op\":\"version\""), "support was negotiated first")
+        assertTrue(channel.written[1].contains("\"sensitiveParameters\":[\"apiToken\"]"))
+    }
+
+    @Test
+    fun `a service that does not declare the support is sent no sensitive literal`() {
+        val channel = FakeChannel(
+            listOf(
+                """{"schema":"pipelinek.service/2","kind":"answer",""" +
+                    """"result":{"schema":"pipelinek.service/2","productVersion":"1.2.3"}}""",
+            ),
+        )
+
+        val answer = client(channel).startRun(
+            script = "build.kts",
+            parameters = mapOf("apiToken" to "s3cr3t-value"),
+            sensitiveParameters = listOf("apiToken"),
+        )
+
+        val unreadable = assertInstanceOf(ServiceAnswer.Unreadable::class.java, answer)
+        assertTrue(
+            unreadable.detail.contains("was not sent"),
+            "the negative says the start was never sent: ${unreadable.detail}",
+        )
+        assertEquals(1, channel.written.size, "only the version question was written")
+        assertFalse(channel.written.single().contains("s3cr3t-value"))
+    }
+
+    @Test
+    fun `an answer that reflects a sensitive value is not a success`() {
+        val channel = FakeChannel(
+            listOf(
+                """{"schema":"pipelinek.service/2","kind":"answer",""" +
+                    """"result":{"schema":"pipelinek.service/2","productVersion":"1.2.3","supportsSensitiveParameters":true}}""",
+                """{"schema":"pipelinek.service/2","kind":"answer","result":{""" +
+                    """"runId":"run-1","correlationId":"corr-1","ownerId":"owner-1",""" +
+                    """"startedAtMs":1700,"configuration":{},"parameters":{"apiToken":"s3cr3t-value"},"sensitiveParameters":["apiToken"]}}""",
+            ),
+        )
+
+        val answer = client(channel).startRun(
+            script = "build.kts",
+            parameters = mapOf("apiToken" to "s3cr3t-value"),
+            sensitiveParameters = listOf("apiToken"),
+        )
+
+        val unreadable = assertInstanceOf(ServiceAnswer.Unreadable::class.java, answer)
+        assertTrue(
+            unreadable.detail.contains("parameter values"),
+            "the negative says what did not match: ${unreadable.detail}",
+        )
     }
 
     @Test

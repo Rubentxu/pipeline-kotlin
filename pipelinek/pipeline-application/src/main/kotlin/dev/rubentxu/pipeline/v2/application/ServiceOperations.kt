@@ -155,6 +155,12 @@ internal class ServiceOperations(
     private fun versionResult(): JsonObject = buildJsonObject {
         put("schema", JsonPrimitive(ServiceProtocol.SCHEMA))
         put("productVersion", JsonPrimitive(RuntimeApiVersion.readImplementationVersion() ?: "unknown"))
+        // The negotiation a client that declares sensitive parameters makes
+        // BEFORE sending their values: this build knows the declaration and
+        // excludes those names from every rest —the snapshot and this
+        // answer alike. A service without the field does not write it, and
+        // the client reads its absence as "not capable" and sends nothing.
+        put("supportsSensitiveParameters", JsonPrimitive(true))
     }
 
     /**
@@ -268,14 +274,31 @@ internal class ServiceOperations(
                     // DELIVERED values, because those are the ones the
                     // service knows; the defaults of the script's own
                     // declaration are the child's business.
+                    //
+                    // The values the request declared SENSITIVE never come
+                    // back: the acknowledgement of a start reflects no
+                    // secret, so they are excluded here exactly as they are
+                    // from the snapshot, and their NAMES come back instead —
+                    // the echo that tells the client this service honoured
+                    // the declaration. A request that declares none gets
+                    // the answer of every other start, unchanged.
+                    val sensitive = request.sensitiveParameters.toSet()
                     put(
                         "parameters",
                         buildJsonObject {
-                            outcome.parameters.forEach { (name, value) ->
-                                put(name, JsonPrimitive(value))
-                            }
+                            outcome.parameters
+                                .filterKeys { it !in sensitive }
+                                .forEach { (name, value) ->
+                                    put(name, JsonPrimitive(value))
+                                }
                         },
                     )
+                    if (request.sensitiveParameters.isNotEmpty()) {
+                        put(
+                            "sensitiveParameters",
+                            JsonArray(request.sensitiveParameters.map { JsonPrimitive(it) }),
+                        )
+                    }
                     // The STASH IMPORTS come back for the same reason, and only when the
                     // request carried some: the answer of every other start is unchanged.
                     if (outcome.stashes.isNotEmpty()) {

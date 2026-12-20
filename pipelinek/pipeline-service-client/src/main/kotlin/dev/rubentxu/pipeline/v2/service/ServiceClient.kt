@@ -740,6 +740,15 @@ class ServiceClient internal constructor(
      * the run resolves its tools from what is installed on the machine, which is the start that
      * always was.
      *
+     * ## The sensitive parameters
+     *
+     * This overload declares no name sensitive, which is the start that
+     * always was. Declaring names is the additive overload below, whose
+     * [sensitiveParameters] has no default so no call can be ambiguous
+     * between the two: a compiled consumer keeps linking against this
+     * signature, and a caller that protects a value names the declaration
+     * explicitly.
+     *
      * ## The deadline
      *
      * This call waits for the run to OWN ITSELF, which is not the same as
@@ -763,7 +772,118 @@ class ServiceClient internal constructor(
         stashes: List<String> = emptyList(),
         toolProvider: String? = null,
     ): ServiceAnswer<ServiceRunStart> =
-        ask(
+        startRunWithSensitive(
+            script,
+            workspace,
+            idempotencyKey,
+            configuration,
+            parameters,
+            parameterContract,
+            configurationProvider,
+            credentialProvider,
+            stashes,
+            toolProvider,
+            emptyList(),
+        )
+
+    /**
+     * Starts a run whose [parameters] include values that must not rest on a disk.
+     *
+     * [sensitiveParameters] is a list of NAMES —references, never values— the
+     * service excludes from the snapshot it writes for the child. The overload
+     * is additive: the signature without it is unchanged, so a consumer
+     * compiled against it keeps linking, and this one is chosen only by a
+     * caller that passes the declaration.
+     *
+     * ## The support is negotiated before anything sensitive is sent
+     *
+     * A service that knows the field declares `supportsSensitiveParameters`
+     * in its version answer; one that does not know it is asked first and
+     * the start is never sent —its answer, or a refusal to answer, is the
+     * result— because a service that ignores the field would persist the
+     * literal values in clear. An empty declaration sends no question: it
+     * is the start that always was, and it behaves exactly like the
+     * overload without the parameter.
+     *
+     * ## What the answer must carry
+     *
+     * The names, echoed, and the values of every parameter that is NOT
+     * declared sensitive —and never the sensitive ones: the acknowledgement
+     * of a start reflects no secret. A difference in either is
+     * [ServiceAnswer.Unreadable] naming the run, the same fact the stash
+     * and tool echoes already give the caller: the run exists, and the
+     * operator is the one who has to cancel it.
+     *
+     * ## What a removed value means
+     *
+     * A name declared sensitive is ABSENT from the snapshot, never masked:
+     * the run reads the default its script declares, or the parameter is
+     * absent, or the child refuses the run by name when no other channel
+     * serves the value. Removing the name from the snapshot does not
+     * silently deliver a placeholder as the value.
+     */
+    @Suppress("LongParameterList")
+    fun startRun(
+        script: String,
+        workspace: String? = null,
+        idempotencyKey: String? = null,
+        configuration: Map<String, String> = emptyMap(),
+        parameters: Map<String, String> = emptyMap(),
+        parameterContract: List<dev.rubentxu.pipeline.v2.domain.ParameterSpec> = emptyList(),
+        configurationProvider: ServiceProviderReference? = null,
+        credentialProvider: String? = null,
+        stashes: List<String> = emptyList(),
+        toolProvider: String? = null,
+        sensitiveParameters: List<String>,
+    ): ServiceAnswer<ServiceRunStart> =
+        startRunWithSensitive(
+            script,
+            workspace,
+            idempotencyKey,
+            configuration,
+            parameters,
+            parameterContract,
+            configurationProvider,
+            credentialProvider,
+            stashes,
+            toolProvider,
+            sensitiveParameters,
+        )
+
+    @Suppress("LongParameterList")
+    private fun startRunWithSensitive(
+        script: String,
+        workspace: String?,
+        idempotencyKey: String?,
+        configuration: Map<String, String>,
+        parameters: Map<String, String>,
+        parameterContract: List<dev.rubentxu.pipeline.v2.domain.ParameterSpec>,
+        configurationProvider: ServiceProviderReference?,
+        credentialProvider: String?,
+        stashes: List<String>,
+        toolProvider: String?,
+        sensitiveParameters: List<String>,
+    ): ServiceAnswer<ServiceRunStart> {
+        if (sensitiveParameters.isNotEmpty()) {
+            val supported = ask(ServiceRequest.Version(schema)).narrow { result ->
+                if (result.boolean("supportsSensitiveParameters") == true) {
+                    ServiceAnswer.Answered(Unit)
+                } else {
+                    ServiceAnswer.Unreadable(
+                        "the service does not declare support for sensitive parameters, " +
+                            "and the start that carries their values was not sent",
+                    )
+                }
+            }
+            when (supported) {
+                is ServiceAnswer.Answered -> Unit
+                is ServiceAnswer.Refused -> return supported
+                is ServiceAnswer.Unreachable -> return supported
+                is ServiceAnswer.Unreadable -> return supported
+                else -> return ServiceAnswer.TimedOut
+            }
+        }
+        return ask(
             ServiceRequest.StartRun(
                 schema = schema,
                 script = script,
@@ -776,7 +896,7 @@ class ServiceClient internal constructor(
                 credentialProvider = credentialProvider,
                 stashes = stashes,
                 toolProvider = toolProvider,
-            ),
+            ).withSensitiveParameters(sensitiveParameters),
         ).narrow { result ->
             val runId = result.string("runId")
                 ?: return@narrow ServiceAnswer.Unreadable("no runId")
@@ -793,8 +913,15 @@ class ServiceClient internal constructor(
                         "(run $runId)",
                 )
             }
+            if (result.sensitiveParameters() != sensitiveParameters) {
+                return@narrow ServiceAnswer.Unreadable(
+                    "the answer carries sensitive parameter names that are not the ones that were sent " +
+                        "(run $runId)",
+                )
+            }
             val echoedParameters = result.parameters()
-            if (echoedParameters != parameters) {
+            val expectedParameters = parameters.filterKeys { it !in sensitiveParameters.toSet() }
+            if (echoedParameters != expectedParameters) {
                 return@narrow ServiceAnswer.Unreadable(
                     "the answer carries parameter values that are not the ones that were sent " +
                         "(run $runId)",
@@ -815,6 +942,7 @@ class ServiceClient internal constructor(
                 ServiceRunStart(runId, correlationId, ownerId, startedAtMs, echoed, echoedParameters, echoedToolProvider),
             )
         }
+    }
 
     /**
      * Asks the service to DESCRIBE the parameters of [script].
@@ -1521,6 +1649,18 @@ private fun JsonObject.parameters(): Map<String, String>? {
  */
 private fun JsonObject.stashImports(): List<String>? {
     val element = this["stashes"] ?: return emptyList()
+    val entries = element as? JsonArray ?: return null
+    return entries.map { entry -> (entry as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null }
+}
+
+/**
+ * The sensitive parameter NAMES the answer carries, or null when it carries ones that cannot
+ * be read. An ABSENT field is NO names —the start that always was— so a service that does not
+ * know the field is told apart from one that honoured the declaration, and the values are
+ * never read here at all: the echo of a sensitive declaration is names only.
+ */
+private fun JsonObject.sensitiveParameters(): List<String>? {
+    val element = this["sensitiveParameters"] ?: return emptyList()
     val entries = element as? JsonArray ?: return null
     return entries.map { entry -> (entry as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null }
 }

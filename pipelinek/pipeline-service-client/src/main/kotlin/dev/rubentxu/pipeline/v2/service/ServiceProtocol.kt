@@ -486,7 +486,7 @@ sealed interface ServiceRequest {
      * The values are text, and they are not a secret: a value is a text,
      * and there is no oracle that says whether a text is a secret.
      */
-    data class StartRun(
+    class StartRun(
         override val schema: String,
         val script: String,
         val workspace: String?,
@@ -568,6 +568,8 @@ sealed interface ServiceRequest {
          * answer echoes the name, so a client that sent one can tell a service that ignored it.
          */
         val toolProvider: String? = null,
+    ) : ServiceRequest {
+
         /**
          * The names of the parameters whose VALUES the service must not persist.
          *
@@ -579,14 +581,180 @@ sealed interface ServiceRequest {
          * credential, an environment the run is given— and never rests on a
          * disk in clear. A service that does not know the field ignores it:
          * the start is the start that always was, and a client that sent
-         * names can tell the two apart only by what the run later refuses.
+         * names can tell the two apart by the answer, which echoes the
+         * names and never the values (see
+         * [dev.rubentxu.pipeline.v2.service.ServiceClient]).
          *
          * EMPTY means the request declares no name sensitive, which is the
          * request that always was: the wire carries no key, and the snapshot
          * is the snapshot of today, byte for byte.
+         *
+         * ## Why this is not a constructor parameter
+         *
+         * Because the primary constructor IS the binary contract a compiled
+         * consumer links against: a consumer built against the previous
+         * release calls the eleven-parameter constructor, its synthetic
+         * default-arguments form and the eleven-parameter `copy`, and a
+         * twelfth primary parameter —defaulted or not— removes every one of
+         * those signatures from under it (`NoSuchMethodError` at the first
+         * start, without recompiling). The declaration therefore lives in
+         * the body, is set by the additive operations [withSensitiveParameters]
+         * and the twelve-parameter secondary constructor, and is carried by
+         * `copy`, `equals` and `hashCode` below, so no derived request loses
+         * it in silence. The setter is private: a request is changed by
+         * deriving another one, never by mutating this one. The type is
+         * therefore a plain class that writes its own `copy`, components,
+         * `equals` and `hashCode` —a data class would generate a `copy`
+         * over the primary fields alone and drop this declaration.
          */
-        val sensitiveParameters: List<String> = emptyList(),
-    ) : ServiceRequest {
+        var sensitiveParameters: List<String> = emptyList()
+            private set
+
+        /**
+         * The start with the same fields and [sensitiveParameters] replaced.
+         *
+         * The additive operation the declaration travels by: the primary
+         * constructor keeps the eleven-parameter shape a compiled consumer
+         * links against, and this operation is how a caller declares names
+         * sensitive on a request built with that shape.
+         */
+        fun withSensitiveParameters(names: List<String>): StartRun =
+            copy().also { derived -> derived.sensitiveParameters = names }
+
+        /**
+         * A start of the eleven fields plus the sensitive [sensitiveParameters].
+         *
+         * Every parameter is required, so this secondary constructor adds
+         * exactly one signature —the twelve-parameter `<init>`— and no
+         * synthetic default-arguments form beside the primary one's. A
+         * caller that omits fields uses the primary constructor and
+         * [withSensitiveParameters]; a caller compiled against a shape that
+         * already carried the declaration links against this signature.
+         */
+        constructor(
+            schema: String,
+            script: String,
+            workspace: String?,
+            idempotencyKey: String?,
+            configuration: Map<String, String>,
+            parameters: Map<String, String>,
+            parameterContract: List<dev.rubentxu.pipeline.v2.domain.ParameterSpec>,
+            configurationProvider: ServiceProviderReference?,
+            credentialProvider: String?,
+            stashes: List<String>,
+            toolProvider: String?,
+            sensitiveParameters: List<String>,
+        ) : this(
+            schema,
+            script,
+            workspace,
+            idempotencyKey,
+            configuration,
+            parameters,
+            parameterContract,
+            configurationProvider,
+            credentialProvider,
+            stashes,
+            toolProvider,
+        ) {
+            this.sensitiveParameters = sensitiveParameters
+        }
+
+        /**
+         * A copy of this request with the named fields replaced.
+         *
+         * [sensitiveParameters] is not a parameter of this copy: it is
+         * CARRIED, so deriving a request never drops the declaration in
+         * silence and a value that was protected stays protected under
+         * exactly the names it was protected with. Changing the declaration
+         * is [withSensitiveParameters]' work.
+         */
+        fun copy(
+            schema: String = this.schema,
+            script: String = this.script,
+            workspace: String? = this.workspace,
+            idempotencyKey: String? = this.idempotencyKey,
+            configuration: Map<String, String> = this.configuration,
+            parameters: Map<String, String> = this.parameters,
+            parameterContract: List<dev.rubentxu.pipeline.v2.domain.ParameterSpec> = this.parameterContract,
+            configurationProvider: ServiceProviderReference? = this.configurationProvider,
+            credentialProvider: String? = this.credentialProvider,
+            stashes: List<String> = this.stashes,
+            toolProvider: String? = this.toolProvider,
+        ): StartRun =
+            StartRun(
+                schema,
+                script,
+                workspace,
+                idempotencyKey,
+                configuration,
+                parameters,
+                parameterContract,
+                configurationProvider,
+                credentialProvider,
+                stashes,
+                toolProvider,
+            ).also { derived -> derived.sensitiveParameters = sensitiveParameters }
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is StartRun) return false
+            return schema == other.schema &&
+                script == other.script &&
+                workspace == other.workspace &&
+                idempotencyKey == other.idempotencyKey &&
+                configuration == other.configuration &&
+                parameters == other.parameters &&
+                parameterContract == other.parameterContract &&
+                configurationProvider == other.configurationProvider &&
+                credentialProvider == other.credentialProvider &&
+                stashes == other.stashes &&
+                toolProvider == other.toolProvider &&
+                sensitiveParameters == other.sensitiveParameters
+        }
+
+        override fun hashCode(): Int {
+            var result = schema.hashCode()
+            result = 31 * result + script.hashCode()
+            result = 31 * result + (workspace?.hashCode() ?: 0)
+            result = 31 * result + (idempotencyKey?.hashCode() ?: 0)
+            result = 31 * result + configuration.hashCode()
+            result = 31 * result + parameters.hashCode()
+            result = 31 * result + parameterContract.hashCode()
+            result = 31 * result + (configurationProvider?.hashCode() ?: 0)
+            result = 31 * result + (credentialProvider?.hashCode() ?: 0)
+            result = 31 * result + stashes.hashCode()
+            result = 31 * result + (toolProvider?.hashCode() ?: 0)
+            result = 31 * result + sensitiveParameters.hashCode()
+            return result
+        }
+
+        // The components of the eleven primary fields, in declaration
+        // order —the destructuring a consumer compiled against the
+        // previous release resolves, and that a plain class writes by
+        // hand because it generates nothing.
+
+        fun component1(): String = schema
+
+        fun component2(): String = script
+
+        fun component3(): String? = workspace
+
+        fun component4(): String? = idempotencyKey
+
+        fun component5(): Map<String, String> = configuration
+
+        fun component6(): Map<String, String> = parameters
+
+        fun component7(): List<dev.rubentxu.pipeline.v2.domain.ParameterSpec> = parameterContract
+
+        fun component8(): ServiceProviderReference? = configurationProvider
+
+        fun component9(): String? = credentialProvider
+
+        fun component10(): List<String> = stashes
+
+        fun component11(): String? = toolProvider
 
         /**
          * The request WITHOUT the values of its configuration.

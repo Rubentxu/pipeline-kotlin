@@ -244,13 +244,53 @@ class ServiceParametersProtocolTest {
             workspace = null,
             idempotencyKey = null,
             parameters = mapOf("apiToken" to "s3cr3t-value"),
-            sensitiveParameters = listOf("apiToken"),
-        )
+        ).withSensitiveParameters(listOf("apiToken"))
 
         val decoded = ServiceCodec.decode(ServiceCodec.encode(request))
         val decodedRequest = assertInstanceOf(ServiceDecoding.Decoded::class.java, decoded).request
         val start = assertInstanceOf(ServiceRequest.StartRun::class.java, decodedRequest)
         assertEquals(listOf("apiToken"), start.sensitiveParameters)
+    }
+
+    @Test
+    fun `a copy of a request carries its sensitive declaration whole`() {
+        // The copy a consumer compiled against the previous release derives
+        // from the eleven-parameter shape: if it dropped the declaration, a
+        // derived start would persist in clear the values the original
+        // protected, and nothing would say so.
+        val request = ServiceRequest.StartRun(
+            schema = ServiceProtocol.SCHEMA,
+            script = "build.kts",
+            workspace = null,
+            idempotencyKey = null,
+            parameters = mapOf("apiToken" to "s3cr3t-value"),
+        ).withSensitiveParameters(listOf("apiToken"))
+
+        val derived = request.copy(script = "other.kts")
+
+        assertEquals("other.kts", derived.script)
+        assertEquals(listOf("apiToken"), derived.sensitiveParameters)
+        assertEquals(request, request.copy())
+    }
+
+    @Test
+    fun `a declaration is part of what a request is and deriving one does not mutate the original`() {
+        val request = ServiceRequest.StartRun(
+            schema = ServiceProtocol.SCHEMA,
+            script = "build.kts",
+            workspace = null,
+            idempotencyKey = null,
+            parameters = mapOf("apiToken" to "s3cr3t-value"),
+        )
+        val protected = request.withSensitiveParameters(listOf("apiToken"))
+
+        assertEquals(emptyList<String>(), request.sensitiveParameters)
+        assertNotEquals(request, protected)
+        assertEquals(protected.hashCode(), protected.copy().hashCode())
+        assertFalse(
+            ServiceCodec.encode(request).contains("sensitiveParameters"),
+            "the original keeps the wire of today",
+        )
     }
 
     @Test

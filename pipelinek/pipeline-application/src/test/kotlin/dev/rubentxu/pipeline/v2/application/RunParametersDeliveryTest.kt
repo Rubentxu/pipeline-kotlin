@@ -412,6 +412,50 @@ class RunParametersDeliveryTest {
     }
 
     @Test
+    fun `the answer of a start reflects no sensitive value and echoes its name`() {
+        // The acknowledgement is a rest like the snapshot: a value declared
+        // sensitive does not come back in it, and the NAMES do —the echo that
+        // tells the client this service honoured the declaration instead of
+        // persisting the literal in clear.
+        val starter = ServiceTestStarter(
+            ServiceStartOutcome.Accepted(
+                runId = "run-1",
+                correlationId = "corr-1",
+                ownerId = "owner-1",
+                startedAtMs = 1700,
+                parameters = mapOf("apiToken" to "s3cr3t-value", "target" to "prod"),
+            ),
+        )
+        val operations = operations(starter)
+
+        val answer = operations.answer(
+            ServiceRequest.StartRun(
+                ServiceProtocol.SCHEMA,
+                "build.kts",
+                null,
+                null,
+                emptyMap(),
+                mapOf("apiToken" to "s3cr3t-value", "target" to "prod"),
+            ).withSensitiveParameters(listOf("apiToken")),
+            credentialDigest = "digest",
+        )
+
+        val answered = assertInstanceOf(ServiceResponse.Answered::class.java, answer)
+        val echoed = answered.result["parameters"] as? kotlinx.serialization.json.JsonObject
+        assertEquals(
+            mapOf("target" to "prod"),
+            echoed?.mapValues { (_, value) -> value.jsonPrimitive.content },
+            "the sensitive value is not in the acknowledgement",
+        )
+        val names = answered.result["sensitiveParameters"] as? kotlinx.serialization.json.JsonArray
+        assertEquals(
+            listOf("apiToken"),
+            names?.map { it.jsonPrimitive.content },
+            "the sensitive names come back",
+        )
+    }
+
+    @Test
     fun `the answer of a start carries no values when the client delivered none`() {
         val starter = ServiceTestStarter(
             ServiceStartOutcome.Accepted(

@@ -61,6 +61,10 @@ import java.util.concurrent.atomic.AtomicReference
  * @property toolProvider the name of the tool provider session of the client whose controller
  *   holds the releases of the run, or null when the request names none. The descriptors are
  *   never in the request: the run asks for each tool when a scope needs it.
+ * @property sensitiveParameters the names of the parameters whose values must not be
+ *   persisted. They are NAMES only: the values they protect stay in [parameters] for the
+ *   check, and are excluded from the snapshot the child is given, so no value the client
+ *   declared sensitive rests on a disk in clear. Empty is the request that always was.
  */
 internal data class ServiceStartRequest(
     val script: String,
@@ -84,6 +88,7 @@ internal data class ServiceStartRequest(
     val credentialProvider: String? = null,
     val stashes: List<String> = emptyList(),
     val toolProvider: String? = null,
+    val sensitiveParameters: List<String> = emptyList(),
 ) {
 
     /**
@@ -99,7 +104,8 @@ internal data class ServiceStartRequest(
         "ServiceStartRequest(script=$script, workspace=$workspace, idempotencyKey=$idempotencyKey, " +
             "credentialDigest=$credentialDigest, configuration=${configuration.size} entries, " +
             "parameters=${parameters.size} values, provider=${configurationProvider?.provider}, " +
-            "credentialProvider=$credentialProvider, stashes=$stashes, toolProvider=$toolProvider)"
+            "credentialProvider=$credentialProvider, stashes=$stashes, toolProvider=$toolProvider, " +
+            "sensitiveParameters=${sensitiveParameters.size} names)"
 }
 
 /**
@@ -731,6 +737,7 @@ internal class ServiceRunSupervisor(
                 toolProvider = request.toolProvider,
                 stashes = request.stashes,
             ),
+            request.sensitiveParameters,
         )
         val key = request.idempotencyKey?.let { registryKeyOf(request.credentialDigest, it) }
         // The correlation is chosen BEFORE the claim, because the claim is
@@ -820,6 +827,7 @@ internal class ServiceRunSupervisor(
             configuration,
             effective,
             request.parameters,
+            request.sensitiveParameters,
             BrokerBinding(request.credentialDigest, request.credentialProvider, request.toolProvider),
         )
     }
@@ -990,6 +998,9 @@ internal class ServiceRunSupervisor(
      *   came from nobody the service knows, decides what the broker of the run grants, and the
      *   name of its credential provider decides where the bytes of a grant come from.
      */
+    // Every parameter is one fact the launch decides from, named and read once; grouping
+    // them would hide which fact each one is.
+    @Suppress("LongParameterList")
     private fun launchRun(
         paths: ServiceStartAdmissionOutcome.Admitted,
         key: String?,
@@ -998,6 +1009,7 @@ internal class ServiceRunSupervisor(
         configuration: RunConfiguration,
         effective: EffectiveConfiguration,
         delivered: Map<String, String>,
+        sensitiveParameters: List<String>,
         binding: BrokerBinding,
     ): ServiceStartOutcome {
         // The supervision's own identity is the CORRELATION the request
@@ -1020,7 +1032,7 @@ internal class ServiceRunSupervisor(
         }
 
         // The snapshots the child reads, written BEFORE the child is launched.
-        val snapshots = when (val outcome = snapshotsOf(supervisionDir, key, effective, delivered)) {
+        val snapshots = when (val outcome = snapshotsOf(supervisionDir, key, effective, delivered, sensitiveParameters)) {
             is SnapshotsOutcome.Written -> outcome
             is SnapshotsOutcome.Refused -> return ServiceStartOutcome.Refused(outcome.refusal)
         }
@@ -1592,10 +1604,13 @@ internal class ServiceRunSupervisor(
         key: String?,
         effective: EffectiveConfiguration,
         delivered: Map<String, String>,
+        sensitiveParameters: List<String>,
     ): SnapshotsOutcome {
         val given = if (effective.configuration.isEmpty) null else writeSnapshot(supervisionDir, key, effective)
         if (given is ConfigurationSnapshotOutcome.Refused) return SnapshotsOutcome.Refused(given.refusal)
-        val parametersSnapshot = when (val outcome = writeInputsSnapshot(supervisionDir, key, delivered)) {
+        val parametersSnapshot = when (
+            val outcome = writeInputsSnapshot(supervisionDir, key, delivered, sensitiveParameters)
+        ) {
             is SnapshotOutcome.None -> null
             is SnapshotOutcome.Written -> outcome.path
             is SnapshotOutcome.Refused -> return SnapshotsOutcome.Refused(outcome.refusal)
@@ -1680,16 +1695,35 @@ internal class ServiceRunSupervisor(
      * Because the child checks the values against the declaration of the SCRIPT, and a
      * child that does not receive them cannot check them: a run that would run with
      * parameters nobody delivered is not a run that can be promised.
+     *
+     * ## The names the request declared sensitive are ABSENT, never masked
+     *
+     * Because this file outlives the delivery: it rests in the supervision's directory
+     * after the child has read it, and a value that rests there in clear is a value
+     * published to whoever can read that directory. A name in [sensitiveParameters] is
+     * therefore EXCLUDED from the snapshot —absent, not replaced by a marker— because a
+     * marker would be delivered to the child AS the value: a text parameter would run
+     * with the placeholder in silence, and silence about a wrong value is worse than
+     * absence. Absence speaks the declaration's own language: the child applies the
+     * default the script declares, or the parameter is absent, or —when the declaration
+     * requires it and no other channel serves it— the child refuses the run by name. No
+     * name is invented and none is guessed: only the names the request declared are
+     * excluded, and a request that declares none writes the snapshot of today, byte for
+     * byte. The values are still CHECKED whole, before this point: excluding a name from
+     * the file does not weaken the check the request already passed.
      */
     private fun writeInputsSnapshot(
         supervisionDir: Path,
         key: String?,
         delivered: Map<String, String>,
+        sensitiveParameters: List<String>,
     ): SnapshotOutcome {
-        if (delivered.isEmpty()) return SnapshotOutcome.None
+        val sensitive = sensitiveParameters.toSet()
+        val persisted = delivered.filterKeys { it !in sensitive }
+        if (persisted.isEmpty()) return SnapshotOutcome.None
         val path = supervisionDir.resolve(RUN_INPUTS_NAME)
         return try {
-            writeRunInputsSnapshot(path, delivered)
+            writeRunInputsSnapshot(path, persisted)
             SnapshotOutcome.Written(path)
         } catch (failure: Exception) {
             liveRuns.decrementAndGet()
@@ -1980,6 +2014,7 @@ internal class ServiceRunSupervisor(
             parameterContract: List<dev.rubentxu.pipeline.v2.domain.ParameterSpec> = emptyList(),
             parameters: Map<String, String> = emptyMap(),
             providers: ProviderBindings = ProviderBindings(),
+            sensitiveParameters: List<String> = emptyList(),
         ): String {
             val base = workspace?.let { workspaceText ->
                 script.length.toString() + ":" + script + "|" +
@@ -2033,7 +2068,21 @@ internal class ServiceRunSupervisor(
             val withTools = providers.toolProvider?.let {
                 withStashes + "@t:" + it.length.toString() + ":" + it
             } ?: withStashes
-            return ServiceAuthorizations.digestOf(withTools)
+            // The sensitive names travel in a carrier of their own, appended only when the
+            // request declares some: the same values persisted under different names are
+            // snapshots of different content, so they are different requests — and the
+            // fingerprint of every start that declares none is unchanged. The names are
+            // sorted and distinct: the order a request lists them in does not make it
+            // another request. Only NAMES enter the fingerprint; the values they protect
+            // are already covered by the parameters' own carrier above.
+            val sensitiveText = sensitiveParameters.distinct().sorted()
+                .joinToString("|") { it.length.toString() + ":" + it }
+            val withSensitive = if (sensitiveText.isEmpty()) {
+                withTools
+            } else {
+                withTools + "@x:" + sensitiveText.length.toString() + ":" + sensitiveText
+            }
+            return ServiceAuthorizations.digestOf(withSensitive)
         }
 
         /** The canonical text of [provider]: the name and the keys, length-prefixed. */

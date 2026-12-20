@@ -134,6 +134,26 @@ object ServiceProtocol {
     const val MAX_STASH_IMPORTS: Int = 64
 
     /**
+     * The most parameter names one `run.start` may declare sensitive.
+     *
+     * The bound is the stash imports' own: a list of names a start carries
+     * is work the service does before answering, and a list that never
+     * ends is not a declaration but a document. A request over it is
+     * malformed.
+     */
+    const val MAX_SENSITIVE_PARAMETERS: Int = 64
+
+    /**
+     * The longest name a sensitive-parameters declaration may carry.
+     *
+     * A name longer than this names no parameter this product declares,
+     * because a parameter name is bounded by the shape every other name
+     * of the wire obeys. A name over it is a malformed line, and never a
+     * name that silently protects nothing.
+     */
+    const val MAX_SENSITIVE_PARAMETER_NAME_LENGTH: Int = 256
+
+    /**
      * The longest idempotency key a request may carry.
      *
      * The key is what makes a repeated request the SAME request, and it is
@@ -548,6 +568,24 @@ sealed interface ServiceRequest {
          * answer echoes the name, so a client that sent one can tell a service that ignored it.
          */
         val toolProvider: String? = null,
+        /**
+         * The names of the parameters whose VALUES the service must not persist.
+         *
+         * The declaration is a list of NAMES and carries no value: a name is
+         * not a secret, and the value it protects never travels twice. A
+         * service that knows the field EXCLUDES those names from the snapshot
+         * of the parameters it writes for the child, so the value reaches the
+         * run through the channel that serves it at the moment of use —a
+         * credential, an environment the run is given— and never rests on a
+         * disk in clear. A service that does not know the field ignores it:
+         * the start is the start that always was, and a client that sent
+         * names can tell the two apart only by what the run later refuses.
+         *
+         * EMPTY means the request declares no name sensitive, which is the
+         * request that always was: the wire carries no key, and the snapshot
+         * is the snapshot of today, byte for byte.
+         */
+        val sensitiveParameters: List<String> = emptyList(),
     ) : ServiceRequest {
 
         /**
@@ -565,7 +603,8 @@ sealed interface ServiceRequest {
                 "idempotencyKey=$idempotencyKey, configuration=${configuration.size} entries, " +
                 "parameters=${parameters.size} values, " +
                 "configurationProvider=${configurationProvider?.provider}, " +
-                "credentialProvider=$credentialProvider, stashes=$stashes, toolProvider=$toolProvider)"
+                "credentialProvider=$credentialProvider, stashes=$stashes, toolProvider=$toolProvider, " +
+                "sensitiveParameters=${sensitiveParameters.size} names)"
     }
 
     /**
@@ -2108,6 +2147,8 @@ private fun decodeStartRun(request: JsonObject, schema: String, credential: Stri
     }
     val stashes = StashImportWire.decode(request)
         ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
+    val sensitiveParameters = SensitiveParameterWire.decode(request)
+        ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
     return ServiceDecoding.Decoded(
         ServiceRequest.StartRun(
             schema = schema,
@@ -2121,6 +2162,7 @@ private fun decodeStartRun(request: JsonObject, schema: String, credential: Stri
             credentialProvider = credentialProvider,
             stashes = stashes,
             toolProvider = toolProvider,
+            sensitiveParameters = sensitiveParameters,
         ),
         credential,
     )
@@ -2186,6 +2228,9 @@ private fun JsonObjectBuilder.putStartRun(request: ServiceRequest.StartRun) {
     request.toolProvider?.let { put("toolProvider", JsonPrimitive(it)) }
     if (request.stashes.isNotEmpty()) {
         put("stashes", JsonArray(request.stashes.map { JsonPrimitive(it) }))
+    }
+    if (request.sensitiveParameters.isNotEmpty()) {
+        put("sensitiveParameters", JsonArray(request.sensitiveParameters.map { JsonPrimitive(it) }))
     }
     if (request.parameterContract.isNotEmpty()) {
         put("parameterContract", ServiceCodec.encodeParameterContract(request.parameterContract))
@@ -2413,6 +2458,37 @@ private object StashImportWire {
         return entries.map { entry ->
             val name = (entry as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
             if (name.isEmpty() || name.length > ServiceProtocol.MAX_WORKSPACE_NAME_LENGTH) return null
+            name
+        }
+    }
+}
+
+/** The `sensitiveParameters` field of `run.start` as the line carries it. */
+private object SensitiveParameterWire {
+
+    /**
+     * The parameter names [request] declares sensitive, or null when it carries a shape the
+     * protocol does not admit: an ARRAY of non-empty texts, each no longer than
+     * [ServiceProtocol.MAX_SENSITIVE_PARAMETER_NAME_LENGTH], at most
+     * [ServiceProtocol.MAX_SENSITIVE_PARAMETERS] of them. An ABSENT field is the empty
+     * declaration, which is the request that always was. Whether a name is one the
+     * declaration knows, and whether the value it names was delivered, are the service's
+     * decision: this reader decides the SHAPE of the line and nothing else.
+     *
+     * ## Why a shape the protocol does not admit is malformed here and not refused later
+     *
+     * Because a declaration that cannot be read as names protects nothing, and a start
+     * that proceeds under it would persist in clear the very values the client came to
+     * protect. Refusing the line is the fail-closed answer: the client fixes the shape
+     * and repeats, and no value is written anywhere.
+     */
+    fun decode(request: JsonObject): List<String>? {
+        val element = request["sensitiveParameters"] ?: return emptyList()
+        val entries = element as? JsonArray ?: return null
+        if (entries.size > ServiceProtocol.MAX_SENSITIVE_PARAMETERS) return null
+        return entries.map { entry ->
+            val name = (entry as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+            if (name.isEmpty() || name.length > ServiceProtocol.MAX_SENSITIVE_PARAMETER_NAME_LENGTH) return null
             name
         }
     }

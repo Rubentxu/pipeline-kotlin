@@ -227,6 +227,7 @@ internal class ServiceOperations(
                     credentialProvider = request.credentialProvider,
                     stashes = request.stashes,
                     toolProvider = request.toolProvider,
+                    sensitiveParameters = request.sensitiveParameters,
                 ),
             )
         } catch (failure: Exception) {

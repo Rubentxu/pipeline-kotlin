@@ -58,7 +58,9 @@ class CredentialMaterializer(
      * Materializes a credential to a temporary file/path based on its kind.
      * @param credential The credential to materialize
      * @param kind The materialization kind (must match credential type)
-     * @return [MaterializedCredential] with path or handle
+     * @return [MaterializedCredential] with path or handle; a second request for the same
+     *   credential and kind returns the earlier one while its material is still on disk, and
+     *   materializes it again once whoever held it has wiped it
      * @throws MaterializationKindUnsupportedException if kind doesn't match credential type
      * @throws Exception the refusal of [linkedSecrets] when the linked secret is not there or is
      *   not of the kind a linked secret may be. The refusal is the one of the source the run was
@@ -66,7 +68,12 @@ class CredentialMaterializer(
 */
     fun materialize(credential: Credential, kind: MaterializationKind): MaterializedCredential {
         val cacheKey = credential.id to kind
-        materializationCache[cacheKey]?.let { return it }
+        materializationCache[cacheKey]?.let { cached ->
+            // The body that bound the credential wipes its file when it closes, and that wipe does
+            // not pass through this class: a cached path whose file is gone would hand the next
+            // body an empty directory. The entry is reused only while its material is on disk.
+            if (cached.path?.let { Files.exists(it) } != false) return cached
+        }
 
         val result = when {
             kind == MaterializationKind.SecretFile && credential is SecretFile -> {

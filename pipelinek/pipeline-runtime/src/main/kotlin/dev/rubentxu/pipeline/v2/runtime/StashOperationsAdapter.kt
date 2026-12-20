@@ -292,7 +292,7 @@ class StashOperationsAdapter(
             // tree and manifest are already on disk.
             StashManifest(name = input.name, generation = generation, rows = receipts.toList())
                 .writeTo(genDir)
-            publishCurrentPointer(stashRoot, StashStoreLayout.generationDir(generation))
+            StashStoreLayout.publishCurrentPointer(stashRoot, StashStoreLayout.generationDir(generation))
 
             val entries = receipts.map { StashedEntry(relPath = it.name.value, sha256 = it.blobId.value, sizeBytes = it.size) }
             eventSink.append(
@@ -304,6 +304,7 @@ class StashOperationsAdapter(
                     stageName = stageIdentity.name,
                     name = input.name,
                     files = entries,
+                    generation = generation,
                 ),
             )
             StashSuccess(entries = entries)
@@ -496,25 +497,6 @@ class StashOperationsAdapter(
             }
         }
         return max + 1
-    }
-
-    /**
-     * Moves the reference to [generationDirName] atomically: the pointer is written to a
-     * sibling temp file and renamed over `CURRENT`, so a reader either sees the previous
-     * generation or the new one — never a half-written pointer. The rename is the publish
-     * point of a capture, which is why callers may only do it with a complete,
-     * manifest-carrying generation.
-     */
-    private fun publishCurrentPointer(nameDir: Path, generationDirName: String) {
-        val pointer = nameDir.resolve(StashStoreLayout.CURRENT_POINTER)
-        val temp = Files.createTempFile(nameDir, "${StashStoreLayout.CURRENT_POINTER}.", ".tmp")
-        try {
-            Files.writeString(temp, generationDirName)
-            Files.move(temp, pointer, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (e: Exception) {
-            Files.deleteIfExists(temp)
-            throw e
-        }
     }
 
     /**

@@ -1,4 +1,4 @@
-package dev.rubentxu.pipeline.v2.runtime
+package dev.rubentxu.pipeline.v2.runtime.materialization
 
 import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import dev.rubentxu.pipeline.v2.domain.step.artifact.CollisionPolicy
@@ -25,6 +25,21 @@ import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermissions
 
 /**
+ * The id under which a build advertises the workspace file materializer.
+ *
+ * A consumer asks the build's capability catalogue for this id before it relies on
+ * [LocalWorkspaceFileMaterializer]: a build that does not list it has no materializer to
+ * offer, and the consumer refuses explicitly instead of carrying its own copy of the
+ * confinement, collision and permission rules. The `v1` is the version of the contract
+ * negotiated: [dev.rubentxu.pipeline.v2.domain.step.artifact.WorkspaceFileMaterializer]
+ * with its request, policy, outcome and error vocabulary.
+ */
+const val WORKSPACE_FILE_MATERIALIZER_CAPABILITY_ID: String = "workspace.file.materialize.v1"
+
+/**
+ * The one implementation of workspace confinement, collisions and executable permissions.
+ * Consumers resolve it from the published runtime API; they do not mirror it.
+ *
  * Effectful adapter implementing [WorkspaceFileMaterializer] on the local filesystem.
  *
  * Enforces:

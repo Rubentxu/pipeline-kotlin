@@ -384,24 +384,31 @@ data class StashFailed(
  * (closed result ADT, narrow declared capability, IO is in the adapter, not
  * here). The handler consumes [PublishHtmlInput] and produces a closed
  * [PublishHtmlResult] — no `Any?`, no nullable sentinels.
- * Replay law: the adapter always overwrites the target directory with the
- * current snapshot (the durable target IS the archive); a second invocation
- * with the same inputs is idempotent.
-*/
+ *
+ * Replay law: every publication is a NEW immutable capture with its own
+ * publication identity; a second invocation with the same inputs never rewrites
+ * the first, and the first stays readable by its capture identities.
+ *
+ * Retention: `keepAll` has no interpreter and a call that sets it is refused —
+ * no retention decision has been made that could give it a meaning.
+ */
 interface PublishHtmlOperations {
 
     /**
-     * Copies workspace files matching [PublishHtmlInput.reportFiles] glob
-     * (Ant-style) into the run-scoped reports archive under
-     * `reports/[sanitized reportName]/`. Generates `index.html` with one
-     * `<a>` link per published file.
-     * Returns [PublishHtmlPublished] with the per-file summaries, or
-     * [PublishHtmlSkipped] (only when [PublishHtmlInput.allowMissing] is true)
-     * with a closed [PublishHtmlSkipReason], or [PublishHtmlFailed] with
+     * Captures the workspace files matching [PublishHtmlInput.reportFiles] under
+     * [PublishHtmlInput.reportDir] as one immutable bundle: each file keeps its bytes and
+     * its relative path, and is read back by the capture identity of its entry, even
+     * after the workspace is deleted or changed. No file is generated into the bundle.
+     *
+     * Returns [PublishHtmlPublished] with the manifest of the bundle, or
+     * [PublishHtmlSkipped] (only when [PublishHtmlInput.allowMissing] is true, and only
+     * when the directory is absent or nothing matched — never for a directory that could
+     * not be read) with a closed [PublishHtmlSkipReason], or [PublishHtmlFailed] with
      * [dev.rubentxu.pipeline.v2.domain.FailureKind.SCRIPT] for user errors
-     * (empty match, illegal name, traversal) and IO errors as
-     * [dev.rubentxu.pipeline.v2.domain.FailureKind.INFRASTRUCTURE].
-*/
+     * (empty match, traversal, symbolic link, over a size or count limit) and
+     * [dev.rubentxu.pipeline.v2.domain.FailureKind.INFRASTRUCTURE] for I/O errors.
+     * A refused publication leaves no capture behind.
+     */
     fun publish(input: PublishHtmlInput): PublishHtmlResult
 }
 
@@ -446,10 +453,19 @@ val PUBLISH_HTML_OPERATIONS_CAPABILITY: StepCapability = StepCapability("publish
 /** Closed ADT of publishHTML outcomes. */
 sealed interface PublishHtmlResult
 
-/** Successful publish outcome with per-file deterministic summaries. */
+/**
+ * Successful publish outcome: the manifest of the captured bundle.
+ *
+ * @param entries One entry per captured file, each with the capture identity it is read back by.
+ * @param targetPath Informational location of the visible copies; never a locator to infer from.
+ * @param publicationId Opaque identity of this publication, distinct for every call.
+ * @param entryPoints The `relPath`s of [entries] a viewer opens first; empty without an `index.html`.
+ */
 data class PublishHtmlPublished(
     val entries: List<dev.rubentxu.pipeline.v2.events.HtmlReportEntry>,
     val targetPath: String,
+    val publicationId: String,
+    val entryPoints: List<String>,
 ) : PublishHtmlResult
 
 /**

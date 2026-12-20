@@ -773,6 +773,16 @@ data class GitPollChanged(
  * @param sha256 SHA-256 hex digest of the file
  * @param size Size in bytes
  * @param archivedAt When the file was archived
+ * @param captureId Identity of THE CAPTURE that produced this entry, minted per capture
+ *   and never shared between two captures. It is the durable public projection of the
+ *   capture identity the archive receipt carries: two captures under one visible name
+ *   stay distinguishable through it, and a consumer resolves a capture — never just
+ *   bytes — by pairing it with [sha256]. Null says so explicitly: entries written
+ *   before captures carried an identity, and entries a legacy direct-layout consumer
+ *   derives from the retention files themselves (like the tar-based local store),
+ *   name no capture. Such an entry is still a true statement about bytes
+ *   ([sha256], [size]) at a visible position ([relPath]); it simply authorizes no
+ *   capture-scoped read, and a consumer must not invent an identity for it.
 */
 @Serializable
 data class ArtifactEntry(
@@ -783,6 +793,7 @@ data class ArtifactEntry(
     val size: Long,
     @Serializable(with = InstantWireSerializer::class)
     val archivedAt: Instant,
+    val captureId: String? = null,
 )
 
 /**
@@ -867,15 +878,24 @@ data class FileExistsChecked(
 }
 
 /**
- * Emitted when archiveArtifacts completes successfully.
- * ONE event per call (not per file) — journal hygiene
- * Each ArtifactEntry carries sha256 + size for auditability.
- * Payload is restricted to typed ArtifactEntry list — NEVER content/bytes/data.
- * No secret material.
- * @param runId Run ID
- * @param occurredAt Timestamp
- * @param files List of archived artifact entries
-*/
+ * Identifies one publication without changing file identity or access rights.
+ * Version 1 classifies captures as `artifact` or `junit`. Unknown versions or values
+ * must not be interpreted as a known classification; absent operation or attempt is unknown.
+ */
+@Serializable
+data class ArtifactPublication(
+    val version: Int,
+    val publicationId: String,
+    val operationId: String? = null,
+    val attempt: Int? = null,
+    val classification: String,
+)
+
+/**
+ * Records a successful artifact publication as one event containing file metadata, not file bytes.
+ * Publication metadata may be absent for events written without it; absence does not imply a class.
+ * File identity and access rights are unaffected by publication metadata.
+ */
 @Serializable
 @SerialName("ArtifactArchived")
 data class ArtifactArchived(
@@ -885,7 +905,33 @@ data class ArtifactArchived(
     @Serializable(with = InstantWireSerializer::class)
     override val occurredAt: Instant,
     val files: List<ArtifactEntry>,
+    val publication: ArtifactPublication? = null,
 ) : DomainEvent {
+    /** Retains the constructor used by consumers compiled before publication metadata existed. */
+    constructor(eventId: String, runId: String, sequence: Long, occurredAt: Instant, files: List<ArtifactEntry>) :
+        this(eventId, runId, sequence, occurredAt, files, null)
+
+    /** Preserves the five-field copy used by older compiled consumers. */
+    fun copy(eventId: String, runId: String, sequence: Long, occurredAt: Instant, files: List<ArtifactEntry>): ArtifactArchived =
+        copy(eventId, runId, sequence, occurredAt, files, publication)
+
+    /** Provides the serializer and the legacy default-copy bridge for archived events. */
+    companion object {
+        /** Implements the default-argument bridge used by older compiled consumers. */
+        @JvmStatic
+        @Suppress("UNUSED_PARAMETER")
+        fun `copy$default`(
+            event: ArtifactArchived, eventId: String?, runId: String?, sequence: Long,
+            occurredAt: Instant?, files: List<ArtifactEntry>?, mask: Int, marker: Any?,
+        ): ArtifactArchived = event.copy(
+            if (mask and 1 != 0) event.eventId else requireNotNull(eventId),
+            if (mask and 2 != 0) event.runId else requireNotNull(runId),
+            if (mask and 4 != 0) event.sequence else sequence,
+            if (mask and 8 != 0) event.occurredAt else requireNotNull(occurredAt),
+            if (mask and 16 != 0) event.files else requireNotNull(files),
+        )
+    }
+
     override val kind: String get() = "ArtifactArchived"
     override fun withSequence(sequence: Long): ArtifactArchived = copy(sequence = sequence)
 }
@@ -1319,6 +1365,8 @@ data class StepAdmissionObserved(
 }
 
 /**
+ * A stash was captured: the run-scoped store holds a new, complete generation of [name].
+ *
  * Emitted when `core.stash` successfully copies workspace files into the
  * run-scoped stash directory.
  * ONE event per call (not per file) — journal hygiene
@@ -1330,6 +1378,12 @@ data class StepAdmissionObserved(
  * @param stageName Stage that produced the stash (origin)
  * @param name Logical stash name (re-used by `core.unstash` consumers)
  * @param files Stashed entries (sha256 + size)
+ * @param generation The generation this capture published under [name] in [runId]: `1` for
+ *   the first stash of the name, one more for every restash. Together with [runId] and [name]
+ *   it is the identity a consumer hands to the published stash read port to read these exact
+ *   bytes back. `null` means the producer did not state it — an event recorded by a build
+ *   that predates the field — and a consumer must not guess it from the store: the absence
+ *   is read as absence, never as `1`.
 */
 @Serializable
 @SerialName("StashCreated")
@@ -1342,6 +1396,7 @@ data class StashCreated(
     val stageName: String,
     val name: String,
     val files: List<StashedEntry>,
+    val generation: Int? = null,
 ) : DomainEvent {
     override val kind: String get() = "StashCreated"
     override fun withSequence(sequence: Long): StashCreated = copy(sequence = sequence)
@@ -1419,18 +1474,41 @@ data class RestoredEntry(
  * Per-file deterministic summary of a published HTML report (no content,
  * no timestamp). Mirrors StashedEntry/RestoredEntry contract: stable for
  * Fingerprinting, no secret material, compliant
+ *
+ * @param captureId Identity of THE CAPTURE that holds this file's bytes, the same
+ *   identity an archived artifact carries: a consumer reads the exact bytes back by
+ *   it, whatever happens to the workspace afterwards. Null says that the entry was
+ *   written before reports were captured; such an entry authorizes no capture-scoped
+ *   read and a consumer must not invent an identity for it.
 */
 @Serializable
 data class HtmlReportEntry(
     val relPath: String,
     val sha256: String,
     val sizeBytes: Long,
+    val captureId: String? = null,
 )
 
 /**
- * Emitted when `core.publishHTML` successfully copies report files into the
- * reports archive under a sanitized `reportName` and generates `index.html`.
- * `entries` is the deterministic per-file summary used for fingerprinting.
+ * Emitted when `core.publishHTML` has captured the files of a report as one immutable
+ * bundle. The event IS the manifest of the bundle: it declares what was published and
+ * nothing else holds a second list.
+ *
+ * `entries` is the deterministic per-file summary used for fingerprinting; each entry
+ * carries the capture identity its bytes are read back by, with the original bytes and
+ * relative paths, and no file is generated into the bundle.
+ *
+ * @param targetPath Informational only: the location of the visible copies at capture
+ *   time. A consumer reads a publication through the capture identities and never
+ *   infers a path from this field.
+ * @param publicationId Opaque identity of THIS publication, minted per call: two
+ *   publications under one `reportName` never share it, and it names no path.
+ * @param format The bundle format and its version, `html-bundle/1` for events written
+ *   by this runtime. Null says the event predates captured bundles; its entries name
+ *   no capture and `targetPath` was the only locator.
+ * @param entryPoints The entries a viewer opens first, each one a `relPath` of
+ *   `entries`. Empty when the bundle holds no `index.html`: nothing is invented, and
+ *   the viewer lists `entries` itself.
 */
 @Serializable
 @SerialName("HtmlReportPublished")
@@ -1445,6 +1523,9 @@ data class HtmlReportPublished(
     val reportDir: String,
     val entries: List<HtmlReportEntry>,
     val targetPath: String,
+    val publicationId: String? = null,
+    val format: String? = null,
+    val entryPoints: List<String> = emptyList(),
 ) : DomainEvent {
     override val kind: String get() = "HtmlReportPublished"
     override fun withSequence(sequence: Long): HtmlReportPublished = copy(sequence = sequence)

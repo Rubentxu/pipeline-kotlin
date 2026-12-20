@@ -1,15 +1,19 @@
 package dev.rubentxu.pipeline.v2.runtime
 
+import dev.rubentxu.pipeline.v2.runtime.capture.RetainedCaptureStore
 import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import dev.rubentxu.pipeline.v2.artefacts.local.AntStyleGlob
 import dev.rubentxu.pipeline.v2.runtime.durable.WorkspaceResolver
 import dev.rubentxu.pipeline.v2.domain.FailureKind
 import dev.rubentxu.pipeline.v2.domain.step.StepCapability
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 
 /**
@@ -42,9 +46,64 @@ interface ArchiveArtifactsOperations {
     /**
      * Archives workspace files matching the Ant-style [ArchiveArtifactsInput.artifacts]
      * pattern into the run's artefacts retention directory.
+     * Each capture's minted identity travels with it into the public channels the
+     * adapter feeds — the durable event entry, and, through the step, the wire output
+     * and the recorded handle — so a consumer outside the runtime can tell two captures
+     * of one visible name apart without ever touching the private retention layout.
 */
     fun archive(input: ArchiveArtifactsInput): ArchiveArtifactsResult
+
+    /**
+     * Reads back the captured bytes one [CaptureReceipt] names, from the write-once
+     * digest address the retention tree holds them at.
+     *
+     * The answer is about THE CAPTURE, never about the workspace: the bytes returned
+     * are the ones the receipt was minted from, read from the digest address no later
+     * capture rewrites — so a consumer that parses what this returns publishes facts
+     * about exactly the bytes the receipt's digest names, whatever the workspace does
+     * after the capture. The read is ONE authorized opening of the address: the node
+     * is opened without following a final-symbolic link, its size is taken from that
+     * open, and exactly that many bytes are consumed through the same opening — so
+     * the bytes verified are byte-for-byte the bytes delivered, and no swap of the
+     * node between a check and a read can put either outside the authorized roots.
+     * The read is capped at [MAX_READ_BACK_BYTES] bytes and at the receipt's own
+     * size: an address that holds more bytes than the receipt names, fewer than it
+     * names, or a receipt naming more than the cap, is refused rather than read.
+     * A read that cannot honour the receipt — an address that holds nothing, a
+     * non-regular node, bytes that diverge from the receipt's identity — is a typed
+     * [CapturedBytesRefusal], never bytes under suspicion. A file store that cannot
+     * open without following links answers with a refusal, never with bytes that may
+     * have travelled through a link.
+     */
+    fun openCapture(receipt: CaptureReceipt): CapturedBytesResult
+
+    companion object {
+        /**
+         * The explicit byte ceiling of one [openCapture] read-back.
+         *
+         * The read-back holds the whole capture in memory, so the contract states the
+         * largest receipt it will answer for instead of letting the machine decide by
+         * exhausting itself. A capture beyond this size stays stored and true at its
+         * digest address; it is simply not handed out in one read.
+         */
+        const val MAX_READ_BACK_BYTES: Long = 1_073_741_824L
+    }
 }
+
+/** The captured bytes, read back verified from the digest address the receipt names. */
+class CapturedBytes(val bytes: ByteArray) : CapturedBytesResult
+
+/**
+ * The typed refusal to hand out bytes the receipt cannot vouch for.
+ *
+ * The message names the receipt whose read failed and the fact that failed — the
+ * address, the node shape, the size or the digest — so the consumer's refusal carries
+ * a truthful diagnostic instead of a suspicion.
+ */
+class CapturedBytesRefusal(val message: String) : CapturedBytesResult
+
+/** The closed answer of a verified read-back of a capture. */
+sealed interface CapturedBytesResult
 
 /** Successful archive outcome with deterministic per-file receipts (no timestamps). */
 data class ArchiveArtifactsSuccess(
@@ -151,7 +210,37 @@ data class ArchiveArtifactsInput(
      *    continue to compile and behave the same.
 */
     val name: String? = null,
+    val publicationClassification: String,
 ) {
+    /** Preserves the historical archive input and its default-argument constructor. */
+    constructor(
+        artifacts: String,
+        allowEmptyArchive: Boolean = false,
+        excludes: String = "",
+        fingerprint: Boolean = false,
+        name: String? = null,
+    ) : this(artifacts, allowEmptyArchive, excludes, fingerprint, name, "artifact")
+
+    /** Preserves the historical copy while retaining this input's classification. */
+    fun copy(artifacts: String, allowEmptyArchive: Boolean, excludes: String, fingerprint: Boolean, name: String?):
+        ArchiveArtifactsInput = copy(artifacts, allowEmptyArchive, excludes, fingerprint, name, publicationClassification)
+
+    companion object {
+        /** Retains the default-argument bridge for callers compiled against the earlier input. */
+        @JvmStatic
+        @Suppress("UNUSED_PARAMETER")
+        fun `copy$default`(
+            input: ArchiveArtifactsInput, artifacts: String?, allowEmptyArchive: Boolean, excludes: String?,
+            fingerprint: Boolean, name: String?, mask: Int, marker: Any?,
+        ): ArchiveArtifactsInput = input.copy(
+            if (mask and 1 != 0) input.artifacts else requireNotNull(artifacts),
+            if (mask and 2 != 0) input.allowEmptyArchive else allowEmptyArchive,
+            if (mask and 4 != 0) input.excludes else requireNotNull(excludes),
+            if (mask and 8 != 0) input.fingerprint else fingerprint,
+            if (mask and 16 != 0) input.name else name,
+        )
+    }
+
     init {
         require(artifacts.isNotBlank()) { "core.archiveArtifacts requires a non-blank artifacts pattern" }
         if (name != null) {
@@ -186,11 +275,17 @@ data class ArchiveArtifactsInput(
  * `<artefacts>/<runId>/<stage>/[BLOB_ZONE]/<sha256>` — and the receipt is read back from
  * THAT copy: a later capture under the same visible name lands on its own digest address,
  * so the bytes an emitted receipt names stay retrievable and untouched no matter what the
- * run archives afterwards. A capture whose stored bytes do not match its source — or whose
+ * run archives afterwards. The staged copy of an address nobody holds is measured against
+ * the digest and size that address names BEFORE it moves into place, so no race with a
+ * rewritten source can occupy a digest address with bytes it does not name. A capture
+ * whose stored bytes do not match its source — or whose
  * bytes would reach the store through a symbolic link leaving the workspace or the
  * retention root — is a typed failure with no success event, never a partial success.
+ * The class is `open` for one reason: [readStoredBytesOnce] is the seam that owns the
+ * single authorized opening of a digest address, and a test subclass must be able to act
+ * inside the window that seam closes to exercise the swap law deterministically.
 */
-class ArchiveArtifactsOperationsAdapter(
+open class ArchiveArtifactsOperationsAdapter(
     private val runIdString: String,
     private val stageIdentity: StageIdentity,
     private val controlDirRoot: Path,
@@ -203,7 +298,18 @@ class ArchiveArtifactsOperationsAdapter(
      * retiring the fallback is.
 */
     private val executionLocation: dev.rubentxu.pipeline.v2.domain.workspace.ExecutionLocation? = null,
+    private val operationId: String?,
 ) : ArchiveArtifactsOperations {
+    /** Preserves the constructor and defaults used by existing archive clients. */
+    constructor(
+        runIdString: String,
+        stageIdentity: StageIdentity,
+        controlDirRoot: Path,
+        eventSink: dev.rubentxu.pipeline.v2.events.EventSink,
+        workspaceBase: Path? = null,
+        executionLocation: dev.rubentxu.pipeline.v2.domain.workspace.ExecutionLocation? = null,
+    ) : this(runIdString, stageIdentity, controlDirRoot, eventSink, workspaceBase, executionLocation, null)
+
 
     /**
      * The directory the user pattern is resolved against.
@@ -254,43 +360,12 @@ class ArchiveArtifactsOperationsAdapter(
             )
         }
 
-        val artifactDir = resolver.resolveArchiveDir(runIdString, stageIdentity.name)
-        val blobDir = artifactDir.resolve(BLOB_ZONE)
-        val entries = mutableListOf<CaptureReceipt>()
-
         return try {
-            val workspaceReal = workspace.toRealPath()
-            // The containment base is the retention root, not the stage directory: a link
-            // planted at or above the stage directory makes that directory's own real path
-            // leave the store, so a base taken from it would approve the escape it must
-            // refuse. `resolveArchiveDir` fixes the lexical shape
-            // `<controlDirRoot>/artefacts/<runId>/<stage>`: two levels up is the root.
-            val retentionRoot = Files.createDirectories(artifactDir.parent!!.parent).toRealPath()
-            for (file in matched) {
-                val relativePath = workspace.relativize(file)
-                if (relativePath.nameCount == 0 || relativePath.isAbsolute || relativePath.startsWith("..")) {
-                    throw ArchiveCaptureRefusal("archived path '$relativePath' escapes the workspace root")
-                }
-                if (relativePath.getName(0).toString() == BLOB_ZONE) {
-                    throw ArchiveCaptureRefusal(
-                        "archived path '$relativePath' names the reserved digest-addressed zone '$BLOB_ZONE/'",
-                    )
-                }
-                // The walk bounded the NAME to the workspace, but a leaf symlink carries the
-                // BYTES from wherever it points: the resolved source must live inside the
-                // workspace root before any of its bytes are stored.
-                if (!file.toRealPath().startsWith(workspaceReal)) {
-                    throw ArchiveCaptureRefusal("archive source '$file' resolves outside the workspace root")
-                }
-                val targetDir = artifactDir.resolve(relativePath.parent ?: Path.of(""))
-                Files.createDirectories(targetDir)
-                requireStoredInsideRetention(targetDir, retentionRoot)
-                val target = targetDir.resolve(relativePath.fileName)
-                entries.add(captureVerified(file, target, blobDir, relativePath.toString(), retentionRoot))
-            }
+            val entries = captureAll(workspace, matched, resolver)
+            val publicationId = java.util.UUID.randomUUID().toString()
             eventSink.append(
                 dev.rubentxu.pipeline.v2.events.ArtifactArchived(
-                    eventId = java.util.UUID.randomUUID().toString(),
+                    eventId = publicationId,
                     runId = runIdString,
                     sequence = 0L,
                     occurredAt = java.time.Instant.now(),
@@ -302,8 +377,15 @@ class ArchiveArtifactsOperationsAdapter(
                             sha256 = it.blobId.value,
                             size = it.size,
                             archivedAt = java.time.Instant.now(),
+                            captureId = it.captureId.value,
                         )
                     },
+                    publication = dev.rubentxu.pipeline.v2.events.ArtifactPublication(
+                        version = 1,
+                        publicationId = publicationId,
+                        operationId = operationId,
+                        classification = input.publicationClassification,
+                    ),
                 ),
             )
             ArchiveArtifactsSuccess(files = entries.toList())
@@ -315,6 +397,70 @@ class ArchiveArtifactsOperationsAdapter(
                 message = "archiveArtifacts: failed to archive: ${e.message}",
             )
         }
+    }
+
+    /**
+     * Captures every file of [matched] — files under [workspace] — into the retention tree
+     * and returns one verified receipt per file, in order.
+     *
+     * Each capture is written to the digest-addressed zone and recorded by identity, so the
+     * receipts are readable through the retained-capture store alone. The visible copy of a
+     * file lands at its path relative to [workspace] under the stage directory of this
+     * adapter's stage identity. Throws [ArchiveCaptureRefusal] (or an I/O failure) on the
+     * first file the store cannot honour; captures already written stay in the store.
+     */
+    internal fun captureAll(
+        workspace: Path,
+        matched: List<Path>,
+        resolver: WorkspaceResolver = WorkspaceResolver(controlDirRoot, workspaceBase),
+    ): List<CaptureReceipt> {
+        val artifactDir = resolver.resolveArchiveDir(runIdString, stageIdentity.name)
+        val blobDir = artifactDir.resolve(BLOB_ZONE)
+        val entries = mutableListOf<CaptureReceipt>()
+        val workspaceReal = workspace.toRealPath()
+        // The containment base is the retention root, not the stage directory: a link
+        // planted at or above the stage directory makes that directory's own real path
+        // leave the store, so a base taken from it would approve the escape it must
+        // refuse. `resolveArchiveDir` fixes the lexical shape
+        // `<controlDirRoot>/artefacts/<runId>/<stage>`: two levels up is the root.
+        val retentionRoot = Files.createDirectories(artifactDir.parent!!.parent).toRealPath()
+        for (file in matched) {
+            val relativePath = workspace.relativize(file)
+            if (relativePath.nameCount == 0 || relativePath.isAbsolute || relativePath.startsWith("..")) {
+                throw ArchiveCaptureRefusal("archived path '$relativePath' escapes the workspace root")
+            }
+            if (relativePath.getName(0).toString() == BLOB_ZONE) {
+                throw ArchiveCaptureRefusal(
+                    "archived path '$relativePath' names the reserved digest-addressed zone '$BLOB_ZONE/'",
+                )
+            }
+            // The walk bounded the NAME to the workspace, but a leaf symlink carries the
+            // BYTES from wherever it points: the resolved source must live inside the
+            // workspace root before any of its bytes are stored.
+            if (!file.toRealPath().startsWith(workspaceReal)) {
+                throw ArchiveCaptureRefusal("archive source '$file' resolves outside the workspace root")
+            }
+            val targetDir = artifactDir.resolve(relativePath.parent ?: Path.of(""))
+            Files.createDirectories(targetDir)
+            requireStoredInsideRetention(targetDir, retentionRoot)
+            val target = targetDir.resolve(relativePath.fileName)
+            val receipt = captureVerified(file, target, blobDir, relativePath.toString(), retentionRoot)
+            // The record is what lets a consumer holding only the control root and the
+            // capture identity read these bytes back; a capture it cannot resolve is
+            // not reported as archived.
+            requireStoredInsideRetention(blobDir, retentionRoot)
+            RetainedCaptureStore(controlDirRoot).record(
+                blobDir = blobDir,
+                captureId = receipt.captureId.value,
+                runId = receipt.runId,
+                stageName = receipt.stageName,
+                name = receipt.name.value,
+                sha256 = receipt.blobId.value,
+                size = receipt.size,
+            )
+            entries.add(receipt)
+        }
+        return entries
     }
 
     private fun archiveFailedEvent(reason: String): dev.rubentxu.pipeline.v2.events.ArtifactArchiveFailed =
@@ -349,7 +495,7 @@ class ArchiveArtifactsOperationsAdapter(
         val expectedSha = Sha256.ofFile(source)
         val expectedSize = Files.size(source)
         captureVisible(source, target, relativePath, expectedSha, expectedSize, retentionRoot)
-        val blob = secureContentBlob(source, blobDir, expectedSha, relativePath, retentionRoot)
+        val blob = secureContentBlob(source, blobDir, expectedSha, expectedSize, relativePath, retentionRoot)
         // The digest address is what the receipt names: re-read its facts from the store
         // and refuse the capture when the address does not hold what the source promised —
         // a staged copy that raced, or a pre-existing address holding other bytes.
@@ -419,14 +565,19 @@ class ArchiveArtifactsOperationsAdapter(
      * The address `<blobDir>/<sha256>` is an identity of content, never a mutable
      * position: a file already holding that address is left untouched (two captures of
      * the same content share one address by construction), and only an address nobody
-     * holds yet is created — staged through a temp file and moved atomically, so no
-     * partial write is ever visible under a digest name. A non-regular node planted at
-     * the address is refused, not written through.
+     * holds yet is created — staged through a temp file whose bytes are MEASURED against
+     * the digest and size the address names before it is moved atomically. A staged copy
+     * that does not match its address is refused, and an address is never occupied by
+     * bytes it does not name: a source flipped between this capture's digest and the
+     * staged copy would otherwise poison the write-once identity for every later honest
+     * capture of that content. A non-regular node planted at the address is refused,
+     * not written through.
      */
     private fun secureContentBlob(
         source: Path,
         blobDir: Path,
         expectedSha: String,
+        expectedSize: Long,
         relativePath: String,
         retentionRoot: Path,
     ): Path {
@@ -445,11 +596,17 @@ class ArchiveArtifactsOperationsAdapter(
             val staging = Files.createTempFile(blobDir, ".capture-", ".tmp")
             try {
                 Files.copy(source, staging, StandardCopyOption.REPLACE_EXISTING)
+                if (Sha256.ofFile(staging) != expectedSha || Files.size(staging) != expectedSize) {
+                    throw ArchiveCaptureRefusal(
+                        "the staged copy for '$relativePath' does not hold the bytes its digest address names",
+                    )
+                }
                 Files.move(staging, blob, StandardCopyOption.ATOMIC_MOVE)
             } catch (_: FileAlreadyExistsException) {
                 // A concurrent capture of the same content reached the address first:
-                // the digest IS the identity, so the blob already there names the same
-                // bytes this capture verified from its source.
+                // the digest IS the identity, and every write to an address passes the
+                // measurement above, so the blob already there names the same bytes
+                // this capture verified from its source.
             } finally {
                 Files.deleteIfExists(staging)
             }
@@ -459,6 +616,108 @@ class ArchiveArtifactsOperationsAdapter(
 
     private fun readAttributesNoFollow(path: Path): BasicFileAttributes =
         Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+
+    /**
+     * Reads a capture back from its digest address, verified against the receipt.
+     *
+     * The address is resolved from the receipt's own run and stage — a receipt names
+     * the location its bytes live at, whatever adapter instance answers the read —
+     * and the same guards the write applied hold the read: the zone must sit inside
+     * the retention tree, the node at the address must be a regular file (a link
+     * planted there is refused, never followed), and the bytes must carry the digest
+     * the receipt names before any of them leaves the store. Verification and
+     * delivery share ONE opening: the digest is computed over the exact bytes
+     * [readStoredBytesOnce] consumed, so no node swapped after the read can deliver
+     * bytes that were not themselves verified.
+     */
+    override fun openCapture(receipt: CaptureReceipt): CapturedBytesResult {
+        try {
+            val resolver = WorkspaceResolver(controlDirRoot, workspaceBase)
+            val archiveDir = resolver.resolveArchiveDir(receipt.runId, receipt.stageName)
+            val blobDir = archiveDir.resolve(BLOB_ZONE)
+            val retentionRoot = archiveDir.parent!!.parent.toRealPath()
+            requireStoredInsideRetention(blobDir, retentionRoot)
+            val blob = blobDir.resolve(receipt.blobId.value)
+            if (!Files.exists(blob, LinkOption.NOFOLLOW_LINKS)) {
+                return CapturedBytesRefusal(
+                    "the digest address of '${receipt.name.value}' holds no capture",
+                )
+            }
+            if (!readAttributesNoFollow(blob).isRegularFile) {
+                return CapturedBytesRefusal(
+                    "the digest address of '${receipt.name.value}' is not a regular stored file",
+                )
+            }
+            if (receipt.size > ArchiveArtifactsOperations.MAX_READ_BACK_BYTES) {
+                return CapturedBytesRefusal(
+                    "the receipt of '${receipt.name.value}' names ${receipt.size} bytes, " +
+                        "over the read-back ceiling of ${ArchiveArtifactsOperations.MAX_READ_BACK_BYTES}",
+                )
+            }
+            val delivered = readStoredBytesOnce(blob, receipt.size)
+            // The digest is taken over THE DELIVERED BYTES — the ones this call read
+            // through the single authorized opening — never over a second read of the
+            // path, which a node swapped in between could answer for with other bytes.
+            val deliveredSha = Sha256.ofBytes(delivered)
+            if (deliveredSha != receipt.blobId.value) {
+                return CapturedBytesRefusal(
+                    "the digest address of '${receipt.name.value}' holds bytes digesting to " +
+                        "$deliveredSha, the receipt names ${receipt.blobId.value}",
+                )
+            }
+            return CapturedBytes(delivered)
+        } catch (e: Exception) {
+            return CapturedBytesRefusal(
+                "the capture of '${receipt.name.value}' could not be read back: ${e.message ?: "unknown"}",
+            )
+        }
+    }
+
+    /**
+     * Opens the digest address ONCE and consumes exactly [expectedSize] bytes through
+     * that single opening.
+     *
+     * The opening is the whole point: `NOFOLLOW_LINKS` makes the operating system bind
+     * the channel to the node the address named at open time (a final-symbolic link is
+     * refused at the open, on platforms whose file store supports the option; one that
+     * does not throws here and the caller answers with a refusal, never with
+     * link-followed bytes), the size is fstat'd from that same channel, and the read
+     * cannot be diverted by swapping the node afterwards — the channel holds the node.
+     * The consumption is bounded: allocation happens only once the open's own fstat
+     * confirms [expectedSize], the loop stops at that many bytes, and one extra probe
+     * read refuses a node that GREW beyond the receipt's promise instead of truncating
+     * it silently. An address that shrank below the promise is refused the same way.
+     *
+     * It is `internal open` because the window this closes — between the authorized
+     * opening and the delivery of its bytes — cannot be made deterministic by timing a
+     * second thread against production code. The test subclass drives the swap through
+     * this seam, so the race is decided by call order, never by a sleep.
+     */
+    internal open fun readStoredBytesOnce(blob: Path, expectedSize: Long): ByteArray {
+        FileChannel.open(blob, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
+            val storedSize = channel.size()
+            if (storedSize != expectedSize) {
+                throw ArchiveCaptureRefusal(
+                    "the address holds $storedSize bytes, the receipt names $expectedSize",
+                )
+            }
+            val bytes = ByteArray(expectedSize.toInt())
+            val buffer = ByteBuffer.wrap(bytes)
+            while (buffer.hasRemaining()) {
+                if (channel.read(buffer) < 0) {
+                    throw ArchiveCaptureRefusal(
+                        "the address yielded ${buffer.position()} of the $expectedSize bytes the receipt names",
+                    )
+                }
+            }
+            if (channel.read(ByteBuffer.allocate(1)) > 0) {
+                throw ArchiveCaptureRefusal(
+                    "the address grew beyond the $expectedSize bytes the receipt names",
+                )
+            }
+            return bytes
+        }
+    }
 
     private fun verifiedReceipt(relativePath: String, sha256: String, size: Long): CaptureReceipt =
         CaptureReceipt(

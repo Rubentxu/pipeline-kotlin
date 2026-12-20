@@ -89,18 +89,24 @@ public final class dev/rubentxu/pipeline/v2/events/ArtifactArchiveFailed$Compani
 public final class dev/rubentxu/pipeline/v2/events/ArtifactArchived : dev/rubentxu/pipeline/v2/events/DomainEvent {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/events/ArtifactArchived$Companion;
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/util/List;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/util/List;Ldev/rubentxu/pipeline/v2/events/ArtifactPublication;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/util/List;Ldev/rubentxu/pipeline/v2/events/ArtifactPublication;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()J
 	public final fun component4 ()Ljava/time/Instant;
 	public final fun component5 ()Ljava/util/List;
+	public final fun component6 ()Ldev/rubentxu/pipeline/v2/events/ArtifactPublication;
 	public final fun copy (Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/events/ArtifactArchived;
-	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/events/ArtifactArchived;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/events/ArtifactArchived;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/util/List;Ldev/rubentxu/pipeline/v2/events/ArtifactPublication;)Ldev/rubentxu/pipeline/v2/events/ArtifactArchived;
+	public static final fun copy$default (Ldev/rubentxu/pipeline/v2/events/ArtifactArchived;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/events/ArtifactArchived;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/events/ArtifactArchived;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/util/List;Ldev/rubentxu/pipeline/v2/events/ArtifactPublication;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/events/ArtifactArchived;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getEventId ()Ljava/lang/String;
 	public final fun getFiles ()Ljava/util/List;
 	public fun getKind ()Ljava/lang/String;
 	public fun getOccurredAt ()Ljava/time/Instant;
+	public final fun getPublication ()Ldev/rubentxu/pipeline/v2/events/ArtifactPublication;
 	public fun getRunId ()Ljava/lang/String;
 	public fun getSequence ()J
 	public fun hashCode ()I
@@ -121,22 +127,26 @@ public final synthetic class dev/rubentxu/pipeline/v2/events/ArtifactArchived$$s
 }
 
 public final class dev/rubentxu/pipeline/v2/events/ArtifactArchived$Companion {
+	public final fun copy$default (Ldev/rubentxu/pipeline/v2/events/ArtifactArchived;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/events/ArtifactArchived;
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class dev/rubentxu/pipeline/v2/events/ArtifactEntry {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/events/ArtifactEntry$Companion;
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/lang/String;
 	public final fun component4 ()Ljava/lang/String;
 	public final fun component5 ()J
 	public final fun component6 ()Ljava/time/Instant;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;)Ldev/rubentxu/pipeline/v2/events/ArtifactEntry;
-	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/events/ArtifactEntry;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/events/ArtifactEntry;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/events/ArtifactEntry;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/events/ArtifactEntry;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/events/ArtifactEntry;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getArchivedAt ()Ljava/time/Instant;
+	public final fun getCaptureId ()Ljava/lang/String;
 	public final fun getRelPath ()Ljava/lang/String;
 	public final fun getRunId ()Ljava/lang/String;
 	public final fun getSha256 ()Ljava/lang/String;
@@ -158,6 +168,42 @@ public final synthetic class dev/rubentxu/pipeline/v2/events/ArtifactEntry$$seri
 }
 
 public final class dev/rubentxu/pipeline/v2/events/ArtifactEntry$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/events/ArtifactPublication {
+	public static final field Companion Ldev/rubentxu/pipeline/v2/events/ArtifactPublication$Companion;
+	public fun <init> (ILjava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/Integer;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun copy (ILjava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/events/ArtifactPublication;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/events/ArtifactPublication;ILjava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/events/ArtifactPublication;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAttempt ()Ljava/lang/Integer;
+	public final fun getClassification ()Ljava/lang/String;
+	public final fun getOperationId ()Ljava/lang/String;
+	public final fun getPublicationId ()Ljava/lang/String;
+	public final fun getVersion ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class dev/rubentxu/pipeline/v2/events/ArtifactPublication$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/events/ArtifactPublication$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ldev/rubentxu/pipeline/v2/events/ArtifactPublication;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Ldev/rubentxu/pipeline/v2/events/ArtifactPublication;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class dev/rubentxu/pipeline/v2/events/ArtifactPublication$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
@@ -1343,13 +1389,16 @@ public final class dev/rubentxu/pipeline/v2/events/GitPollChanged$Companion {
 
 public final class dev/rubentxu/pipeline/v2/events/HtmlReportEntry {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/events/HtmlReportEntry$Companion;
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;J)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()J
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;J)Ldev/rubentxu/pipeline/v2/events/HtmlReportEntry;
-	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/events/HtmlReportEntry;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/events/HtmlReportEntry;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;)Ldev/rubentxu/pipeline/v2/events/HtmlReportEntry;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/events/HtmlReportEntry;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/events/HtmlReportEntry;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCaptureId ()Ljava/lang/String;
 	public final fun getRelPath ()Ljava/lang/String;
 	public final fun getSha256 ()Ljava/lang/String;
 	public final fun getSizeBytes ()J
@@ -1420,8 +1469,12 @@ public final class dev/rubentxu/pipeline/v2/events/HtmlReportFailed$Companion {
 
 public final class dev/rubentxu/pipeline/v2/events/HtmlReportPublished : dev/rubentxu/pipeline/v2/events/DomainEvent {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/events/HtmlReportPublished$Companion;
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Ljava/lang/String;
+	public final fun component11 ()Ljava/lang/String;
+	public final fun component12 ()Ljava/util/List;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()J
 	public final fun component4 ()Ljava/time/Instant;
@@ -1430,13 +1483,16 @@ public final class dev/rubentxu/pipeline/v2/events/HtmlReportPublished : dev/rub
 	public final fun component7 ()Ljava/lang/String;
 	public final fun component8 ()Ljava/util/List;
 	public final fun component9 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)Ldev/rubentxu/pipeline/v2/events/HtmlReportPublished;
-	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/events/HtmlReportPublished;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/events/HtmlReportPublished;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/events/HtmlReportPublished;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/events/HtmlReportPublished;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/events/HtmlReportPublished;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getEntries ()Ljava/util/List;
+	public final fun getEntryPoints ()Ljava/util/List;
 	public fun getEventId ()Ljava/lang/String;
+	public final fun getFormat ()Ljava/lang/String;
 	public fun getKind ()Ljava/lang/String;
 	public fun getOccurredAt ()Ljava/time/Instant;
+	public final fun getPublicationId ()Ljava/lang/String;
 	public final fun getReportDir ()Ljava/lang/String;
 	public final fun getReportName ()Ljava/lang/String;
 	public fun getRunId ()Ljava/lang/String;
@@ -2849,7 +2905,8 @@ public final class dev/rubentxu/pipeline/v2/events/StageStarted$Companion {
 
 public final class dev/rubentxu/pipeline/v2/events/StashCreated : dev/rubentxu/pipeline/v2/events/DomainEvent {
 	public static final field Companion Ldev/rubentxu/pipeline/v2/events/StashCreated$Companion;
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/Integer;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/Integer;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()J
@@ -2857,11 +2914,13 @@ public final class dev/rubentxu/pipeline/v2/events/StashCreated : dev/rubentxu/p
 	public final fun component5 ()Ljava/lang/String;
 	public final fun component6 ()Ljava/lang/String;
 	public final fun component7 ()Ljava/util/List;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Ldev/rubentxu/pipeline/v2/events/StashCreated;
-	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/events/StashCreated;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/events/StashCreated;
+	public final fun component8 ()Ljava/lang/Integer;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/Integer;)Ldev/rubentxu/pipeline/v2/events/StashCreated;
+	public static synthetic fun copy$default (Ldev/rubentxu/pipeline/v2/events/StashCreated;Ljava/lang/String;Ljava/lang/String;JLjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/Integer;ILjava/lang/Object;)Ldev/rubentxu/pipeline/v2/events/StashCreated;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getEventId ()Ljava/lang/String;
 	public final fun getFiles ()Ljava/util/List;
+	public final fun getGeneration ()Ljava/lang/Integer;
 	public fun getKind ()Ljava/lang/String;
 	public final fun getName ()Ljava/lang/String;
 	public fun getOccurredAt ()Ljava/time/Instant;

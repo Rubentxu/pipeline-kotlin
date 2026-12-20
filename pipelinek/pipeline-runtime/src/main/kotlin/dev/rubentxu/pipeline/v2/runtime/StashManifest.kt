@@ -53,6 +53,25 @@ internal object StashStoreLayout {
         val trimmed = text.trim()
         return if (isGenerationDir(trimmed)) trimmed.removePrefix(GENERATION_PREFIX).toInt() else null
     }
+
+    /**
+     * Moves the reference of [nameDir] to [generationDirName] atomically: the pointer is
+     * written to a sibling temp file and renamed over `CURRENT`, so a reader either sees the
+     * previous generation or the new one — never a half-written pointer. The rename is the
+     * publish point of a generation, which is why callers may only do it with a complete,
+     * manifest-carrying generation.
+     */
+    fun publishCurrentPointer(nameDir: Path, generationDirName: String) {
+        val pointer = nameDir.resolve(CURRENT_POINTER)
+        val temp = Files.createTempFile(nameDir, "$CURRENT_POINTER.", ".tmp")
+        try {
+            Files.writeString(temp, generationDirName)
+            Files.move(temp, pointer, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: Exception) {
+            Files.deleteIfExists(temp)
+            throw e
+        }
+    }
 }
 
 /**

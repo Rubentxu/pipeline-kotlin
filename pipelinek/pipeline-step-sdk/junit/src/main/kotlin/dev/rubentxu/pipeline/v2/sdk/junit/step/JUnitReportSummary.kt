@@ -1,23 +1,11 @@
 package dev.rubentxu.pipeline.v2.sdk.junit.step
 
 /**
- * Typed summary of a JUnit XML report (/ OFFICIAL_PLUGIN junit.results)
- * Every field is the canonical Maven Surefire / Gradle Test naming:
- * - tests:     total test cases declared in the XML.
- * - failures:  <failure> child elements (assertion failures + errors that
- *              follow the test body — distinct from <error> in old JUnit).
- * - errors:    <error> child elements (exceptions thrown outside the
- *              test body, e.g. framework-level setup errors).
- * - skipped:   <skipped> child elements.
- * - durationSeconds: parsed from the suite's `time` attribute; 0.0 if
- *              absent.
- * - reportPath: the absolute path of the XML the summary was derived
- *              from. Persists a typed reference for downstream Steps /
- *              reporting (no Map<String, Any?> smuggling).
- * The summary is intentionally narrower than a full XML parse: a caller
- * wants the totals, not every testcase name. Per-testcase
- * Expansion is an follow-up (the requirement is the totals +
- * a typed reference to the report).
+ * Counts describe declared or observed tests and their outcomes; the parser
+ * refuses contradictory or overflowing counts. A report may omit testcase
+ * detail, so declared totals can exceed observed cases. [successful] and
+ * [failed] use checked arithmetic even for directly constructed summaries.
+ * Duration defaults to zero when absent and reportPath identifies the input.
 */
 data class JUnitReportSummary(
     val tests: Int,
@@ -27,8 +15,8 @@ data class JUnitReportSummary(
     val durationSeconds: Double,
     val reportPath: String,
 ) {
-    val successful: Int get() = tests - failures - errors - skipped
-    val failed: Int get() = failures + errors
+    val successful: Int get() = Math.subtractExact(Math.subtractExact(Math.subtractExact(tests, failures), errors), skipped)
+    val failed: Int get() = Math.addExact(failures, errors)
     val isClean: Boolean get() = failed == 0 && skipped == 0
 }
 

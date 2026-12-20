@@ -60,6 +60,19 @@
 #   scripts/verify-all.sh --stage 3 --module ':pipeline-domain'
 #   scripts/verify-all.sh --stage 3 --test '*ResolveTest' --test '*RejectTest'
 #
+# SELECTION BY DIFF. `--by-diff <base>` is for the flow of a pull request and is
+# never the default, never what a round of main or a candidate runs: the complete
+# gate stays the default. `scripts/classify-diff.py` reads the paths of the tree
+# against the merge-base with <base> and FAILS CLOSED: only documents, the
+# declared contract files and the version line of `pipelinek/build.gradle.kts`
+# pay less, and any other path, any script of this gate and the classifier
+# itself pay the COMPLETE gate, whose verdict is the plain PASS. A reduced run
+# prints `REDUCED_PASS (by-diff)` and lists what it did NOT measure; it is never
+# "the gate passed". `--by-diff` takes no other filter.
+#
+#   scripts/verify-all.sh --by-diff origin/main
+#   scripts/verify-all.sh --by-diff origin/main --list   # the decision, no run
+#
 # Filters compose; --list never invokes Gradle; a filter that selects nothing is
 # an error rather than a green, for the same reason an empty census is not zero.
 #
@@ -172,6 +185,7 @@ want_stage_upto=5
 module_filter=""
 declare -a test_filters=()
 list_only=0
+by_diff_base=""
 
 usage() { awk 'NR > 1 { if ($0 !~ /^#/) exit; sub(/^# ?/, ""); print }' "$0"; }
 
@@ -194,6 +208,14 @@ while [[ $# -gt 0 ]]; do
                 *) printf 'verify-all: --stage takes 1..5 or up-to-N\n' >&2; exit 2 ;;
             esac
             ;;
+        --by-diff)
+            shift
+            by_diff_base="${1:-}"
+            if [[ -z "$by_diff_base" ]]; then
+                printf 'verify-all: --by-diff takes the base ref of the diff\n' >&2
+                exit 2
+            fi
+            ;;
         --module)
             shift
             module_filter="${1:-}"
@@ -214,6 +236,11 @@ while [[ $# -gt 0 ]]; do
     esac
     shift
 done
+
+if [[ -n "$by_diff_base" && ( -n "$module_filter" || ${#test_filters[@]} -gt 0 || "$want_stage_upto" -lt 5 ) ]]; then
+    printf 'verify-all: --by-diff chooses the selection itself and takes no --stage, --module or --test\n' >&2
+    exit 2
+fi
 
 # --- The state of this run -------------------------------------------------------
 #
@@ -481,6 +508,46 @@ discover_modules() {
 }
 modules_discovered=0
 
+# --- The selection by diff --------------------------------------------------------
+#
+# The classifier answers FULL or REDUCED, and anything this script does not
+# understand in its answer is FULL: the instrument that cannot decide never
+# decides "less". A FULL answer changes nothing about the run: it IS the
+# complete gate, and its verdict is the plain PASS. Only a REDUCED answer
+# narrows the run, to stage 1 plus the reads the classifier named, and its
+# verdict has its own first word.
+by_diff_reduced=0
+by_diff_full_reason=""
+by_diff_classes=()
+by_diff_paths=0
+by_diff_runs=()
+by_diff_unmeasured=()
+if [[ -n "$by_diff_base" ]]; then
+    by_diff_answer="$(python3 scripts/classify-diff.py "$by_diff_base" 2>/dev/null)" || by_diff_answer=""
+    by_diff_first="${by_diff_answer%%$'\n'*}"
+    while IFS=$'\t' read -r by_diff_kind by_diff_a by_diff_b; do
+        case "$by_diff_kind" in
+            FULL) by_diff_full_reason="${by_diff_a:-no reason given}" ;;
+            CLASS) by_diff_classes+=("$by_diff_a"); by_diff_paths=$((by_diff_paths + 1)) ;;
+            RUN) by_diff_runs+=("$by_diff_a") ;;
+            NOT_MEASURED) by_diff_unmeasured+=("$by_diff_a") ;;
+        esac
+    done <<< "$by_diff_answer"
+    if [[ "$by_diff_first" == REDUCED$'\t'* && -z "$by_diff_full_reason" && "$by_diff_paths" -gt 0 ]]; then
+        by_diff_reduced=1
+        want_stage_upto=1
+        gate_is_subset=1
+    elif [[ -z "$by_diff_full_reason" ]]; then
+        by_diff_full_reason="the classifier gave no answer this gate understands"
+    fi
+    if [[ "$by_diff_reduced" == 1 ]]; then
+        printf 'by-diff: base=%s decision=REDUCED classes=%s paths=%d\n' \
+            "$by_diff_base" "$(printf '%s\n' "${by_diff_classes[@]}" | LC_ALL=C sort -u | paste -sd,)" "$by_diff_paths"
+    else
+        printf 'by-diff: base=%s decision=FULL reason="%s"\n' "$by_diff_base" "$by_diff_full_reason"
+    fi
+fi
+
 # `--list` answers what the gate WOULD run and runs nothing. It is asked
 # before the first stage so the answer costs no build and no test run.
 if [[ "$list_only" == 1 ]]; then
@@ -491,6 +558,10 @@ if [[ "$list_only" == 1 ]]; then
     printf '  3. the unit tests of %d module(s)\n' "${#modules_with_unit_tests[@]}"
     printf '  4. the integration tests of %d module(s)\n' "${#modules_with_integration_tests[@]}"
     printf '  5. the mutants of %d module(s)\n' "${#modules_with_mutants[@]}"
+    if [[ "$by_diff_reduced" == 1 ]]; then
+        printf 'by-diff: instead of the plan above this diff would pay stage 1 and:\n'
+        printf '    %s\n' "${by_diff_runs[@]}"
+    fi
     exit 0
 fi
 
@@ -741,6 +812,14 @@ if want_stage 1; then
     # history, so the authority stays the gate that publishes and the guard
     # never reaches the network.
     stage1_guards+=("the releases the compatibility gate compares against|scripts/check-compat-comparison-selection.py|compat-selection.out|stage 1: the compatibility comparison selection guard")
+
+    # --- The selection by diff fails closed ----------------------------------
+    # `--by-diff` lets a diff of documents, declared contract files or the
+    # version line pay less than the whole gate. The law compares the classifier
+    # with an oracle that enumerates every tracked path, and shows through real
+    # git diffs that anything else pays the complete gate. Its mutants are paid
+    # by stage 5.
+    stage1_guards+=("the selection by diff fails closed|scripts/test_classify_diff.py|selection-by-diff.out|stage 1: the selection-by-diff law")
 
     # The checks run together, and every one of them is waited for before any
     # verdict is read, so a run that stops leaves no check running behind it.
@@ -1378,6 +1457,18 @@ if want_stage 5; then
     stage5_ran=1
     log "stage 5/5  the mutants"
 
+    # The selection by diff is not Kotlin, so pitest cannot mutate it: its own
+    # mutants (one per branch of the classifier and of --by-diff) are applied to
+    # copies of the two files and the law has to fail on each. A module filter
+    # asks for a module, and these two files are not a module.
+    if [[ -z "$module_filter" ]]; then
+        if ! python3 scripts/test_classify_diff.py --mutants > "$log_dir/selection-mutants.out" 2>&1; then
+            cat "$log_dir/selection-mutants.out" >&2
+            fail "stage 5: a mutant of the selection by diff survived"
+        fi
+        cat "$log_dir/selection-mutants.out"
+    fi
+
     discover_modules
     mutant_tasks=()
     for m in "${modules_with_mutants[@]}"; do
@@ -1464,5 +1555,91 @@ fi
 
 stage5_wall_ms=$(( $(now_ms) - stage5_started_ms ))
 
-print_verdict PASS
+# --- The reduced run of a classified diff --------------------------------------
+#
+# Stage 1 has just passed. What remains is what the classifier named: the laws
+# that READ the changed files. They go through the same census as the lanes
+# (Gradle's exit is not the result, the JUnit reports are), and the verdict
+# that follows is not the verdict of the gate.
 
+# The module directory and the lane of a Gradle task such as
+# `:pipeline-release:test`, as "<directory> <lane> <results directory>".
+by_diff_task_lane() {
+    local task="${1#:}" lane module
+    lane="${task##*:}"
+    module="${task%:*}"
+    case "$lane" in
+        test) printf 'pipelinek/%s unit build/test-results/test\n' "${module//://}" ;;
+        integrationTest) printf 'pipelinek/%s integration build/test-results/integrationTest\n' "${module//://}" ;;
+        *) return 1 ;;
+    esac
+}
+
+run_by_diff_reads() {
+    local reads_started_s run gradle_args=("-Ppipelinek.excludeBootChecks") task
+    local directory lane results verdict reports total failed skipped rewritten
+    local executed=0 broken=0 unmeasured=0
+    [[ ${#by_diff_runs[@]} -gt 0 ]] || return 0
+
+    reads_started_s="$(date +%s)"
+    stage3_started_ms="$(now_ms)"
+    for run in "${by_diff_runs[@]}"; do
+        # Word splitting is the point: a run is a task and its --tests pairs.
+        # shellcheck disable=SC2206
+        gradle_args+=($run)
+    done
+    log "by-diff  the laws that read the changed files"
+    if ! ./pipelinek/gradlew -p pipelinek "${gradle_args[@]}" > "$log_dir/by-diff.log" 2>&1; then
+        tail -40 "$log_dir/by-diff.log" >&2
+        fail "stage 3 (the tail of the by-diff log is above)"
+    fi
+    for run in "${by_diff_runs[@]}"; do
+        task="${run%% *}"
+        read -r directory lane results < <(by_diff_task_lane "$task") || {
+            fail "stage 3: by-diff names a task this gate has no census for ($task)"
+        }
+        verdict="$(census_reports "$directory" "$lane" "$directory/$results" "$reads_started_s")" || {
+            printf '    %s\n' "$verdict" >&2
+            fail "stage 3: a by-diff read produced no countable report ($task)"
+        }
+        read -r _ reports total failed skipped rewritten _ <<< "$verdict"
+        executed=$((executed + total)); broken=$((broken + failed)); unmeasured=$((unmeasured + skipped))
+        by_diff_reports=$((by_diff_reports + reports)); by_diff_rewritten=$((by_diff_rewritten + rewritten))
+    done
+    by_diff_executed=$executed
+    by_diff_failed=$broken
+    by_diff_skipped=$unmeasured
+    stage3_wall_ms=$(( $(now_ms) - stage3_started_ms ))
+    stage3_ran=1
+    if [[ "$broken" -gt 0 ]]; then
+        fail "stage 3: a by-diff read failed ($broken)"
+    fi
+    if [[ "$unmeasured" -gt 0 ]]; then
+        not_measured "stage 3: a by-diff read did not measure $unmeasured of its rows (skipped:$unmeasured)"
+    fi
+    if [[ "$executed" -eq 0 ]]; then
+        fail "stage 3: the by-diff reads executed no test"
+    fi
+}
+
+by_diff_reports=0; by_diff_rewritten=0; by_diff_executed=0; by_diff_failed=0; by_diff_skipped=0
+
+if [[ "$by_diff_reduced" == 1 ]]; then
+    run_by_diff_reads
+    printf '\n'
+    printf 'REDUCED_PASS (by-diff, NOT the gate) %s base=%s classes=%s paths=%d reads=%s stages=1:%d reads:%d (seconds)\n' \
+        "$(identity_fields)" "$by_diff_base" \
+        "$(printf '%s\n' "${by_diff_classes[@]}" | LC_ALL=C sort -u | paste -sd,)" "$by_diff_paths" \
+        "$( [[ ${#by_diff_runs[@]} -gt 0 ]] \
+            && printf 'executed:%d failed:%d skipped:%d rewritten:%d read:%d' \
+                "$by_diff_executed" "$by_diff_failed" "$by_diff_skipped" \
+                "$by_diff_rewritten" "$((by_diff_reports - by_diff_rewritten))" \
+            || printf 'none' )" \
+        "$(( stage1_wall_ms / 1000 ))" "$(( stage3_wall_ms / 1000 ))"
+    printf 'NOT MEASURED by this run, on purpose (the complete gate is due for main, a candidate and a release):\n'
+    printf '  - %s\n' "${by_diff_unmeasured[@]}"
+    printf '  - stages 2, 4 and 5, and the unit lane outside the reads named above: NOT_RUN\n'
+    exit 0
+fi
+
+print_verdict PASS

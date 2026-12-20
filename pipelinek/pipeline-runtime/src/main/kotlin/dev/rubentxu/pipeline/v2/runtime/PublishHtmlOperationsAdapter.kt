@@ -1,6 +1,5 @@
 package dev.rubentxu.pipeline.v2.runtime
 
-import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import dev.rubentxu.pipeline.v2.runtime.durable.WorkspaceResolver
 import dev.rubentxu.pipeline.v2.artefacts.local.AntStyleGlob
 import dev.rubentxu.pipeline.v2.domain.FailureKind
@@ -9,35 +8,52 @@ import dev.rubentxu.pipeline.v2.events.HtmlReportEntry
 import dev.rubentxu.pipeline.v2.events.HtmlReportFailed as HtmlReportFailedEvent
 import dev.rubentxu.pipeline.v2.events.HtmlReportPublished
 import dev.rubentxu.pipeline.v2.events.HtmlReportSkipped
+import dev.rubentxu.pipeline.v2.events.NullEventSink
+import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
+import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
+import java.nio.file.attribute.BasicFileAttributes
 import java.time.Instant
 import java.util.UUID
 
 /**
- * Production adapter for [PublishHtmlOperations] (/ Tier B #2)
- * Storage layout: `<controlDirRoot>/reports/<runId>/<sanitizedName>/`. The
- * reports directory is a SIBLING of `stashes/` and `artefacts/`, so
- * `WorkspaceResolver.cleanupAfterComplete()` does NOT destroy published
- * reports when the producing stage finishes.
+ * The ceilings of one publication: how many files, how many bytes in one file and how many
+ * bytes in all. A match over any of them is refused whole, never truncated.
+ */
+data class PublishHtmlLimits(
+    val maxFiles: Int = 5_000,
+    val maxFileBytes: Long = 128L * 1024 * 1024,
+    val maxTotalBytes: Long = 512L * 1024 * 1024,
+)
+
+/**
+ * Production adapter for [PublishHtmlOperations].
+ *
+ * A publication is captured with the primitives `core.archiveArtifacts` already owns —
+ * digest-addressed write-once blobs and one retained record per capture identity — in a
+ * capture zone named after the report and an opaque publication identity, under the
+ * retention tree (`<controlDirRoot>/artefacts/<runId>/<zone>/`). The zone is a SIBLING of
+ * the stage workspace, so `WorkspaceResolver.cleanupAfterComplete()` does not destroy it,
+ * and no store or manifest of its own exists: the `HtmlReportPublished` event is the
+ * manifest, and each entry is read back with `RetainedCaptureStore.open(captureId)`.
+ *
  * The adapter is the ONLY place that:
- * - reads workspace files matching the glob,
- * - copies them into the run-scoped reports archive,
- * - generates the `index.html` wrapper,
- * - computes per-file sha256 / size,
+ * - reads workspace files matching the glob and refuses what must not be published
+ *   (symbolic links, more files or bytes than the limits allow),
+ * - hands the files to the capture primitives with their original bytes and relative paths,
  * - emits `HtmlReportPublished` / `HtmlReportSkipped` / `HtmlReportFailed` events.
+ *
  * The handler reaches ONLY [PublishHtmlOperations] via the
- * [PUBLISH_HTML_OPERATIONS_CAPABILITY] typed seam — it never touches `Files`,
- * `MessageDigest`, or `EventSink` directly.
- * Reference: jenkinsci/htmlpublisher-plugin master
- *   `HtmlPublisher.archiveReports()` + `HTMLReportTarget.getArchive()`.
- *   Pipeline-K deviation: no symlink alternative (rejected for cross-platform
- *   portability); no `keepAll` run-overlap (rejected for
- *   v1 determinism; `keepAll` remains a typed input but the adapter treats it as
- *   a hint for future replay-aware archival).
-*/
+ * [PUBLISH_HTML_OPERATIONS_CAPABILITY] typed seam.
+ *
+ * Reference: jenkinsci/htmlpublisher-plugin master `HtmlPublisher.archiveReports()`.
+ * Pipeline-K deviations: no symlink alternative (rejected for cross-platform
+ * portability), no `keepAll` run-overlap (rejected until a retention policy is decided),
+ * and no `index.html` written over or beside the original files.
+ */
 class PublishHtmlOperationsAdapter(
     private val runIdString: String,
     private val stageIdentity: StageIdentity,
@@ -51,6 +67,8 @@ class PublishHtmlOperationsAdapter(
      * retiring the fallback is.
 */
     private val executionLocation: dev.rubentxu.pipeline.v2.domain.workspace.ExecutionLocation? = null,
+    /** The ceilings a publication may not exceed. */
+    private val limits: PublishHtmlLimits = PublishHtmlLimits(),
 ) : PublishHtmlOperations {
 
     /**
@@ -72,15 +90,16 @@ class PublishHtmlOperationsAdapter(
 
     override fun publish(input: PublishHtmlInput): PublishHtmlResult {
         publishRefusal(input)?.let { return it }
-        // KeepAll has NO v1 interpreter (the adapter
-        // always overwrites the run archive; the flag was kept as a
-        // "hint" nobody consumed). A declared-but-dropped policy is a silent
-        // lie, so a request that sets it is rejected instead of honoured-and-ignored.
+        // keepAll has NO interpreter: no retention decision exists that could give it a
+        // meaning, and a declared-but-dropped policy is a silent lie, so a request that
+        // sets it is rejected instead of honoured-and-ignored.
         if (input.keepAll) {
-            val reason = "publishHTML keepAll=true is not supported by the v1 runtime " +
-                "(the archive is overwritten per run; the flag had no interpreter)"
-            eventSink.append(htmlReportFailedEvent(input, reason, FailureKind.SCRIPT))
-            return PublishHtmlFailed(FailureKind.SCRIPT, reason)
+            return refuse(
+                input,
+                "publishHTML keepAll=true is not supported by the runtime " +
+                    "(every publication is an immutable capture and no retention policy is decided)",
+                FailureKind.SCRIPT,
+            )
         }
         val resolver = WorkspaceResolver(controlDirRoot, workspaceBase)
         val workspaceRoot = sourceRoot(resolver)
@@ -89,76 +108,64 @@ class PublishHtmlOperationsAdapter(
         // init block already forbids ".." segments and absolute paths.
         val reportDir = workspaceRoot.resolve(input.reportDir).normalize()
         if (!reportDir.startsWith(workspaceRoot)) {
-            val reason = "reportDir '${input.reportDir}' escapes workspace"
-            eventSink.append(htmlReportFailedEvent(input, reason, FailureKind.SCRIPT))
-            return PublishHtmlFailed(FailureKind.SCRIPT, reason)
+            return refuse(input, "reportDir '${input.reportDir}' escapes workspace", FailureKind.SCRIPT)
         }
 
-        // Paths confinement. Resolves the reportDir's real
-        // (canonical, symlink-following) path and rejects if it escapes the
-        // workspace. `normalize()` alone does NOT follow symlinks, so a
-        // symlinked reportDir pointing outside the workspace would slip past
-        // the lexical check above. `toRealPath()` is the only operation that
-        // resolves the entire symlink chain. We deliberately fail-closed at
-        // this point — any IO failure to resolve becomes a typed SCRIPT-level
-        // rejection (the script author passed a non-resolvable reportDir).
-        val reportDirReal: Path = try {
-            reportDir.toRealPath()
+        // The directory is looked at BEFORE it is resolved: `toRealPath()` throws for a
+        // missing directory and for an unreadable one alike, so asking it first would
+        // make `allowMissing` swallow a refused access. Only "no such file" is absence.
+        val attributes = try {
+            Files.readAttributes(reportDir, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        } catch (_: NoSuchFileException) {
+            return missingDirectory(input)
         } catch (e: IOException) {
-            val reason = "reportDir '${input.reportDir}' (resolved to $reportDir) cannot be resolved to a real path; refusing to publish (possible broken symlink): ${e.message}"
-            eventSink.append(htmlReportFailedEvent(input, reason, FailureKind.SCRIPT))
-            return PublishHtmlFailed(FailureKind.SCRIPT, reason)
+            return refuse(
+                input,
+                "reportDir '${input.reportDir}' cannot be read: ${e.message}",
+                FailureKind.INFRASTRUCTURE,
+            )
         }
+        // `Files.walk` does not follow links, and neither does the capture: a symlinked
+        // reportDir would still let the script author expose files they did not intend to.
+        if (attributes.isSymbolicLink) {
+            return refuse(
+                input,
+                "reportDir '$reportDir' is a symlink; refusing to follow symlinks",
+                FailureKind.SCRIPT,
+            )
+        }
+        if (!attributes.isDirectory) {
+            return refuse(input, "reportDir '${input.reportDir}' is not a directory", FailureKind.SCRIPT)
+        }
+        // `normalize()` alone does not follow symlinks, so a symlinked ancestor pointing
+        // outside the workspace would slip past the lexical check above.
         val workspaceRootReal: Path = try {
             workspaceRoot.toRealPath()
         } catch (e: IOException) {
-            // INFRASTRUCTURE: the workspace itself cannot be resolved — this
-            // is a system-level failure, not a script-author error.
-            val reason = "workspace root cannot be resolved to a real path: ${e.message}"
-            eventSink.append(htmlReportFailedEvent(input, reason, FailureKind.INFRASTRUCTURE))
-            return PublishHtmlFailed(FailureKind.INFRASTRUCTURE, reason)
+            return refuse(
+                input,
+                "workspace root cannot be resolved to a real path: ${e.message}",
+                FailureKind.INFRASTRUCTURE,
+            )
+        }
+        val reportDirReal: Path = try {
+            reportDir.toRealPath()
+        } catch (e: IOException) {
+            return refuse(
+                input,
+                "reportDir '${input.reportDir}' cannot be resolved to a real path: ${e.message}",
+                FailureKind.INFRASTRUCTURE,
+            )
         }
         if (!reportDirReal.startsWith(workspaceRootReal)) {
-            val reason = "reportDir '${input.reportDir}' resolves to '$reportDirReal' which escapes the workspace (real path '$workspaceRootReal'); refusing to follow symlinks"
-            eventSink.append(htmlReportFailedEvent(input, reason, FailureKind.SCRIPT))
-            return PublishHtmlFailed(FailureKind.SCRIPT, reason)
-        }
-        // Even when reportDirReal stays inside the workspace, the adapter must
-        // NOT follow any symlink in the reportDir path itself: a symlink from
-        // <ws>/a/reports to <ws>/b/reports would still let `AntStyleGlob.match`
-        // (which uses `Files.walk` without NOFOLLOW_LINKS) traverse files that
-        // the script author did not intend to expose. `Files.isSymbolicLink` is
-        // the definitive answer (does not follow the chain).
-        if (Files.isSymbolicLink(reportDir)) {
-            val reason = "reportDir '$reportDir' is a symlink (resolves to '$reportDirReal'); refusing to follow symlinks"
-            eventSink.append(htmlReportFailedEvent(input, reason, FailureKind.SCRIPT))
-            return PublishHtmlFailed(FailureKind.SCRIPT, reason)
+            return refuse(
+                input,
+                "reportDir '${input.reportDir}' resolves to '$reportDirReal' which escapes the workspace " +
+                    "(real path '$workspaceRootReal'); refusing to follow symlinks",
+                FailureKind.SCRIPT,
+            )
         }
 
-        // Missing directory.
-        if (!Files.exists(reportDir)) {
-            if (input.allowMissing) {
-                val skip = PublishHtmlSkipped(PublishHtmlSkipReason.DIRECTORY_MISSING)
-                eventSink.append(
-                    HtmlReportSkipped(
-                        eventId = UUID.randomUUID().toString(),
-                        runId = runIdString,
-                        sequence = 0L,
-                        occurredAt = Instant.now(),
-                        stageName = stageIdentity.name,
-                        reportName = input.name,
-                        reportDir = input.reportDir,
-                        reason = skip.reason.name,
-                    ),
-                )
-                return skip
-            }
-            val reason = "reportDir '${input.reportDir}' does not exist"
-            eventSink.append(htmlReportFailedEvent(input, reason, FailureKind.SCRIPT))
-            return PublishHtmlFailed(FailureKind.SCRIPT, reason)
-        }
-
-        // Glob matching.
         val matched: List<Path> = try {
             AntStyleGlob(input.reportFiles).match(
                 root = reportDir,
@@ -166,72 +173,100 @@ class PublishHtmlOperationsAdapter(
                 defaultExcludes = true,
             )
         } catch (e: Exception) {
-            val reason = "reportFiles glob '${input.reportFiles}' failed: ${e.message}"
-            eventSink.append(htmlReportFailedEvent(input, reason, FailureKind.SCRIPT))
-            return PublishHtmlFailed(FailureKind.SCRIPT, reason)
+            return refuse(input, "reportFiles glob '${input.reportFiles}' failed: ${e.message}", FailureKind.SCRIPT)
         }
-
         if (matched.isEmpty()) {
-            if (input.allowMissing) {
-                val skip = PublishHtmlSkipped(PublishHtmlSkipReason.NO_FILES_MATCHED)
-                eventSink.append(
-                    HtmlReportSkipped(
-                        eventId = UUID.randomUUID().toString(),
-                        runId = runIdString,
-                        sequence = 0L,
-                        occurredAt = Instant.now(),
-                        stageName = stageIdentity.name,
-                        reportName = input.name,
-                        reportDir = input.reportDir,
-                        reason = skip.reason.name,
-                    ),
-                )
-                return skip
-            }
-            val reason = "reportFiles glob '${input.reportFiles}' matched no files under '${input.reportDir}'"
-            eventSink.append(htmlReportFailedEvent(input, reason, FailureKind.SCRIPT))
-            return PublishHtmlFailed(FailureKind.SCRIPT, reason)
+            if (input.allowMissing) return skip(input, PublishHtmlSkipReason.NO_FILES_MATCHED)
+            return refuse(
+                input,
+                "reportFiles glob '${input.reportFiles}' matched no files under '${input.reportDir}'",
+                FailureKind.SCRIPT,
+            )
         }
+        publishLimitRefusal(matched)?.let { return refuse(input, it, FailureKind.SCRIPT) }
 
-        // Copy into the run-scoped reports archive. Reject symlinks.
-        val sanitized = PublishHtmlSanitiser.sanitize(input.name, input.escapeUnderscores)
-        val reportRoot = reportsRoot(runIdString, sanitized)
+        return capture(input, reportDir, matched)
+    }
+
+    /** Skip with the missing-directory reason when `allowMissing` allows it, a failure otherwise. */
+    private fun missingDirectory(input: PublishHtmlInput): PublishHtmlResult {
+        if (input.allowMissing) return skip(input, PublishHtmlSkipReason.DIRECTORY_MISSING)
+        return refuse(input, "reportDir '${input.reportDir}' does not exist", FailureKind.SCRIPT)
+    }
+
+    private fun skip(input: PublishHtmlInput, reason: PublishHtmlSkipReason): PublishHtmlSkipped {
+        eventSink.append(
+            HtmlReportSkipped(
+                eventId = UUID.randomUUID().toString(),
+                runId = runIdString,
+                sequence = 0L,
+                occurredAt = Instant.now(),
+                stageName = stageIdentity.name,
+                reportName = input.name,
+                reportDir = input.reportDir,
+                reason = reason.name,
+            ),
+        )
+        return PublishHtmlSkipped(reason)
+    }
+
+    private fun refuse(input: PublishHtmlInput, reason: String, kind: FailureKind): PublishHtmlFailed {
+        eventSink.append(htmlReportFailedEvent(input, reason, kind))
+        return PublishHtmlFailed(kind, reason)
+    }
+
+    /**
+     * The reason this match cannot be published, or null when it can: a symbolic link
+     * carries bytes from wherever it points, and a publication has a ceiling on how many
+     * files and bytes it holds, so a runaway directory is refused instead of captured.
+     */
+    private fun publishLimitRefusal(matched: List<Path>): String? {
+        if (matched.size > limits.maxFiles) {
+            return "the report matches ${matched.size} files, over the limit of ${limits.maxFiles} per publication"
+        }
+        var total = 0L
+        for (file in matched) {
+            if (Files.isSymbolicLink(file)) {
+                return "reportDir contains symlink at '$file'; refusing for safety"
+            }
+            val size = Files.size(file)
+            if (size > limits.maxFileBytes) {
+                return "'$file' holds $size bytes, over the limit of ${limits.maxFileBytes} per file"
+            }
+            total += size
+            if (total > limits.maxTotalBytes) {
+                return "the report holds more than ${limits.maxTotalBytes} bytes in total, over the limit per publication"
+            }
+        }
+        return null
+    }
+
+    private fun capture(input: PublishHtmlInput, reportDir: Path, matched: List<Path>): PublishHtmlResult {
+        val publicationId = UUID.randomUUID().toString()
+        val zone = "html-" + PublishHtmlSanitiser.sanitize(input.name, input.escapeUnderscores)
+            .take(MAX_ZONE_LABEL) + "-" + publicationId
+        val captureAdapter = ArchiveArtifactsOperationsAdapter(
+            runIdString = runIdString,
+            stageIdentity = StageIdentity(name = zone, index = stageIdentity.index),
+            controlDirRoot = controlDirRoot,
+            eventSink = NullEventSink,
+            workspaceBase = workspaceBase,
+        )
         return try {
-            // Idempotent: a fresh publish overwrites a previous one.
-            if (Files.exists(reportRoot)) {
-                Files.walk(reportRoot).use { stream ->
-                    stream.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
-                }
-            }
-            Files.createDirectories(reportRoot)
-
-            val entries = mutableListOf<HtmlReportEntry>()
-            for (file in matched) {
-                if (Files.isSymbolicLink(file)) {
-                    // Refuse to follow symlinks (security: avoid escaping reportDir).
-                    val reason = "reportDir contains symlink at '$file'; refusing for safety"
-                    eventSink.append(htmlReportFailedEvent(input, reason, FailureKind.SCRIPT))
-                    return PublishHtmlFailed(FailureKind.SCRIPT, reason)
-                }
-                val rel = reportDir.relativize(file)
-                val target = reportRoot.resolve(rel.toString())
-                Files.createDirectories(target.parent ?: reportRoot)
-                Files.copy(file, target, StandardCopyOption.REPLACE_EXISTING)
-                entries.add(
-                    HtmlReportEntry(
-                        relPath = rel.toString(),
-                        sha256 = sha256Of(target),
-                        sizeBytes = Files.size(target),
-                    ),
+            val receipts = captureAdapter.captureAll(reportDir, matched)
+            val entries = receipts.map {
+                HtmlReportEntry(
+                    relPath = it.name.value.replace(File.separatorChar, '/'),
+                    sha256 = it.blobId.value,
+                    sizeBytes = it.size,
+                    captureId = it.captureId.value,
                 )
-            }
-
-            // Index.html with one <a> per published file (sorted by relPath).
-            val indexHtml = buildIndexHtml(entries)
-            val indexPath = reportRoot.resolve("index.html")
-            Files.writeString(indexPath, indexHtml)
-
-            val targetPath = reportRoot.toString()
+            }.sortedBy { it.relPath }
+            // The viewer's door is the `index.html` the author wrote; none is written for
+            // them, so a bundle without one has no entry point and is listed from `entries`.
+            val entryPoints = entries.filter { it.relPath == INDEX_ENTRY }.map { it.relPath }
+            val targetPath = WorkspaceResolver(controlDirRoot, workspaceBase)
+                .resolveArchiveDir(runIdString, zone).toString()
             eventSink.append(
                 HtmlReportPublished(
                     eventId = UUID.randomUUID().toString(),
@@ -241,22 +276,35 @@ class PublishHtmlOperationsAdapter(
                     stageName = stageIdentity.name,
                     reportName = input.name,
                     reportDir = input.reportDir,
-                    entries = entries.toList(),
+                    entries = entries,
                     targetPath = targetPath,
+                    publicationId = publicationId,
+                    format = BUNDLE_FORMAT,
+                    entryPoints = entryPoints,
                 ),
             )
-            PublishHtmlPublished(entries = entries.toList(), targetPath = targetPath)
+            PublishHtmlPublished(
+                entries = entries,
+                targetPath = targetPath,
+                publicationId = publicationId,
+                entryPoints = entryPoints,
+            )
+        } catch (e: ArchiveCaptureRefusal) {
+            discardZone(zone)
+            refuse(input, "publishHTML '${input.name}' failed: ${e.message}", FailureKind.SCRIPT)
         } catch (e: Exception) {
-            val reason = "publishHTML '${input.name}' failed: ${e.message}"
-            eventSink.append(htmlReportFailedEvent(input, reason, FailureKind.INFRASTRUCTURE))
-            PublishHtmlFailed(FailureKind.INFRASTRUCTURE, reason)
+            discardZone(zone)
+            refuse(input, "publishHTML '${input.name}' failed: ${e.message}", FailureKind.INFRASTRUCTURE)
         }
     }
 
-    /** Resolves the durable per-run per-name reports root. */
-    private fun reportsRoot(runIdString: String, sanitizedName: String): Path {
-        val reportsRoot = controlDirRoot.resolve("reports").resolve(runIdString).resolve(sanitizedName)
-        return reportsRoot
+    /** Removes what a refused publication captured: the zone belongs to that publication alone. */
+    private fun discardZone(zone: String) {
+        val zoneDir = WorkspaceResolver(controlDirRoot, workspaceBase).resolveArchiveDir(runIdString, zone)
+        if (!Files.exists(zoneDir, LinkOption.NOFOLLOW_LINKS)) return
+        Files.walk(zoneDir).use { stream ->
+            stream.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+        }
     }
 
     /**
@@ -290,80 +338,9 @@ class PublishHtmlOperationsAdapter(
             reason = reason,
         )
 
-    private fun sha256Of(file: Path): String {
-        // The same streaming loop with the same 8192-byte buffer, so the
-        // digest value is unchanged for every entry already stashed.
-        return Sha256.ofFile(file)
-    }
-
-    /**
-     * Generates the index.html wrapper. Sorted by relPath for determinism
-     * (replay-stable fingerprint).
-     * `e.relPath` is the canonical source of HTML context. On
-     * any filesystem that allows non-slash, non-NUL bytes in filenames (ext4,
-     * NTFS, APFS, …) a hostile report author can craft a filename that, when
-     * interpolated unescaped, breaks out of the href attribute or injects an
-     * HTML payload. `e.sizeBytes` is a Long (not a string), so it does not
-     * need escaping. Both helpers below are context-aware per OWASP "contextual
-     * output encoding" — the href attribute and the element body have distinct
-     * dangerous sets.
-     * Visible to the test package so regression tests can drive the
-     * function directly with synthetic `HtmlReportEntry` payloads, without
-     * having to materialise malicious filenames on the real filesystem (some
-     * names that are valid HTML-injection payloads contain characters that
-     * some filesystems reject, e.g. `<` on Windows-reserved names).
-*/
-    internal fun buildIndexHtml(entries: List<HtmlReportEntry>): String {
-        val sb = StringBuilder()
-        sb.appendLine("<!DOCTYPE html>")
-        sb.appendLine("<html><head><meta charset=\"utf-8\"><title>Published Report</title></head><body>")
-        sb.appendLine("<ul>")
-        for (e in entries.sortedBy { it.relPath }) {
-            sb.append("<li><a href=\"").append(escapeHtmlAttribute(e.relPath)).append("\">")
-            sb.append(escapeHtmlText(e.relPath)).append("</a> (").append(e.sizeBytes).append(" bytes)</li>")
-            sb.appendLine()
-        }
-        sb.appendLine("</ul></body></html>")
-        return sb.toString()
-    }
-
-    /**
-     * Escapes the five characters that can break out of an HTML attribute
-     * delimited by double quotes (per OWASP "Attribute Encoder"). The minimum
-     * set to defuse injection is `&`, `"`, `<`, `>`; `'` is included for
-     * defensive symmetry (some legacy UAs treat it as an attribute delimiter
-     * in quirks mode).
-*/
-    private fun escapeHtmlAttribute(s: String): String {
-        val sb = StringBuilder(s.length)
-        for (ch in s) {
-            when (ch) {
-                '&' -> sb.append("&amp;")
-                '"' -> sb.append("&quot;")
-                '\'' -> sb.append("&#x27;")
-                '<' -> sb.append("&lt;")
-                '>' -> sb.append("&gt;")
-                else -> sb.append(ch)
-            }
-        }
-        return sb.toString()
-    }
-
-    /**
-     * Escapes the three characters that have special meaning in HTML text
-     * content (per OWASP "HTML Body Encoder"): `&`, `<`, `>`. Quote characters
-     * are NOT escaped here because they are inert inside element text.
-*/
-    private fun escapeHtmlText(s: String): String {
-        val sb = StringBuilder(s.length)
-        for (ch in s) {
-            when (ch) {
-                '&' -> sb.append("&amp;")
-                '<' -> sb.append("&lt;")
-                '>' -> sb.append("&gt;")
-                else -> sb.append(ch)
-            }
-        }
-        return sb.toString()
+    private companion object {
+        const val BUNDLE_FORMAT = "html-bundle/1"
+        const val INDEX_ENTRY = "index.html"
+        const val MAX_ZONE_LABEL = 64
     }
 }

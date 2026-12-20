@@ -1,4 +1,4 @@
-package dev.rubentxu.pipeline.v2.runtime
+package dev.rubentxu.pipeline.v2.runtime.materialization
 
 import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import dev.rubentxu.pipeline.v2.domain.step.artifact.AuthorizedFileDescriptor

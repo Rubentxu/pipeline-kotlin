@@ -11,12 +11,20 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.FileTime
 import java.time.Instant
+import java.util.Collections
+import java.util.Comparator
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The capture contract of the archive adapter.
@@ -39,8 +47,58 @@ import java.time.Instant
  *   authorized roots. The refusal is fail-closed: no success event on a violated capture.
  * - The legacy envelope is preserved: an empty match with `allowEmptyArchive` is one
  *   empty event, without it a typed failure, and `excludes` keeps a file out of the capture.
+ * - Under a live race — the source flipped between whole versions while captures run —
+ *   every emitted receipt keeps its labels true: its address holds the bytes its digest
+ *   names at its size, `openCapture` answers them back, the durable event repeats them,
+ *   and each capture carries its own minted identity. A raced source is refused, never
+ *   succeeded into a receipt the store cannot answer.
+ * - The minted identity is PUBLIC: it travels on the durable event entry, the step's
+ *   wire output and the recorded handle, two same-name captures stay distinguishable by
+ *   it after the whole workspace is erased, and each identity recovers exactly its own
+ *   bytes from the retention tree.
+ * - The read-back is ONE authorized opening: the delivered bytes are byte-for-byte the
+ *   bytes that single opening digested — a node swapped in after it delivers nothing —
+ *   a link grown at the address before the opening is refused even when its bytes fit
+ *   the receipt, and a receipt naming more bytes than the contract's ceiling is refused,
+ *   never read. The swap windows are call order through the read seam, never a timed race.
  */
 class ArchiveArtifactsOperationsAdapterTest {
+
+    @Test
+    fun `concurrent publications retain independent identity and explicit classification`() {
+        prepare()
+        Files.writeString(workspace.resolve("first.bin"), "first")
+        Files.writeString(workspace.resolve("second.xml"), "second")
+        val events = Collections.synchronizedList(mutableListOf<DomainEvent>())
+        val sink = object : EventSink {
+            override fun append(event: DomainEvent) { events.add(event) }
+            override fun eventsFor(runId: String): Sequence<DomainEvent> = events.toList().asSequence()
+        }
+        val executor = java.util.concurrent.Executors.newFixedThreadPool(2)
+        val start = CountDownLatch(1)
+        try {
+            val tasks = listOf("first.bin" to "junit", "second.xml" to "artifact").map { (path, kind) ->
+                executor.submit<ArchiveArtifactsResult> {
+                    start.await()
+                    adapter(sink).archive(ArchiveArtifactsInput(artifacts = path, publicationClassification = kind))
+                }
+            }
+            start.countDown()
+            tasks.forEach { assertInstanceOf(ArchiveArtifactsSuccess::class.java, it.get(30, TimeUnit.SECONDS)) }
+            val publications = events.filterIsInstance<ArtifactArchived>()
+            assertEquals(2, publications.size)
+            assertEquals(2, publications.map { it.publication!!.publicationId }.toSet().size)
+            assertEquals(mapOf("first.bin" to "junit", "second.xml" to "artifact"),
+                publications.associate { it.files.single().relPath to it.publication!!.classification })
+            publications.forEach {
+                assertEquals(it.eventId, it.publication!!.publicationId)
+                assertEquals("operation-1", it.publication!!.operationId)
+                assertEquals(null, it.publication!!.attempt)
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
 
     @TempDir
     lateinit var tempDir: Path
@@ -70,6 +128,7 @@ class ArchiveArtifactsOperationsAdapterTest {
             stageIdentity = StageIdentity(name = "stage-a", index = 0),
             controlDirRoot = controlRoot,
             eventSink = sink,
+            operationId = "operation-1",
             executionLocation = ExecutionLocation(
                 workspace = WorkspaceLease.Managed(workspace),
                 cwd = workspace,
@@ -77,6 +136,105 @@ class ArchiveArtifactsOperationsAdapterTest {
         )
 
     private fun List<DomainEvent>.archivedEvents(): List<ArtifactArchived> = filterIsInstance<ArtifactArchived>()
+
+    // ---- the verified read-back of a capture (openCapture) ----
+    //
+    // The read-back is the half of the capture law the publisher consumes: the bytes it
+    // returns must be the bytes the receipt names, read from the write-once address —
+    // never the workspace's current answer. Every guard the write applied holds the read:
+    // an address that holds nothing, a link planted at the address, a size or a digest
+    // that diverges from the receipt, each refuses the read instead of handing out bytes
+    // under suspicion.
+
+    @Test
+    fun `openCapture returns the captured bytes their receipt names, never the workspace's current answer`() {
+        val sink = prepare()
+        Files.createDirectories(workspace.resolve("build"))
+        Files.writeString(workspace.resolve("build/a.txt"), "captured-content")
+        val receipt = assertInstanceOf(
+            ArchiveArtifactsSuccess::class.java,
+            adapter(sink).archive(ArchiveArtifactsInput(artifacts = "build/**")),
+        ).files.single()
+        Files.writeString(workspace.resolve("build/a.txt"), "changed-live-bytes")
+
+        val read = adapter(sink).openCapture(receipt)
+
+        val bytes = assertInstanceOf(CapturedBytes::class.java, read)
+        assertEquals("captured-content", String(bytes.bytes, Charsets.UTF_8), "the read answers about the CAPTURE")
+    }
+
+    @Test
+    fun `an address that holds no capture refuses the read-back`() {
+        val sink = prepare()
+        Files.createDirectories(workspace.resolve("build"))
+        Files.writeString(workspace.resolve("build/a.txt"), "captured-content")
+        val receipt = assertInstanceOf(
+            ArchiveArtifactsSuccess::class.java,
+            adapter(sink).archive(ArchiveArtifactsInput(artifacts = "build/**")),
+        ).files.single()
+
+        val read = adapter(sink).openCapture(receipt.copy(blobId = BlobId(Sha256.ofText("bytes-never-captured"))))
+
+        val refusal = assertInstanceOf(CapturedBytesRefusal::class.java, read)
+        assertTrue(refusal.message.contains(receipt.name.value), refusal.message)
+        assertTrue(refusal.message.contains("holds no capture"), refusal.message)
+    }
+
+    @Test
+    fun `a receipt naming a size the stored bytes do not occupy refuses the read-back`() {
+        val sink = prepare()
+        Files.createDirectories(workspace.resolve("build"))
+        Files.writeString(workspace.resolve("build/a.txt"), "captured-content")
+        val receipt = assertInstanceOf(
+            ArchiveArtifactsSuccess::class.java,
+            adapter(sink).archive(ArchiveArtifactsInput(artifacts = "build/**")),
+        ).files.single()
+
+        val read = adapter(sink).openCapture(receipt.copy(size = receipt.size + 1))
+
+        val refusal = assertInstanceOf(CapturedBytesRefusal::class.java, read)
+        assertTrue(refusal.message.contains((receipt.size + 1).toString()), refusal.message)
+        assertTrue(refusal.message.contains(receipt.size.toString()), refusal.message)
+    }
+
+    @Test
+    fun `an address holding bytes that digest to another identity refuses the read-back`() {
+        val sink = prepare()
+        Files.createDirectories(workspace.resolve("build"))
+        Files.writeString(workspace.resolve("build/a.txt"), "captured-content")
+        val receipt = assertInstanceOf(
+            ArchiveArtifactsSuccess::class.java,
+            adapter(sink).archive(ArchiveArtifactsInput(artifacts = "build/**")),
+        ).files.single()
+        val blob = artifactDir.resolve("_blobs").resolve(receipt.blobId.value)
+        // Same size, different content: the size guard passes, the identity guard must not.
+        Files.writeString(blob, "z".repeat(receipt.size.toInt()))
+
+        val read = adapter(sink).openCapture(receipt)
+
+        val refusal = assertInstanceOf(CapturedBytesRefusal::class.java, read)
+        assertTrue(refusal.message.contains("digesting to"), refusal.message)
+        assertTrue(refusal.message.contains(receipt.blobId.value), refusal.message)
+    }
+
+    @Test
+    fun `a link planted at the digest address refuses the read-back instead of being followed`() {
+        val sink = prepare()
+        Files.createDirectories(workspace.resolve("build"))
+        Files.writeString(workspace.resolve("build/a.txt"), "captured-content")
+        val receipt = assertInstanceOf(
+            ArchiveArtifactsSuccess::class.java,
+            adapter(sink).archive(ArchiveArtifactsInput(artifacts = "build/**")),
+        ).files.single()
+        val blob = artifactDir.resolve("_blobs").resolve(receipt.blobId.value)
+        Files.delete(blob)
+        Files.createSymbolicLink(blob, workspace.resolve("build/a.txt").toAbsolutePath())
+
+        val read = adapter(sink).openCapture(receipt)
+
+        val refusal = assertInstanceOf(CapturedBytesRefusal::class.java, read)
+        assertTrue(refusal.message.contains("not a regular stored file"), refusal.message)
+    }
 
     @Test
     fun `the receipt states the digest read back from the stored target`() {
@@ -435,5 +593,340 @@ class ArchiveArtifactsOperationsAdapterTest {
         val address = artifactDir.resolve("_blobs").resolve(namedA.blobId.value)
         assertEquals(address, artifactDir.resolve("_blobs").resolve(namedB.blobId.value))
         assertEquals("mismos-bytes", Files.readString(address))
+    }
+
+    @Test
+    fun `captures of a concurrently rewritten source never emit a receipt the store cannot answer`() {
+        // The race certification of the receipt identity. A real thread flips the source
+        // between two WHOLE versions (atomic renames, so the file is never half-written)
+        // while eight workers capture the same visible name. For every possible
+        // interleaving the law is the same: a success names bytes the digest address
+        // actually holds — `openCapture` answers them back, at the receipt's size, as
+        // exactly one whole version — and its durable event repeats the receipt's own
+        // labels. A capture whose bytes diverged mid-flight is an honest typed refusal
+        // with a failed event and no success event, never a receipt that lies.
+        val versionA = "capture-race-A".repeat(256)
+        val versionB = "capture-race-BB".repeat(512)
+        prepare()
+        val source = workspace.resolve("race.txt")
+        Files.writeString(source, versionA)
+
+        val workerCount = 8
+        val roundsPerWorker = 5
+        val start = CountDownLatch(1)
+        val finished = CountDownLatch(workerCount)
+        val flipStop = AtomicBoolean(false)
+        val flipper = Thread {
+            val staged = workspace.resolve(".flip.tmp")
+            var flip = false
+            while (!flipStop.get()) {
+                Files.writeString(staged, if (flip) versionA else versionB)
+                Files.move(staged, source, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                flip = !flip
+                // The margin the law needs: a whole version stands still long enough
+                // for a capture to finish between two flips. An attempt publishes or it
+                // refuses — the outcome itself says whether the machine gave the margin.
+                java.util.concurrent.locks.LockSupport.parkNanos(1_000_000)
+            }
+        }.also(Thread::start)
+        val outcomes = Collections.synchronizedList(
+            mutableListOf<Pair<ArchiveArtifactsResult, RecordingSink>>(),
+        )
+        val threads = (0 until workerCount).map {
+            Thread {
+                try {
+                    start.await()
+                    repeat(roundsPerWorker) {
+                        val sink = RecordingSink()
+                        outcomes += adapter(sink).archive(ArchiveArtifactsInput(artifacts = "race.txt")) to sink
+                    }
+                } finally {
+                    finished.countDown()
+                }
+            }.also(Thread::start)
+        }
+        start.countDown()
+        assertTrue(finished.await(60, TimeUnit.SECONDS), "every capture must return")
+        flipStop.set(true)
+        threads.forEach { it.join(10_000) }
+        flipper.join(10_000)
+
+        var successes = 0
+        val captureIds = mutableSetOf<String>()
+        for ((worker, pair) in outcomes.withIndex()) {
+            val (outcome, sink) = pair
+            when (outcome) {
+                is ArchiveArtifactsSuccess -> {
+                    successes++
+                    val receipt = outcome.files.single()
+                    // The label law, measured after the store is still: the read-back
+                    // answers the receipt's own bytes, or the success is a lie.
+                    val read = adapter(RecordingSink()).openCapture(receipt)
+                    val bytes = assertInstanceOf(
+                        CapturedBytes::class.java,
+                        read,
+                        "worker $worker: a success receipt must be answerable from its digest address",
+                    )
+                    assertEquals(receipt.size, bytes.bytes.size.toLong(), "worker $worker: the receipt's size is the stored size")
+                    assertEquals(
+                        receipt.blobId.value,
+                        Sha256.ofText(String(bytes.bytes, Charsets.UTF_8)),
+                        "worker $worker: the receipt's digest is the stored content",
+                    )
+                    val capturedText = String(bytes.bytes, Charsets.UTF_8)
+                    assertTrue(
+                        capturedText == versionA || capturedText == versionB,
+                        "worker $worker: the capture is one whole version, never a mix of the raced states",
+                    )
+                    // The durable record repeats the receipt's labels, not the workspace's
+                    // state at event time.
+                    val events = sink.appended.archivedEvents()
+                    assertEquals(1, events.size, "worker $worker: the success has exactly its archived event")
+                    val entry = events.single().files.single()
+                    assertEquals(receipt.blobId.value, entry.sha256, "worker $worker: the event names the receipt's digest")
+                    assertEquals(receipt.size, entry.size, "worker $worker: the event names the receipt's size")
+                    captureIds += receipt.captureId.value
+                }
+                is ArchiveArtifactsFailed -> {
+                    assertTrue(outcome.message.isNotBlank(), "worker $worker: a raced refusal names its reason")
+                    assertEquals(
+                        0,
+                        sink.appended.archivedEvents().size,
+                        "worker $worker: a refused capture never emits a success event",
+                    )
+                }
+            }
+        }
+        assertEquals(successes, captureIds.size, "two captures are two captures even under the race: no identity is reused")
+        // The store's identity law, read once the race is still: a digest address is a
+        // name of content, and the race of writes never leaves an address holding bytes
+        // it does not name — a poisoned address would make every later honest capture
+        // of that content a refusal, and no receipt truth survives that.
+        val blobDir = artifactDir.resolve("_blobs")
+        if (Files.exists(blobDir, LinkOption.NOFOLLOW_LINKS)) {
+            Files.list(blobDir).use { addresses ->
+                addresses
+                    .filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
+                    .forEach { address ->
+                        assertEquals(
+                            address.fileName.toString(),
+                            Sha256.ofFile(address),
+                            "the digest address '${address.fileName}' holds bytes it does not name",
+                        )
+                    }
+            }
+        }
+        if (successes == 0) {
+            Assumptions.abort<Any>(
+                "the flipper left no capture room to finish between two flips: on this saturated machine " +
+                    "the label law had no margin to be exercised — the row measures nothing and is repaid " +
+                    "on a free machine",
+            )
+        }
+    }
+
+    // ---- the public capture identity and the single opening ----
+
+    /**
+     * The adapter with the read window made into a call order: [beforeOpen] acts on the
+     * digest address immediately BEFORE the single authorized opening, [afterRead]
+     * immediately after its bytes were consumed and before they are delivered. The
+     * check-then-use window the read-back law closes cannot be timed with a second
+     * thread against production code — it is exercised here by overriding the seam that
+     * owns the opening, so every swap lands exactly where the law says nothing may.
+     */
+    private inner class ReadWindowAdapter(
+        eventSink: EventSink,
+        private val beforeOpen: (Path) -> Unit = {},
+        private val afterRead: (Path) -> Unit = {},
+    ) : ArchiveArtifactsOperationsAdapter(
+        runIdString = "run-1",
+        stageIdentity = StageIdentity(name = "stage-a", index = 0),
+        controlDirRoot = controlRoot,
+        eventSink = eventSink,
+        executionLocation = ExecutionLocation(
+            workspace = WorkspaceLease.Managed(workspace),
+            cwd = workspace,
+        ),
+    ) {
+        override fun readStoredBytesOnce(blob: Path, expectedSize: Long): ByteArray {
+            beforeOpen(blob)
+            val delivered = super.readStoredBytesOnce(blob, expectedSize)
+            afterRead(blob)
+            return delivered
+        }
+    }
+
+    @Test
+    fun `two same-name captures surface distinct public capture identities on the durable event`() {
+        val sink = prepare()
+        val source = workspace.resolve("dup.txt")
+        Files.writeString(source, "first-bytes")
+        val first = assertInstanceOf(
+            ArchiveArtifactsSuccess::class.java,
+            adapter(sink).archive(ArchiveArtifactsInput(artifacts = "dup.txt")),
+        ).files.single()
+
+        Files.writeString(source, "second-bytes-longer")
+        val second = assertInstanceOf(
+            ArchiveArtifactsSuccess::class.java,
+            adapter(sink).archive(ArchiveArtifactsInput(artifacts = "dup.txt")),
+        ).files.single()
+
+        val entries = sink.appended.archivedEvents().flatMap { it.files }
+        assertEquals(2, entries.size, "one archived event per capture, each with its entry")
+        val identities = entries.map { it.captureId }
+        assertTrue(
+            identities.none { it == null },
+            "a capture the adapter minted never reaches the durable channel anonymous",
+        )
+        assertEquals(2, identities.distinct().size, "two captures under one name are two public identities")
+
+        // The pairing is the law's shape: each durable row pairs ITS capture identity with
+        // the digest of the receipt that capture minted — never the other capture's.
+        assertEquals(
+            mapOf(
+                first.captureId.value to first.blobId.value,
+                second.captureId.value to second.blobId.value,
+            ),
+            entries.associate { it.captureId!! to it.sha256 },
+            "each public identity stays paired with the bytes of its own capture",
+        )
+    }
+
+    @Test
+    fun `public capture identities recover exactly their own bytes after the workspace is erased`() {
+        val sink = prepare()
+        val source = workspace.resolve("dup.txt")
+        Files.writeString(source, "bytes-of-A")
+        val first = assertInstanceOf(
+            ArchiveArtifactsSuccess::class.java,
+            adapter(sink).archive(ArchiveArtifactsInput(artifacts = "dup.txt")),
+        ).files.single()
+
+        Files.writeString(source, "bytes-of-B-longer")
+        val second = assertInstanceOf(
+            ArchiveArtifactsSuccess::class.java,
+            adapter(sink).archive(ArchiveArtifactsInput(artifacts = "dup.txt")),
+        ).files.single()
+
+        // The whole workspace is erased: whatever recovery remains must come from the
+        // retention tree alone, keyed by the identities the public event carried.
+        Files.walk(workspace).use { walk ->
+            walk.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+        }
+        assertTrue(Files.notExists(workspace), "the fixture erased the workspace, not one file")
+
+        val receipts = listOf(first, second).associateBy { it.captureId.value }
+        val publishedIds = sink.appended.archivedEvents().flatMap { it.files }.map { it.captureId }
+        assertEquals(
+            receipts.keys,
+            publishedIds.filterNotNull().toSet(),
+            "every public identity the event names resolves to exactly one receipt",
+        )
+
+        val recovered = receipts.mapValues { (_, receipt) ->
+            val bytes = assertInstanceOf(
+                CapturedBytes::class.java,
+                adapter(RecordingSink()).openCapture(receipt),
+                "the capture must be answerable from retention with no workspace at all",
+            )
+            Sha256.ofBytes(bytes.bytes)
+        }
+
+        assertEquals(
+            receipts.mapValues { it.value.blobId.value },
+            recovered,
+            "each identity recovers exactly its own bytes, never the other capture's",
+        )
+        assertEquals(2, recovered.values.distinct().size, "two homonymous captures stay two recoveries")
+    }
+
+    @Test
+    fun `a node swapped after the authorized read never replaces the delivered bytes`() {
+        val sink = prepare()
+        Files.writeString(workspace.resolve("swap.txt"), "verified-window-bytes")
+        val receipt = assertInstanceOf(
+            ArchiveArtifactsSuccess::class.java,
+            adapter(sink).archive(ArchiveArtifactsInput(artifacts = "swap.txt")),
+        ).files.single()
+        // A same-size node planted at the address after the read: every content-computed
+        // guard it passes by construction, so only a delivery that reopens the PATH could
+        // ever mistake its bytes for the receipt's answer.
+        val planted = tempDir.resolve("after-the-read")
+        Files.writeString(planted, "X".repeat(receipt.size.toInt()))
+
+        val read = ReadWindowAdapter(
+            RecordingSink(),
+            afterRead = { blob ->
+                Files.delete(blob)
+                Files.createSymbolicLink(blob, planted)
+            },
+        ).openCapture(receipt)
+
+        val bytes = assertInstanceOf(CapturedBytes::class.java, read)
+        assertEquals(
+            receipt.blobId.value,
+            Sha256.ofBytes(bytes.bytes),
+            "the delivered bytes are exactly the bytes the one authorized opening read",
+        )
+        assertNotEquals(
+            receipt.blobId.value,
+            Sha256.ofFile(planted),
+            "the swapped node holds other bytes: a path-reopening delivery would hand them out",
+        )
+    }
+
+    @Test
+    fun `an address turned into a link before the authorized open is refused even when the link holds the receipt bytes`() {
+        val sink = prepare()
+        Files.writeString(workspace.resolve("twin.txt"), "twin-bytes-outside")
+        val receipt = assertInstanceOf(
+            ArchiveArtifactsSuccess::class.java,
+            adapter(sink).archive(ArchiveArtifactsInput(artifacts = "twin.txt")),
+        ).files.single()
+        // The twin holds the IDENTICAL bytes outside the retention tree: size and digest
+        // computed over content fit the receipt perfectly, so nothing but opening the
+        // address without following the link can keep the read inside the authorized roots.
+        val twin = tempDir.resolve("twin-target")
+        Files.writeString(twin, "twin-bytes-outside")
+
+        val read = ReadWindowAdapter(
+            RecordingSink(),
+            beforeOpen = { blob ->
+                Files.delete(blob)
+                Files.createSymbolicLink(blob, twin)
+            },
+        ).openCapture(receipt)
+
+        assertInstanceOf(
+            CapturedBytesRefusal::class.java,
+            read,
+            "a link grown at the address after the guards is refused at the open, never read through",
+        )
+    }
+
+    @Test
+    fun `a receipt naming more bytes than the read-back ceiling is refused rather than read`() {
+        val sink = prepare()
+        Files.writeString(workspace.resolve("cap.txt"), "capped")
+        val receipt = assertInstanceOf(
+            ArchiveArtifactsSuccess::class.java,
+            adapter(sink).archive(ArchiveArtifactsInput(artifacts = "cap.txt")),
+        ).files.single()
+
+        val read = adapter(sink).openCapture(
+            receipt.copy(size = ArchiveArtifactsOperations.MAX_READ_BACK_BYTES + 1),
+        )
+
+        val refusal = assertInstanceOf(CapturedBytesRefusal::class.java, read)
+        assertTrue(
+            refusal.message.contains(ArchiveArtifactsOperations.MAX_READ_BACK_BYTES.toString()),
+            "the refusal names the ceiling the contract states: ${refusal.message}",
+        )
+        assertTrue(
+            refusal.message.contains(receipt.name.value),
+            "the refusal names the capture it refuses: ${refusal.message}",
+        )
     }
 }

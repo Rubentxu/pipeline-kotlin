@@ -1,0 +1,25 @@
+{
+  "nombre": "pipeline-kotlin",
+  "ruta": "20-kotlin/pipelinek/pipeline-kotlin",
+  "bucket": "20-kotlin",
+  "familia": "pipelinek",
+  "tipo": "ci-cd",
+  "lenguaje_principal": "kotlin",
+  "lenguajes": {
+    "kotlin": 1745,
+    "markdown": 696,
+    "shell": 25,
+    "python": 17
+  },
+  "es_git": true,
+  "git": {
+    "tipo": "repo",
+    "rama": "main",
+    "head": "d4a54742cc05f967e1919415e6dd83437a69a1f9",
+    "remoto": "https://github.com/Rubentxu/pipeline-kotlin.git",
+    "ficheros_sin_commitear": 0
+  },
+  "origen": "/var/home/rubentxu/Proyectos/kotlin/pipeline-kotlin",
+  "bytes": 585998346,
+  "ficheros": 10356
+}

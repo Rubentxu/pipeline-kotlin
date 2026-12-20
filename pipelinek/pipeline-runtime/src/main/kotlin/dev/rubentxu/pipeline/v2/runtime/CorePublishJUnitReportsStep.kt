@@ -10,7 +10,6 @@ import dev.rubentxu.pipeline.v2.domain.StepArgumentType
 import dev.rubentxu.pipeline.v2.domain.StepArguments
 import dev.rubentxu.pipeline.v2.domain.StepDescriptor
 import dev.rubentxu.pipeline.v2.domain.StepOutcome
-import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import dev.rubentxu.pipeline.v2.domain.durable.Effect
 import dev.rubentxu.pipeline.v2.domain.durable.ReplayPolicy
 import dev.rubentxu.pipeline.v2.domain.durable.TypedStepOutput
@@ -24,9 +23,8 @@ import dev.rubentxu.pipeline.v2.domain.step.EXECUTION_LOCATION_CAPABILITY
 import dev.rubentxu.pipeline.v2.domain.workspace.ExecutionLocation as ExecutionSite
 import dev.rubentxu.pipeline.v2.sdk.junit.step.JUnitReportParseException
 import dev.rubentxu.pipeline.v2.sdk.junit.step.JUnitReportParser
-import java.io.BufferedInputStream
-import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Locale
 
 /**
  * The producer's explicit declaration of what a JUnit report is, and of how it is published.
@@ -41,8 +39,11 @@ import java.nio.file.Path
  *
  * The declaration carries the verdict rules too, and they are all declared-only:
  *  - `required` (default true): a publication whose pattern matched no report is NOT a pass.
- *  - `expectedCount`: when non-null, the number of reports the publication must find; when
- *    null the publication declares no expectation and none is invented.
+ *  - `expectedCount`: when non-null, the number of reports the publication must find and the
+ *    capture must answer for — the promise is held to the selection AND to the receipts, and a
+ *    divergence between either and the promise is a typed failure; when null the publication
+ *    declares no expectation and none is invented, and the published count is then exactly the
+ *    receipts the capture answered for.
  *  - `expectedGroup`: a label for the report group, carried into the output only when
  *    declared. It never forces a build policy: no Jenkins-style threshold is implied here.
  *
@@ -91,7 +92,7 @@ object JUnitXmlReportFormat {
     const val MEDIA_TYPE: String = "application/xml"
 }
 
-/** One published report: the capture receipt of the bytes plus the totals the parse read. */
+/** One published report: the identities of the captured bytes plus the totals the parse read from THOSE bytes. */
 data class PublishedReport(
     val relPath: String,
     val sha256: String,
@@ -103,11 +104,11 @@ data class PublishedReport(
 )
 
 /**
- * The publication succeeded: every matched report was verified as [JUnitXmlReportFormat.KIND]
- * and captured through the artifact-archive port. [receipts] mirror the verified CaptureReceipts (digest
- * and size read back from the store by the adapter, never supplied here): a verified report the
- * port answered without a receipt fails the step instead, so no unverified digest is ever
- * published under this output.
+ * The publication succeeded: every matched report was captured through the artifact-archive
+ * port and parsed from its own captured bytes. [receipts] carry the identities the
+ * CaptureReceipts read back from the store (digest and size, never supplied by the step),
+ * and every total was parsed from the bytes those identities name: the output never
+ * describes bytes other than the ones the capture secured.
  */
 data class PublishedReportsOutput(
     val group: String?,
@@ -258,7 +259,7 @@ object CorePublishJUnitReportsWireCodec : StepCodec<PublishJUnitReportsInput> {
                 '\n' -> append("\\n")
                 '\r' -> append("\\r")
                 '\t' -> append("\\t")
-                else -> if (ch.code < 0x20) append("\\u%04x".format(ch.code)) else append(ch)
+                else -> if (ch.code < 0x20) append("\\u%04x".format(Locale.ROOT, ch.code)) else append(ch)
             }
         }
         append('"')
@@ -274,17 +275,29 @@ object CorePublishJUnitReportsWireCodec : StepCodec<PublishJUnitReportsInput> {
  *  1. the declared pattern selects the candidates (the producer's word, never a name guess);
  *  2. an empty selection is a failure unless the author declared the publication optional —
  *     and even then the status says ABSENT, never published;
- *  3. every candidate must parse as JUnit XML through the certified parser
- *     (`JUnitReportParser`): absent, invalid and non-matching are three different verdicts, and
- *     an invalid report fails the step BEFORE any byte is archived;
- *  4. only a fully verified set is handed to the artifact-archive capture port
- *     ([ArchiveArtifactsOperations]), so the publication's receipts are the verified
- *     `CaptureReceipt`s (digest and size read back from the store), and each receipt is
- *     identity-verified before its digest travels in the output: the visible name only
- *     selects the candidate, and the receipt's digest must equal the digest of the bytes
- *     the step parsed;
- *  5. an expected count the author declared is checked against what the pattern found, and the
- *     group label is carried only when declared. No build policy is forced.
+ *  3. a declared expected count is checked against the preflight selection (fail-fast, before
+ *     any capture work) and REVALIDATED against the receipts after the capture: the step's own
+ *     glob and the port's glob are two selections of a live tree, so a set that changed
+ *     between them is a typed SCRIPT failure naming both counts, never a silent PUBLISHED
+ *     with a count no selection promised;
+ *  4. the group label is carried only when declared. No build policy is forced;
+ *  5. the matched set is handed to the artifact-archive capture port
+ *     ([ArchiveArtifactsOperations]) FIRST: the capture secures the bytes write-once at
+ *     their digest addresses and answers with `CaptureReceipt`s whose digest and size are
+ *     read back from the store;
+ *  6. the publication is then bounded from the RECEIPTS — the published set and count are
+ *     exactly what the capture answered for, never what the preflight matched — and its
+ *     ceilings decide BEFORE any byte is read back: the per-report byte cap comes from the
+ *     input, the number of entries per publication from [MAX_PUBLISHED_REPORTS], the
+ *     aggregate bytes of the set from [MAX_TOTAL_PUBLISHED_BYTES];
+ *  7. the parse then reads THE CAPTURE, never the workspace file again: every report is
+ *     parsed from the bytes read back through the port against its own receipt (a regular
+ *     stored node, of the receipt's size, digesting to the receipt's identity), so the
+ *     summary published corresponds EXACTLY to the bytes the published digest names — a
+ *     report the workspace rewrites after its capture cannot alter what the publication
+ *     declares about it. Absent, invalid and non-matching stay three different verdicts:
+ *     an invalid report is a USER failure about captured bytes, and a capture the port
+ *     cannot answer for is an ENGINE failure, never a publication.
  *
  * Capability discipline: the handler consumes EXECUTION_LOCATION (the report root) and the
  * archive port only. It never touches the event sink — `ArtifactArchived` is emitted by the
@@ -295,6 +308,26 @@ object CorePublishJUnitReportsWireCodec : StepCodec<PublishJUnitReportsInput> {
 object CorePublishJUnitReportsStep {
 
     val KEY: PluginStepId = PluginStepId("core.junit.publishReports")
+
+    /**
+     * The ceiling on the number of reports ONE publication answers for.
+     *
+     * The pattern is the author's word, and a pattern that matches the whole tree would
+     * otherwise buy one read-back and one parse per matched file before anybody noticed.
+     * The ceiling is decided from the capture's receipts BEFORE any byte is read back, so the
+     * expensive work never starts for a set the publication will not answer for; a set over
+     * it is a typed USER failure, never a truncated publication.
+     */
+    const val MAX_PUBLISHED_REPORTS: Int = 10_000
+
+    /**
+     * The ceiling on the AGGREGATE bytes one publication reads back and parses.
+     *
+     * The per-report cap bounds one file; this bounds the set. Both are decided from the
+     * sizes the receipts already carry — facts the store read back at capture time — so the
+     * refusal costs one pass over the receipts and never touches the store.
+     */
+    const val MAX_TOTAL_PUBLISHED_BYTES: Long = 4L * 1024L * 1024L * 1024L
 
     /** The output wire format: the canonical kind plus the status the step decided. */
     private const val OUTPUT_KIND = "junitPublish"
@@ -351,13 +384,13 @@ object CorePublishJUnitReportsStep {
                     val reports = (obj.getValue("reports") as kotlinx.serialization.json.JsonArray).map {
                         it as kotlinx.serialization.json.JsonObject
                         PublishedReport(
-                            relPath = textIn(obj = it, name = "relPath")!!,
-                            sha256 = textIn(obj = it, name = "sha256")!!,
-                            sizeBytes = textIn(obj = it, name = "sizeBytes")!!.toLong(),
-                            tests = textIn(obj = it, name = "tests")!!.toInt(),
-                            failures = textIn(obj = it, name = "failures")!!.toInt(),
-                            errors = textIn(obj = it, name = "errors")!!.toInt(),
-                            skipped = textIn(obj = it, name = "skipped")!!.toInt(),
+                            relPath = requiredText(obj = it, name = "relPath"),
+                            sha256 = requiredText(obj = it, name = "sha256"),
+                            sizeBytes = requiredText(obj = it, name = "sizeBytes").toLong(),
+                            tests = requiredText(obj = it, name = "tests").toInt(),
+                            failures = requiredText(obj = it, name = "failures").toInt(),
+                            errors = requiredText(obj = it, name = "errors").toInt(),
+                            skipped = requiredText(obj = it, name = "skipped").toInt(),
                         )
                     }
                     PublishedReportsOutput(group = prim("group"), receipts = reports)
@@ -367,7 +400,11 @@ object CorePublishJUnitReportsStep {
                     group = prim("group"),
                 )
                 "FAILED" -> PublishJUnitReportsFailureOutput(
-                    failureKind = FailureKind.valueOf(prim("failureKind")!!),
+                    failureKind = FailureKind.valueOf(
+                        requireNotNull(prim("failureKind")) {
+                            "core.junit.publishReports output FAILED payload is missing the field 'failureKind'"
+                        },
+                    ),
                     message = prim("message").orEmpty(),
                 )
                 else -> throw IllegalArgumentException(
@@ -378,6 +415,12 @@ object CorePublishJUnitReportsStep {
 
         private fun textIn(obj: kotlinx.serialization.json.JsonObject, name: String): String? =
             (obj[name] as? kotlinx.serialization.json.JsonPrimitive)?.content
+
+        /** The report field [name] as text; a payload that omits it is refused by name. */
+        private fun requiredText(obj: kotlinx.serialization.json.JsonObject, name: String): String =
+            requireNotNull(textIn(obj = obj, name = name)) {
+                "core.junit.publishReports output PUBLISHED report is missing the field '$name'"
+            }
     }
 
     private val descriptor = StepDescriptor(
@@ -430,6 +473,9 @@ object CorePublishJUnitReportsStep {
             }
 
             if (input.expectedCount != null && matched.size != input.expectedCount) {
+                // Fail-fast only: this glob and the port's own glob select a LIVE tree at two
+                // moments, so passing here buys nothing for the publication — the count is
+                // revalidated against the receipts below, and that check is the authority.
                 return@StepHandler PublishJUnitReportsFailureOutput(
                     failureKind = FailureKind.SCRIPT,
                     message = "core.junit.publishReports: expected ${input.expectedCount} report(s) " +
@@ -437,54 +483,11 @@ object CorePublishJUnitReportsStep {
                 )
             }
 
-            // Verify every candidate BEFORE archiving anything: an invalid report is a
-            // different verdict from an absent one, and no unverified byte reaches the store.
-            val totals = mutableListOf<PublishedReport>()
-            // The digest of the bytes each candidate held when the step parsed it: the
-            // identity the pairing below verifies the receipt against.
-            val parsedDigests = mutableMapOf<String, String>()
-            for (file in matched) {
-                val relative = root.relativize(file).toString().replace('\\', '/')
-                val size = Files.size(file)
-                if (size == 0L) {
-                    return@StepHandler PublishJUnitReportsFailureOutput(
-                        failureKind = FailureKind.USER,
-                        message = "core.junit.publishReports: ${input.reportFormat} report is empty (0 bytes): $relative",
-                    )
-                }
-                if (size > input.maxReportBytes) {
-                    return@StepHandler PublishJUnitReportsFailureOutput(
-                        failureKind = FailureKind.USER,
-                        message = "core.junit.publishReports: $relative is $size bytes " +
-                            "(maxReportBytes=${input.maxReportBytes}); refusing to parse",
-                    )
-                }
-                val summary = try {
-                    Files.newInputStream(file).use { raw ->
-                        BufferedInputStream(raw, 64 * 1024).use { JUnitReportParser.parse(it, relative) }
-                    }
-                } catch (e: JUnitReportParseException) {
-                    return@StepHandler PublishJUnitReportsFailureOutput(
-                        failureKind = FailureKind.USER,
-                        message = "core.junit.publishReports: $relative is not valid ${input.reportFormat} " +
-                            "v${input.formatVersion} (declared mediaType ${input.mediaType}): ${e.message ?: "unknown"}",
-                    )
-                }
-                totals += PublishedReport(
-                    relPath = relative,
-                    // The digest is NOT the receipt yet: the port reads the stored bytes back
-                    // after the copy. It is filled from the CaptureReceipt below, once the
-                    // receipt's identity has been checked against the parsed bytes.
-                    sha256 = "",
-                    sizeBytes = size,
-                    tests = summary.tests,
-                    failures = summary.failures,
-                    errors = summary.errors,
-                    skipped = summary.skipped,
-                )
-                parsedDigests[relative] = Sha256.ofFile(file)
-            }
-
+            // The capture comes FIRST: the port secures the matched bytes write-once and
+            // answers with receipts whose digest and size are read back from the store.
+            // Everything the publication declares below is read from THE CAPTURE, never
+            // from the workspace files again, so a report rewritten after this point
+            // cannot change what the publication says about it.
             val ops: ArchiveArtifactsOperations =
                 ctx.capabilities.get(ARTIFACT_ARCHIVE_OPERATIONS_CAPABILITY, ArchiveArtifactsOperations::class)
             return@StepHandler when (val result = ops.archive(
@@ -494,44 +497,121 @@ object CorePublishJUnitReportsStep {
                     excludes = "",
                     fingerprint = false,
                     name = input.archiveName,
+                    publicationClassification = "junit",
                 ),
             )) {
-                is ArchiveArtifactsSuccess -> {
-                    // The pairing is identity-verified, never trusted by name alone: the
-                    // visible name only SELECTS the candidate receipt, and the receipt's
-                    // digest must equal the digest of the bytes this step parsed before any
-                    // digest travels in the output. A receipt the port answered with, whose
-                    // name selects it but whose bytes the step did not parse — a diverged
-                    // capture, a raced source — is the failure, and so is a report whose
-                    // receipt is missing (the placeholder "" would otherwise travel as a
-                    // verified digest).
-                    val mirrored = mutableListOf<PublishedReport>()
-                    for (report in totals) {
-                        val receipt = result.files.firstOrNull { it.name.value == report.relPath }
-                            ?: return@StepHandler PublishJUnitReportsFailureOutput(
-                                failureKind = FailureKind.ENGINE,
-                                message = "core.junit.publishReports: the capture port succeeded without a " +
-                                    "receipt for '${report.relPath}'; refusing to publish an unverified digest",
-                            )
-                        val parsedDigest = parsedDigests.getValue(report.relPath)
-                        if (receipt.blobId.value != parsedDigest) {
-                            return@StepHandler PublishJUnitReportsFailureOutput(
-                                failureKind = FailureKind.ENGINE,
-                                message = "core.junit.publishReports: the receipt for '${report.relPath}' " +
-                                    "names digest ${receipt.blobId.value} but the parsed bytes digest to " +
-                                    "$parsedDigest; refusing to publish a digest the parsed report does not carry",
-                            )
-                        }
-                        mirrored += report.copy(sha256 = receipt.blobId.value, sizeBytes = receipt.size)
-                    }
-                    PublishedReportsOutput(group = input.expectedGroup, receipts = mirrored)
-                }
                 is ArchiveArtifactsFailed -> PublishJUnitReportsFailureOutput(
                     failureKind = result.failureKind,
                     message = "core.junit.publishReports: capture failed: ${result.message}",
                 )
+                is ArchiveArtifactsSuccess -> publishFromCapture(input, ops, result)
             }
         }
+
+    /**
+     * Publishes from the capture, never from the workspace: each receipt is read back
+     * verified through the port and its bytes are what the parse reads, so every fact
+     * the output declares is a fact about the bytes the receipt's digest names.
+     *
+     * The capture is the authority on the SET too: the published reports are exactly the
+     * receipts answered for, a declared expectation is revalidated against them (the
+     * preflight selection may no longer describe a live tree), and the per-set ceilings —
+     * entries and aggregate bytes — decide here, before the first read-back.
+     */
+    private fun publishFromCapture(
+        input: PublishJUnitReportsInput,
+        ops: ArchiveArtifactsOperations,
+        result: ArchiveArtifactsSuccess,
+    ): TypedStepOutput {
+        // A success naming no receipt would publish "PUBLISHED" about nothing: the
+        // capture is the authority and it names the bytes it holds.
+        if (result.files.isEmpty()) {
+            return PublishJUnitReportsFailureOutput(
+                failureKind = FailureKind.ENGINE,
+                message = "core.junit.publishReports: the capture port succeeded without receipts; " +
+                    "refusing to publish a summary about bytes nobody names",
+            )
+        }
+        // The count the author promised is held to the set the capture actually secured:
+        // a file added or removed between the step's selection and the port's own would
+        // otherwise publish a PUBLISHED whose count belongs to no real set.
+        if (input.expectedCount != null && result.files.size != input.expectedCount) {
+            return PublishJUnitReportsFailureOutput(
+                failureKind = FailureKind.SCRIPT,
+                message = "core.junit.publishReports: the publication expected ${input.expectedCount} " +
+                    "report(s) from '${input.artifacts}' and the capture answered ${result.files.size}; " +
+                    "the selected set changed between the selection and the capture",
+            )
+        }
+        // The ceilings of the set decide from the receipts alone — before any byte leaves
+        // the store and before any parse starts.
+        if (result.files.size > MAX_PUBLISHED_REPORTS) {
+            return PublishJUnitReportsFailureOutput(
+                failureKind = FailureKind.USER,
+                message = "core.junit.publishReports: the capture answered ${result.files.size} " +
+                    "reports for '${input.artifacts}', over the ceiling of $MAX_PUBLISHED_REPORTS " +
+                    "per publication; refusing to read back",
+            )
+        }
+        val totalCapturedBytes = result.files.sumOf { it.size }
+        if (totalCapturedBytes > MAX_TOTAL_PUBLISHED_BYTES) {
+            return PublishJUnitReportsFailureOutput(
+                failureKind = FailureKind.USER,
+                message = "core.junit.publishReports: the captured set for '${input.artifacts}' holds " +
+                    "$totalCapturedBytes bytes, over the aggregate ceiling of $MAX_TOTAL_PUBLISHED_BYTES " +
+                    "per publication; refusing to read back",
+            )
+        }
+        val reports = mutableListOf<PublishedReport>()
+        for (receipt in result.files) {
+            val relative = receipt.name.value
+            // The size is a fact the store read back at capture time, so the empty and
+            // the cap verdicts decide from the capture too — before any byte is read.
+            if (receipt.size == 0L) {
+                return PublishJUnitReportsFailureOutput(
+                    failureKind = FailureKind.USER,
+                    message = "core.junit.publishReports: ${input.reportFormat} report is empty (0 bytes): $relative",
+                )
+            }
+            if (receipt.size > input.maxReportBytes) {
+                return PublishJUnitReportsFailureOutput(
+                    failureKind = FailureKind.USER,
+                    message = "core.junit.publishReports: $relative is ${receipt.size} bytes " +
+                        "(maxReportBytes=${input.maxReportBytes}); refusing to parse",
+                )
+            }
+            val bytes = when (val read = ops.openCapture(receipt)) {
+                is CapturedBytesRefusal -> return PublishJUnitReportsFailureOutput(
+                    failureKind = FailureKind.ENGINE,
+                    message = "core.junit.publishReports: the captured bytes for '$relative' " +
+                        "could not be verified: ${read.message}",
+                )
+                is CapturedBytes -> read.bytes
+            }
+            val summary = try {
+                // The parse reads THE CAPTURE: the bytes the port just verified against the
+                // receipt. Reading the workspace file again here would publish totals about
+                // bytes no digest names — the window the capture→parse order exists to close.
+                JUnitReportParser.parse(java.io.ByteArrayInputStream(bytes), relative)
+            } catch (e: JUnitReportParseException) {
+                return PublishJUnitReportsFailureOutput(
+                    failureKind = FailureKind.USER,
+                    message = "core.junit.publishReports: $relative is not valid ${input.reportFormat} " +
+                        "v${input.formatVersion} (declared mediaType ${input.mediaType}): ${e.message ?: "unknown"}",
+                )
+            }
+            reports += PublishedReport(
+                relPath = relative,
+                sha256 = receipt.blobId.value,
+                sizeBytes = receipt.size,
+                tests = summary.tests,
+                failures = summary.failures,
+                errors = summary.errors,
+                skipped = summary.skipped,
+            )
+        }
+        return PublishedReportsOutput(group = input.expectedGroup, receipts = reports)
+    }
 
     val definition: StepDefinition<PublishJUnitReportsInput, TypedStepOutput> =
         object : StepDefinition<PublishJUnitReportsInput, TypedStepOutput> {

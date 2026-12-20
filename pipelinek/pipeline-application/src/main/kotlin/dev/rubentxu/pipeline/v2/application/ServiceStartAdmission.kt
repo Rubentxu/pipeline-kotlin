@@ -39,12 +39,17 @@ internal class ServiceStartAdmission(
 ) {
 
     /**
-     * The file [script] names and the directory [workspace] names.
+     * The file [script] names, the directory [workspace] names and the directory each of
+     * [stashes] names.
+     *
+     * A stash import is a directory inside the same root as the workspaces and is resolved by
+     * the same rule; a name that does not resolve is refused as a workspace that is not
+     * admitted, naming it. Its CONTENT is not read here: the run verifies it.
      *
      * A refusal, and not an exception: the names come from the wire, and a
      * name that does not resolve is an answer the client has to read.
      */
-    fun admit(script: String, workspace: String?): ServiceStartAdmissionOutcome {
+    fun admit(script: String, workspace: String?, stashes: List<String> = emptyList()): ServiceStartAdmissionOutcome {
         val scriptPath = resolve(scriptsRoot, script, expected = Expectation.FILE)
             ?: return ServiceStartAdmissionOutcome.Refused(ServiceRefusal.ScriptNotAdmitted(script))
         val workspacePath = if (workspace == null) {
@@ -53,7 +58,11 @@ internal class ServiceStartAdmission(
             resolve(workspacesRoot, workspace, expected = Expectation.DIRECTORY)
                 ?: return ServiceStartAdmissionOutcome.Refused(ServiceRefusal.WorkspaceNotAdmitted(workspace))
         }
-        return ServiceStartAdmissionOutcome.Admitted(scriptPath, workspacePath)
+        val stashPaths = stashes.map { name ->
+            resolve(workspacesRoot, name, expected = Expectation.DIRECTORY)
+                ?: return ServiceStartAdmissionOutcome.Refused(ServiceRefusal.WorkspaceNotAdmitted(name))
+        }
+        return ServiceStartAdmissionOutcome.Admitted(scriptPath, workspacePath, stashPaths, stashes)
     }
 
     /**
@@ -111,8 +120,16 @@ internal class ServiceStartAdmission(
  */
 internal sealed interface ServiceStartAdmissionOutcome {
 
-    /** The names resolve to a script and, maybe, to a workspace. */
-    data class Admitted(val script: Path, val workspace: Path?) : ServiceStartAdmissionOutcome
+    /**
+     * The names resolve to a script, maybe to a workspace, and to the [stashes] directories,
+     * whose [stashNames] are the names the request carried, in the same order.
+     */
+    data class Admitted(
+        val script: Path,
+        val workspace: Path?,
+        val stashes: List<Path> = emptyList(),
+        val stashNames: List<String> = emptyList(),
+    ) : ServiceStartAdmissionOutcome
 
     /** A name does not resolve, and the refusal says which one. */
     data class Refused(val refusal: ServiceRefusal) : ServiceStartAdmissionOutcome

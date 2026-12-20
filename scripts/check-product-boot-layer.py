@@ -204,6 +204,10 @@ DECLARED_EXECUTABLES = {
     "scripts/check-compiler-wire-authority.py": (
         "a guard of the gate: it reads the tree and starts nothing"
     ),
+    "scripts/classify-diff.py": (
+        "the selection by diff of the gate: it reads the paths of a git diff "
+        "and starts nothing of the product"
+    ),
     "scripts/check-compat-comparison-selection.py": (
         "a guard of the gate: it runs the compatibility gate in its "
         "selection-only mode, which reads the published releases and starts "
@@ -389,6 +393,10 @@ DECLARED_EXECUTABLES = {
         "through the installed distribution and writes a local report, and it "
         "certifies nothing about the behaviour of this tree"
     ),
+    "scripts/test_classify_diff.py": (
+        "the law of the selection by diff: it runs the classifier and the gate "
+        "script over scratch git repositories and starts nothing of the product"
+    ),
     "scripts/test_pipelinek_automation_tools.py": (
         "the regression tests of the offline tooling scripts: they run the "
         "scripts' own functions and start nothing of the product"
@@ -396,6 +404,11 @@ DECLARED_EXECUTABLES = {
     "scripts/test_pipelinek_metrics_runner.py": (
         "the offline integration tests of the runner: a fake CLI of an "
         "external project, no network, and nothing of the product started"
+    ),
+    "scripts/test_sdkman_publish.py": (
+        "the contract test of the SDKMAN publication script: it points the "
+        "script at a loopback stub, publishes nothing and starts nothing of "
+        "the product"
     ),
     "scripts/test_pipelinek_resume_state.py": (
         "the regression tests of the resume-state script: they run its own "
@@ -586,6 +599,10 @@ DECLARED_TREE_BOOT_CHECKS = {
     "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/RunParametersIntegrationTest.kt": (
         "the rows that deliver parameters to a run and check that the step "
         "reads the effective value"
+    ),
+    "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/StashImportIntegrationTest.kt": (
+        "the rows that hand a stash to a new run through the service and check "
+        "that the child placed it before its receipt and the run's unstash reads it"
     ),
     "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/SupervisedRunEndIntegrationTest.kt": (
         "the row where the watchdog kills the child of a run and the run has "

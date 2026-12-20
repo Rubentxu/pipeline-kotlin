@@ -690,6 +690,9 @@ private fun acquireDurableOwnership(
     )
     val runId = identity.runId
     val lease = acquireDurableLease(scope, runId, leaseStore)
+    // The stashes the run was started with are placed while the run holds its lease and
+    // before its receipt is printed: a caller that reads the receipt knows they are in place.
+    importStashesForRun(config, controlDirRoot, runId)
     // lease is held; emit the RunCorrelated
     // event on the durable event sink and the LaunchReceipt on stdout.
     // The owner is the lease-acquired runOwner.

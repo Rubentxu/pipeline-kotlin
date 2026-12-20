@@ -217,6 +217,7 @@ internal class ServiceOperations(
                     parameterContract = request.parameterContract,
                     configurationProvider = request.configurationProvider,
                     credentialProvider = request.credentialProvider,
+                    stashes = request.stashes,
                 ),
             )
         } catch (failure: Exception) {
@@ -265,6 +266,11 @@ internal class ServiceOperations(
                             }
                         },
                     )
+                    // The STASH IMPORTS come back for the same reason, and only when the
+                    // request carried some: the answer of every other start is unchanged.
+                    if (outcome.stashes.isNotEmpty()) {
+                        put("stashes", JsonArray(outcome.stashes.map { JsonPrimitive(it) }))
+                    }
                 },
             )
 

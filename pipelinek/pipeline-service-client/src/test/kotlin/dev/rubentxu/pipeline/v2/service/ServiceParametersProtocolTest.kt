@@ -204,6 +204,80 @@ class ServiceParametersProtocolTest {
     }
 
     @Test
+    fun `a request declares its sensitive parameters by name and they come back`() {
+        val decoded = ServiceCodec.decode(
+            """{"schema":"pipelinek.service/2","op":"run.start","script":"build.kts",""" +
+                """"parameters":{"apiToken":"s3cr3t-value"},"sensitiveParameters":["apiToken"]}""",
+        )
+
+        val request = assertInstanceOf(ServiceDecoding.Decoded::class.java, decoded).request
+        val start = assertInstanceOf(ServiceRequest.StartRun::class.java, request)
+        assertEquals(listOf("apiToken"), start.sensitiveParameters)
+    }
+
+    @Test
+    fun `a request that declares nothing sensitive carries no key and reads as none`() {
+        val request = ServiceRequest.StartRun(
+            schema = ServiceProtocol.SCHEMA,
+            script = "build.kts",
+            workspace = null,
+            idempotencyKey = null,
+        )
+        assertFalse(
+            ServiceCodec.encode(request).contains("sensitiveParameters"),
+            "an empty declaration is the wire of today, byte for byte",
+        )
+
+        val decoded = ServiceCodec.decode(
+            """{"schema":"pipelinek.service/2","op":"run.start","script":"build.kts"}""",
+        )
+        val decodedRequest = assertInstanceOf(ServiceDecoding.Decoded::class.java, decoded).request
+        val start = assertInstanceOf(ServiceRequest.StartRun::class.java, decodedRequest)
+        assertEquals(emptyList<String>(), start.sensitiveParameters)
+    }
+
+    @Test
+    fun `the sensitive names a request carries are encoded back the same`() {
+        val request = ServiceRequest.StartRun(
+            schema = ServiceProtocol.SCHEMA,
+            script = "build.kts",
+            workspace = null,
+            idempotencyKey = null,
+            parameters = mapOf("apiToken" to "s3cr3t-value"),
+            sensitiveParameters = listOf("apiToken"),
+        )
+
+        val decoded = ServiceCodec.decode(ServiceCodec.encode(request))
+        val decodedRequest = assertInstanceOf(ServiceDecoding.Decoded::class.java, decoded).request
+        val start = assertInstanceOf(ServiceRequest.StartRun::class.java, decodedRequest)
+        assertEquals(listOf("apiToken"), start.sensitiveParameters)
+    }
+
+    @Test
+    fun `a sensitive field that is not an array is a malformed line`() {
+        // A declaration that cannot be read as names protects nothing, and a start that
+        // proceeded under it would persist in clear what the client came to protect.
+        val decoded = ServiceCodec.decode(
+            """{"schema":"pipelinek.service/2","op":"run.start","script":"build.kts",""" +
+                """"sensitiveParameters":"apiToken"}""",
+        )
+
+        val refused = assertInstanceOf(ServiceDecoding.Refused::class.java, decoded)
+        assertEquals(ServiceRefusal.MalformedRequest, refused.refusal)
+    }
+
+    @Test
+    fun `a sensitive field with a name that is not a text is a malformed line`() {
+        val decoded = ServiceCodec.decode(
+            """{"schema":"pipelinek.service/2","op":"run.start","script":"build.kts",""" +
+                """"sensitiveParameters":[""]}""",
+        )
+
+        val refused = assertInstanceOf(ServiceDecoding.Refused::class.java, decoded)
+        assertEquals(ServiceRefusal.MalformedRequest, refused.refusal)
+    }
+
+    @Test
     fun `a parameters field that is not an object is a malformed line`() {
         val decoded = ServiceCodec.decode(
             """{"schema":"pipelinek.service/2","op":"run.start","script":"build.kts",""" +

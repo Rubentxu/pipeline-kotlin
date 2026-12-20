@@ -486,6 +486,7 @@ sealed interface ServiceRequest {
      * The values are text, and they are not a secret: a value is a text,
      * and there is no oracle that says whether a text is a secret.
      */
+    @Suppress("LongParameterList")
     class StartRun(
         override val schema: String,
         val script: String,
@@ -631,6 +632,7 @@ sealed interface ServiceRequest {
          * [withSensitiveParameters]; a caller compiled against a shape that
          * already carried the declaration links against this signature.
          */
+        @Suppress("LongParameterList")
         constructor(
             schema: String,
             script: String,
@@ -669,6 +671,7 @@ sealed interface ServiceRequest {
          * exactly the names it was protected with. Changing the declaration
          * is [withSensitiveParameters]' work.
          */
+        @Suppress("LongParameterList")
         fun copy(
             schema: String = this.schema,
             script: String = this.script,

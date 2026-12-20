@@ -1,8 +1,12 @@
 package dev.rubentxu.pipeline.v2.application
 
 import dev.rubentxu.pipeline.v2.domain.RunId
+import dev.rubentxu.pipeline.v2.domain.option.OptionResolution
+import dev.rubentxu.pipeline.v2.domain.option.OptionResolver
+import dev.rubentxu.pipeline.v2.dsl.OptionParameters
 import dev.rubentxu.pipeline.v2.dsl.RunInputs
 import dev.rubentxu.pipeline.v2.dsl.RunInputsOutcome
+import dev.rubentxu.pipeline.v2.dsl.RunInputsRefusal
 import dev.rubentxu.pipeline.v2.domain.durable.DurableTaskRuntime
 import dev.rubentxu.pipeline.v2.domain.durable.ExecutionOutputSink
 import dev.rubentxu.pipeline.v2.domain.durable.OutputChunk
@@ -973,7 +977,29 @@ internal class ServiceRunSupervisor(
         contract: List<dev.rubentxu.pipeline.v2.domain.ParameterSpec>,
     ): RunInputsOutcome {
         if (values.isEmpty() && contract.isEmpty()) return RunInputsOutcome.Accepted(RunInputs.EMPTY)
-        return RunInputs.of(contract, values)
+        // The options are resolved against the ONE registry the composition authorizes —
+        // the same set the child resolves against when it checks the run against the
+        // script's own declaration — so the service cannot admit a value the child would
+        // refuse, nor refuse one the child would admit. A resolution the registry refuses
+        // is reported in the outcome's own vocabulary, with the authority's detail: the
+        // service answers outcomes, it does not print refusals.
+        val effective = OptionParameters.effectiveValues(contract, values)
+        val options = when (
+            val resolution = OptionResolver.resolveAll(
+                contract,
+                effective,
+                OptionProviderComposition.authorized(),
+            )
+        ) {
+            is OptionResolution.Available -> resolution.options
+            is OptionResolution.Refused -> return RunInputsOutcome.Refused(
+                RunInputsRefusal.TheOptionsWereNotResolved(
+                    resolution.refusal.parameter,
+                    resolution.refusal.detail,
+                ),
+            )
+        }
+        return RunInputs.of(contract, values, options)
     }
 
     /**

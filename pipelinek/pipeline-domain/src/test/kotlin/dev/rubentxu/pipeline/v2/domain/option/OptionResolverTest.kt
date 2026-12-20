@@ -123,7 +123,7 @@ class OptionResolverTest {
     }
 
     @Test
-    fun `a provider nobody registered is refused even when the run carries no value for it`() {
+    fun `a parameter the run carries no value for is neither authorized nor refused`() {
         val provider = RecordingProvider("other-provider", OptionAnswer.Offered(listOf("main")))
         val registry = OptionProviderRegistry.of(provider)
 
@@ -133,13 +133,12 @@ class OptionResolverTest {
             registry,
         )
 
-        val refused = assertInstanceOf(OptionResolution.Refused::class.java, resolution)
-        assertEquals(
-            "the-option-provider-is-not-authorized",
-            refused.refusal.reason,
-            "the authorization depends on the values the run carries",
+        val available = assertInstanceOf(OptionResolution.Available::class.java, resolution)
+        assertNull(
+            available.options.of("branch"),
+            "a parameter the run carries no value for was resolved",
         )
-        assertEquals(0, provider.questions, "the provider was asked and it is not authorized")
+        assertEquals(0, provider.questions, "the provider was asked about a parameter this run does not carry")
     }
 
     @Test

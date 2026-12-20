@@ -2,8 +2,10 @@ package dev.rubentxu.pipeline.v2.application
 
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.domain.option.OptionProviderRegistry
+import dev.rubentxu.pipeline.v2.domain.option.OptionRefusal
 import dev.rubentxu.pipeline.v2.domain.option.OptionResolution
 import dev.rubentxu.pipeline.v2.domain.option.OptionResolver
+import dev.rubentxu.pipeline.v2.domain.option.ResolvedOptions
 import dev.rubentxu.pipeline.v2.dsl.OptionParameters
 import dev.rubentxu.pipeline.v2.dsl.RunInputs
 import dev.rubentxu.pipeline.v2.dsl.RunInputsOutcome
@@ -38,6 +40,16 @@ import kotlinx.serialization.json.JsonObject
  * ## What the session returns
  *
  * The values the run is started with: the ones the invocation delivered plus the answers.
+ *
+ * ## When the session refuses BEFORE it asks
+ *
+ * A parameter whose texts come from a provider is asked about only when a provider this
+ * build authorizes can answer for it. The authorization is checked against the registry of
+ * [OptionProviderComposition.authorized] —the same registry a non-interactive run resolves
+ * against— in the two moments a value can demand it: a value the run already carries is
+ * resolved before the judge is asked, and a parameter the judge is about to demand is
+ * checked before the operator is asked for it. A session that prompted first and refused
+ * after would ask the operator —perhaps for a secret— a question no answer could satisfy.
  */
 internal object InteractiveParameters {
 
@@ -56,11 +68,12 @@ internal object InteractiveParameters {
         delivered: Map<String, String>,
         source: ParameterAnswerSource,
     ): Map<String, String> {
-        refuseUnanswerableOptions(declaration, delivered)
+        val registry = OptionProviderComposition.authorized()
         val prompts = ParameterPrompts.of(descriptor).associateBy { it.name }
         val values = LinkedHashMap(delivered)
         while (true) {
-            when (val outcome = RunInputs.of(declaration, values)) {
+            val options = resolvableOptions(declaration, values, registry)
+            when (val outcome = RunInputs.of(declaration, values, options)) {
                 is RunInputsOutcome.Accepted -> return values
                 is RunInputsOutcome.Refused -> {
                     val refusal = outcome.refusal
@@ -68,6 +81,7 @@ internal object InteractiveParameters {
                         ParameterRefusal.againstDeclaration(refusal)
                     }
                     val name = refusal.parameter
+                    refuseWhenDemandHasNoProvider(declaration, name, registry)
                     // The descriptor carries one property per declared parameter, so the
                     // judge cannot demand a parameter it does not describe. The fallback
                     // names the parameter and nothing else: a question without the
@@ -84,22 +98,52 @@ internal object InteractiveParameters {
     }
 
     /**
-     * The refusal of a declaration whose options no provider of this build can answer.
+     * The options in effect for the values the session already carries, or the refusal.
      *
-     * The session refuses BEFORE it asks the operator: a parameter that takes its texts from
-     * a provider carries a reference to that provider and never the texts it offers, so a
-     * prompt could not offer a set nobody can resolve. The resolution is the engine's own,
-     * with the registry this build has, and the refusal is the engine's word.
+     * Only a parameter whose value AND whose dependencies the effective values already
+     * carry is resolved in this round: a dependency the judge is about to demand is asked
+     * for first, and resolving its dependent before it exists would refuse the run for a
+     * value the session has not had the chance to ask. A parameter the run does not carry
+     * is not resolved and not authorized here either —the resolver skips it— so an
+     * inactive or absent optional parameter never refuses the session. The refusal, when
+     * resolution gives one, is the engine's word through [ParameterRefusal.againstOptions],
+     * and it is raised before the operator is asked anything in this round.
      */
-    private fun refuseUnanswerableOptions(
+    private fun resolvableOptions(
         declaration: List<ParameterSpec>,
-        delivered: Map<String, String>,
-    ) {
-        val effective = OptionParameters.effectiveValues(declaration, delivered)
-        val resolution = OptionResolver.resolveAll(declaration, effective, OptionProviderRegistry.EMPTY)
-        when (resolution) {
-            is OptionResolution.Available -> Unit
+        values: Map<String, String>,
+        registry: OptionProviderRegistry,
+    ): ResolvedOptions {
+        val effective = OptionParameters.effectiveValues(declaration, values)
+        val inScope = declaration.filter { spec ->
+            val source = spec.options ?: return@filter true
+            spec.name in effective && source.dependencies.all { it.parameter in effective }
+        }
+        return when (val resolution = OptionResolver.resolveAll(inScope, effective, registry)) {
+            is OptionResolution.Available -> resolution.options
             is OptionResolution.Refused -> ParameterRefusal.againstOptions(resolution.refusal)
+        }
+    }
+
+    /**
+     * The refusal of a demanded parameter whose provider this build does not authorize.
+     *
+     * The judge named [name] as missing, so the session is about to ask the operator for
+     * it: if the parameter takes its texts from a provider nobody registered, the session
+     * refuses BEFORE asking —with the engine's word— because a prompt could not offer a
+     * set nobody can resolve, and the answer could never be admitted. A parameter that
+     * takes its texts from an authorized provider is asked as any other is.
+     */
+    private fun refuseWhenDemandHasNoProvider(
+        declaration: List<ParameterSpec>,
+        name: String,
+        registry: OptionProviderRegistry,
+    ) {
+        val source = declaration.firstOrNull { it.name == name }?.options ?: return
+        if (registry.providerOf(source.providerId) == null) {
+            ParameterRefusal.againstOptions(
+                OptionRefusal.TheProviderIsNotAuthorized(name, source.providerId),
+            )
         }
     }
 }

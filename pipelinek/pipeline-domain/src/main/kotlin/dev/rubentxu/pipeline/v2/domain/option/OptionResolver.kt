@@ -42,15 +42,20 @@ object OptionResolver {
      *
      * ## The order of the checks
      *
-     * The AUTHORIZATION is asked FIRST, because it is a fact about the DECLARATION and not
-     * about the run: a provider nobody registered is refused the same way whatever values
-     * the run carries, and the provider is not asked either way.
+     * Whether the run CARRIES a value for the parameter is asked FIRST. A parameter the
+     * run does not carry —an optional one nobody delivered, and an inactive one whose
+     * condition does not hold, which the effective values never carry— is not about this
+     * run at all: it is not authorized, not asked about and not refused, whatever provider
+     * it names. The judge skips it too, and a run that does not carry a parameter must not
+     * be refused for the provider that parameter names.
+     *
+     * For a parameter the run DOES carry, the AUTHORIZATION is asked before the provider:
+     * a provider nobody registered is refused by name and is never called.
      *
      * ## What is not asked about
      *
-     * A parameter the run carries no value for is not ASKED about, once its provider is
-     * known to be authorized. The judge skips it too, and a provider that refused about a
-     * parameter this run does not carry must not refuse the run.
+     * A parameter the run carries no value for is not ASKED about, and a provider that
+     * refused about a parameter this run does not carry must not refuse the run.
      *
      * Every failure is a refusal and never an exception: an id nobody registered, a
      * dependency the run carries no value for, an answer that breaks a limit and a provider
@@ -65,11 +70,11 @@ object OptionResolver {
         val resolved = ArrayList<ResolvedParameterOptions>()
         for (spec in declaration) {
             val source = spec.options ?: continue
+            if (!values.containsKey(spec.name)) continue
             val provider = registry.providerOf(source.providerId)
                 ?: return OptionResolution.Refused(
                     OptionRefusal.TheProviderIsNotAuthorized(spec.name, source.providerId),
                 )
-            if (!values.containsKey(spec.name)) continue
             val dependencies = ArrayList<OptionDependencyValue>()
             for (dependency in source.dependencies) {
                 val value = values[dependency.parameter]

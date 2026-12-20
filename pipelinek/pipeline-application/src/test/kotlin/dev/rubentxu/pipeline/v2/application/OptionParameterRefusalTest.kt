@@ -125,7 +125,7 @@ class OptionParameterRefusalTest {
     }
 
     @Test
-    fun `a provider nobody registered is refused even when the run carries no value for it`() {
+    fun `a provider nobody registered does not refuse a run that carries no value for it`() {
         val declaration = listOf(
             ParameterSpec(
                 name = "branch",
@@ -134,13 +134,13 @@ class OptionParameterRefusalTest {
                 options = ParameterOptionSource(providerId = "git-repository"),
             ),
         )
-        val authority = optionsAuthority(declaration, emptyMap(), OptionProviderRegistry.EMPTY)
 
-        val refusal = capture {
-            RunParameters.of(emptyMap(), declaration, OptionProviderRegistry.EMPTY)
-        }
+        val inputs = RunParameters.of(emptyMap(), declaration, OptionProviderRegistry.EMPTY)
 
-        assertRule(refusal, authority, "branch")
+        assertFalse(
+            inputs.values.containsKey("branch"),
+            "a parameter the run does not carry gained a value: ${inputs.values}",
+        )
     }
 
     /**

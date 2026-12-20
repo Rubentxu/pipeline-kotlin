@@ -88,7 +88,9 @@ internal object RunParameters {
      * The parameters of the run whose values were already read as [delivered].
      *
      * It is the same check [of] applies, over the map that was read once and shared with the
-     * compilation that built the plan.
+     * compilation that built the plan, resolved against the registry the composition of this
+     * build authorizes ([OptionProviderComposition.authorized]) —the one registry every
+     * startup path of this build resolves against, durable and volatile alike.
      *
      * A value the declaration does not accept is REFUSED where it is decided: the refusal is
      * printed by [ParameterRefusal] — with the name of the parameter and the word of the rule
@@ -96,7 +98,7 @@ internal object RunParameters {
      * [CommandRefused] that the branch owning the run turns into its exit code.
      */
     fun of(delivered: Map<String, String>, declaration: List<ParameterSpec>): RunInputs =
-        of(delivered, declaration, OptionProviderRegistry.EMPTY)
+        of(delivered, declaration, OptionProviderComposition.authorized())
 
     /**
      * The parameters of the run whose values were already read as [delivered], checked

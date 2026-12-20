@@ -569,6 +569,14 @@ DECLARED_TREE_BOOT_CHECKS = {
         "leaves the PROCESS with the code of the taxonomy and without a "
         "stack trace"
     ),
+    "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/OptionProviderStartupIntegrationTest.kt": (
+        "the rows that start the CLI's own entry over a script whose parameter "
+        "takes its texts from an authorized option provider, and check that the "
+        "real startup admits, refuses as stale, refuses unauthorized and refuses "
+        "a failed provider —in the volatile world, the durable world and a "
+        "durable resume— while an inactive optional parameter neither refuses "
+        "nor is asked"
+    ),
     "pipelinek/pipeline-application/src/integrationTest/kotlin/dev/rubentxu/pipeline/v2/application/CloseOnTailWindowRedactionIntegrationTest.kt": (
         "the rows that start the CLI's own entry over a shared store and check "
         "that a channel which closes on a pending piece of the secret "

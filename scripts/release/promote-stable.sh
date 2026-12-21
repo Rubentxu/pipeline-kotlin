@@ -68,7 +68,14 @@
 #       --candidate-id sha256:<digest> --certification <file> \
 #       --attestation <file> --out <file>
 #   publish-github-release.sh --tag v1.2.3 --title '...' --notes-file <file> \
-#       --asset <rc asset>... --expect-sums <rc SHA256SUMS>
+#       --asset <rc asset>... --expect-sums <rc SHA256SUMS> --out <github-verdict>
+#
+# The --out verdict is not optional in this order: it is the document
+# close-promotion.sh reads as --github-verdict, and a promotion whose GitHub
+# step wrote no verdict cannot be closed. The Maven bundle the closure
+# publishes is likewise not rebuilt: it is restored from the per-candidate
+# archive (scripts/release/restore-maven-candidate.sh) into an empty
+# directory, verified byte for byte, and only those bytes travel.
 #
 # The stable release carries the RC's assets, and --expect-sums makes the
 # door check them against the RC's own digest authority, so a stable release
@@ -581,9 +588,17 @@ VERDICT_FILE="$SCRATCH_DIR/verdict"
     printf 'publish the release for %s with scripts/release/publish-github-release.sh,\n' "$STABLE_TAG"
     printf 'carrying the RC assets and the RC digest authority:\n'
     printf '  publish-github-release.sh --tag %s --title <title> --notes-file <file> \\\n' "$STABLE_TAG"
-    printf '      --asset <rc asset>... --expect-sums <rc SHA256SUMS>\n'
+    printf '      --asset <rc asset>... --expect-sums <rc SHA256SUMS> \\\n'
+    printf '      --out <github-verdict>\n'
+    printf 'the --out verdict is the document close-promotion reads as\n'
+    printf '--github-verdict; without it the promotion cannot close. Then\n'
+    printf 'RESTORE the archived Maven package of this candidate — the original\n'
+    printf 'bytes, never a rebuild — into an empty directory:\n'
+    printf '  restore-maven-candidate.sh --candidate-id %s \\\n' "$RC_CANDIDATE_ID"
+    printf '      --archive-root <maven-candidate-archive> --out <empty dir>\n'
     printf 'then CLOSE the promotion with scripts/release/close-promotion.sh: the\n'
-    printf 'promotion is not DONE on the GitHub release alone. DONE also demands\n'
+    printf 'promotion is not DONE on the GitHub release alone, and --bundle /\n'
+    printf '--manifest name the restored package above. DONE also demands\n'
     printf 'that Central holds the publication verified for this candidate under\n'
     printf 'its resumable receipt, and that a cold consumer — nothing of this\n'
     printf 'candidate cached anywhere — resolved this version from Central and\n'

@@ -462,6 +462,58 @@ else
         fi
     fi
 
+    # A different byte prevents promotion, before anything travels: every
+    # artifact the manifest declares must be present in the bundle with the
+    # manifest's digest. The admission verdict above judged a bundle measured
+    # when it was written; this check judges the bytes that are about to
+    # travel, so a bundle rebuilt, restored wrongly, or left over from
+    # another candidate in the reusable staging directory is refused here
+    # and never uploaded. (A verified receipt reused above travels nothing,
+    # and needs no such check.)
+    if ! python3 - "$MANIFEST" "$BUNDLE" > "$SCRATCH/bundle-check.txt" 2>&1 <<'PY'
+import hashlib
+import json
+import pathlib
+import sys
+
+manifest_path = pathlib.Path(sys.argv[1])
+bundle = pathlib.Path(sys.argv[2])
+
+def refuse(message):
+    print(message.replace("\n", " "), file=sys.stderr)
+    sys.exit(1)
+
+try:
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+except (OSError, ValueError) as error:
+    refuse(f"the manifest could not be read as JSON: {error}")
+artifacts = manifest.get("artifacts") if isinstance(manifest, dict) else None
+if not isinstance(artifacts, list) or not artifacts:
+    refuse("the manifest declares no artifacts, so no byte can be checked against it")
+for artifact in artifacts:
+    if not isinstance(artifact, dict):
+        refuse("the manifest carries an artifact that is not an object")
+    rel = artifact.get("path")
+    claimed = artifact.get("sha256")
+    if not isinstance(rel, str) or not rel or rel.startswith("/") \
+            or ".." in pathlib.PurePosixPath(rel).parts or "\\" in rel:
+        refuse(f"the manifest artifact path {rel!r} would escape the bundle")
+    target = bundle / rel
+    if not target.is_file():
+        refuse(f"the bundle does not carry the artifact {rel} the manifest declares")
+    actual = hashlib.sha256(target.read_bytes()).hexdigest()
+    if actual != claimed:
+        refuse(f"a byte differs: {rel} has digest {actual}, the manifest says {claimed}")
+PY
+    then
+        CENTRAL_STATE="CONFLICT"
+        REASON="the bundle bytes do not match this candidate's Maven manifest:"
+        REASON+=" $(cat "$SCRATCH/bundle-check.txt")"
+        REASON+="; a different byte prevents promotion — restore the archived"
+        REASON+=" package with restore-maven-candidate.sh and promote those bytes"
+        finish "NOT DONE" 1
+    fi
+
     upload_args=(
         --bundle "$BUNDLE"
         --verdict "$VERDICT"

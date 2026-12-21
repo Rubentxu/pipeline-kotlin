@@ -33,6 +33,8 @@ The scenarios are the promotion's partial truths:
   - After a DONE promotion, the manifest changed or the admission
     withdrawn: NOT DONE on resume and nothing sent again — a receipt
     binds the exact manifest and the admission it was published under.
+  - A bundle byte differing from the manifest: NOT DONE before Central
+    is asked; nothing sent — a different byte prevents promotion.
 
 The cold consumer double measures the gate's journal, not a compilation:
 the real consumer is scripts/release/verify-cold-consumer.sh, run by the
@@ -415,6 +417,19 @@ class PromotionClosureTest(unittest.TestCase):
         self.assertIn("promotion: NOT DONE", verdict)
         self.assertIn("central: CONFLICT", verdict)
         self.assertEqual(len(self.portal.posts), 1)
+
+    def test_bundle_byte_differing_from_manifest_is_not_done_without_post(self):
+        self.portal.set_status_plan([(200, status_body("PUBLISHED"))])
+        jar = next(p for p in self.bundle.rglob("*.jar"))
+        jar.write_bytes(b"different bytes\n")
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        verdict = self.verdict_text()
+        self.assertIn("promotion: NOT DONE", verdict)
+        self.assertIn("central: CONFLICT", verdict)
+        self.assertIn("a byte differs", verdict)
+        self.assertEqual(self.portal.posts, [])
+        self.assertEqual(self.cold_invocations(), 0)
 
 
 if __name__ == "__main__":

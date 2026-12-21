@@ -671,6 +671,37 @@ for publication_doc in maven-publication-manifest.json maven-publication-request
 done
 echo "release-pipelinek: signed bundle retained at ${SDK_BUNDLE_DIR} (pinned by maven-publication-manifest.json)"
 
+# Archive this candidate's Maven package OUTSIDE the reusable staging
+# directory, under its canonical candidate identifier. The staging directory
+# above is cleared by the next candidate prepared on this executor, so bytes
+# that live only there cannot be resumed by a later GA promotion without a
+# rebuild — and rebuilt bytes are not the bytes this certification admitted.
+# The archive (bundle, manifest, request, certification request and receipt,
+# staging receipt and fingerprints, restricted, no credentials) is what
+# restore-maven-candidate.sh hands back, verified byte for byte.
+MAVEN_ARCHIVE_ROOT="${PIPELINEK_MAVEN_ARCHIVE_ROOT:-${STATE_ROOT}/maven-candidate-archive}"
+echo "release-pipelinek: archiving the Maven package of candidate sha256:${LOCAL_SHA} at ${MAVEN_ARCHIVE_ROOT}"
+if ! "${REPO_ROOT}/scripts/release/archive-maven-candidate.sh" \
+    --candidate-id "sha256:${LOCAL_SHA}" \
+    --bundle "$SDK_BUNDLE_DIR" \
+    --manifest "${EVIDENCE_DIR}/maven-publication-manifest.json" \
+    --request "${EVIDENCE_DIR}/maven-publication-request.json" \
+    --certification-request "$CERTIFICATION_REQUEST" \
+    --certification-receipt "$CERTIFICATION_RECEIPT" \
+    --receipt "$SDK_BUNDLE_RECEIPT" \
+    --archive-root "$MAVEN_ARCHIVE_ROOT"; then
+    echo "release-pipelinek: refusing to publish — the Maven package of this candidate could not be archived outside the staging directory." >&2
+    echo "    Without the archive, a later candidate on this executor would clear the" >&2
+    echo "    staging directory and this candidate could not be resumed. No tag was created." >&2
+    rm -rf "$EVIDENCE_DIR"
+    exit 1
+fi
+printf 'candidate_id=sha256:%s\narchive_root=%s\narchive=%s/%s\n' \
+    "$LOCAL_SHA" "$MAVEN_ARCHIVE_ROOT" "$MAVEN_ARCHIVE_ROOT" "$LOCAL_SHA" \
+    > "${EVIDENCE_DIR}/maven-candidate-archive.txt"
+STAGED_PATHS+=("${EVIDENCE_DIR}/maven-candidate-archive.txt")
+echo "release-pipelinek: staged maven-candidate-archive.txt"
+
 # Build SHA256SUMS over the staged set. The digests describe the STAGED bytes,
 # which are the bytes about to be uploaded.
 if [ ${#STAGED_PATHS[@]} -eq 0 ]; then
@@ -917,8 +948,12 @@ done
     printf '(POM, Gradle module metadata and main JAR, by path and SHA-256) to this\n'
     printf 'candidate, this version and the SDK ZIP above. `maven-publication-request.json`\n'
     printf 'is the ask for exactly that manifest. Both documents are published with this\n'
-    printf 'release and covered by `SHA256SUMS`; the signed bundle itself is retained in\n'
-    printf 'the build tree at `%s`, pinned by the manifest digest.\n\n' "$SDK_BUNDLE_DIR"
+    printf 'release and covered by `SHA256SUMS`; the signed bundle itself is archived\n'
+    printf 'per candidate, restricted, at `%s/%s` (see `maven-candidate-archive.txt`),\n'
+    printf 'outside the reusable staging directory at `%s`, so a later candidate on\n'
+    printf 'this executor cannot clear it: the GA promotion restores those original\n'
+    printf 'bytes instead of rebuilding them.\n\n' \
+        "$MAVEN_ARCHIVE_ROOT" "$LOCAL_SHA" "$SDK_BUNDLE_DIR"
     printf 'This release sends no bytes to Maven: the publication door refuses without a\n'
     printf 'certification that admits this candidate, so a prerelease candidate publishes\n'
     printf 'no stable Maven bytes. A version with no candidate handoff is not rebuilt\n'

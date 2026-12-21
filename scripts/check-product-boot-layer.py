@@ -347,6 +347,17 @@ DECLARED_EXECUTABLES = {
         "test is the publication contract and not the behaviour of this tree; it "
         "is not part of this gate"
     ),
+    "scripts/release/archive-maven-candidate.sh": (
+        "publication machinery: it keeps one candidate's signed Maven bundle and "
+        "its documents, restricted and per candidate, outside the reusable "
+        "staging directory, and starts nothing of the product; it is not part "
+        "of this gate"
+    ),
+    "scripts/release/restore-maven-candidate.sh": (
+        "publication machinery: it restores one candidate's archived Maven "
+        "package into an empty directory after verifying every byte, and starts "
+        "nothing of the product; it is not part of this gate"
+    ),
     "scripts/release/verify-promotion-certification.sh": (
         "publication: it verifies that the certification of a candidate "
         "admits it to a stable release"
@@ -439,6 +450,12 @@ DECLARED_EXECUTABLES = {
         "gate and the real Central uploader at a loopback fake Portal and "
         "repository and a counting cold-consumer double, publishes nothing "
         "real and starts nothing of the product"
+    ),
+    "scripts/test_maven_candidate_archive.py": (
+        "the contract test of the per-candidate Maven archive: it prepares "
+        "two candidates over one reusable staging directory, restores the "
+        "first into an empty directory and publishes nothing real and starts "
+        "nothing of the product"
     ),
     "scripts/test_check_sdk_bundle.py": (
         "the regression tests of the SDK bundle checker: they run its own "

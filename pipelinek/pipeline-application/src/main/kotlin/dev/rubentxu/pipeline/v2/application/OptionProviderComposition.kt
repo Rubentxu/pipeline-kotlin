@@ -55,6 +55,9 @@ internal object OptionProviderComposition {
     fun authorized(): OptionProviderRegistry = authorizedRegistry
 
     /** Builds the authorized set from the providers the deployment installed on the classpath. */
+    // The spread copies a handful of installed providers once per process; the registry's
+    // only builder is vararg, so the copy is the construction, not a repeated cost.
+    @Suppress("SpreadOperator")
     private fun compose(): OptionProviderRegistry {
         val installed = try {
             ServiceLoader.load(OptionProvider::class.java).toList()

@@ -32,6 +32,7 @@ from urllib.parse import parse_qs, urlsplit
 
 REPO = Path(__file__).resolve().parent.parent
 DEPLOYMENT_ID = "cbd880c2-ff22-400a-a116-55f1293caa21"
+OTHER_DEPLOYMENT_ID = "11223344-2222-4111-8000-222222222222"
 DEPLOYMENT_NAME = "pipelinek-0.0.0"
 VERSION = "0.0.0"
 CANARY_USER = "canary-user-" + secrets.token_hex(6)
@@ -289,6 +290,68 @@ class CentralPublishTest(unittest.TestCase):
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
         self.assertEqual(len(self.portal.posts), 1)
         self.assertEqual(self.read_receipt()["status"], "PUBLISHED_VERIFIED")
+
+    def test_status_echoing_the_queried_deployment_is_verified(self):
+        self.portal.set_status_plan([(200, json.dumps({
+            "deploymentId": DEPLOYMENT_ID,
+            "deploymentName": DEPLOYMENT_NAME,
+            "deploymentState": "PUBLISHED"}).encode())])
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(self.portal.posts), 1)
+        receipt = self.read_receipt()
+        self.assertEqual(receipt["status"], "PUBLISHED_VERIFIED")
+        self.assertEqual(receipt["deploymentId"], DEPLOYMENT_ID)
+
+    def test_status_naming_a_different_deployment_is_uncertain_and_never_reposts(self):
+        self.portal.set_status_plan([(200, json.dumps({
+            "deploymentId": OTHER_DEPLOYMENT_ID,
+            "deploymentName": DEPLOYMENT_NAME,
+            "deploymentState": "PUBLISHED"}).encode())])
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(self.portal.posts), 1)
+        receipt = self.read_receipt()
+        self.assertEqual(receipt["status"], "UNCERTAIN")
+        self.assertEqual(receipt["deploymentId"], DEPLOYMENT_ID)
+        again = self.run_script()
+        self.assertNotEqual(again.returncode, 0)
+        self.assertEqual(len(self.portal.posts), 1)
+        self.assertEqual(self.read_receipt()["status"], "UNCERTAIN")
+
+    def test_two_same_name_deployments_are_ambiguous_and_never_repost(self):
+        self.portal.upload_response = (201, b"")
+        self.portal.deployments_body = json.dumps([
+            {"deploymentName": DEPLOYMENT_NAME, "deploymentId": DEPLOYMENT_ID},
+            {"deploymentName": DEPLOYMENT_NAME, "deploymentId": OTHER_DEPLOYMENT_ID},
+        ]).encode()
+        self.portal.set_status_plan([(200, json.dumps({
+            "deploymentId": DEPLOYMENT_ID,
+            "deploymentName": DEPLOYMENT_NAME,
+            "deploymentState": "PUBLISHED"}).encode())])
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(self.portal.posts), 1)
+        receipt = self.read_receipt()
+        self.assertEqual(receipt["status"], "UNCERTAIN")
+        self.assertIsNone(receipt["deploymentId"])
+        again = self.run_script()
+        self.assertNotEqual(again.returncode, 0)
+        self.assertEqual(len(self.portal.posts), 1)
+        self.assertEqual(self.read_receipt()["status"], "UNCERTAIN")
+        self.assertIsNone(self.read_receipt()["deploymentId"])
+
+    def test_upload_response_naming_two_deployments_is_uncertain_and_never_reposts(self):
+        self.portal.upload_response = (201, json.dumps({
+            "deploymentId": DEPLOYMENT_ID,
+            "id": OTHER_DEPLOYMENT_ID}).encode())
+        self.portal.deployments_body = b"[]"
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(self.portal.posts), 1)
+        receipt = self.read_receipt()
+        self.assertEqual(receipt["status"], "UNCERTAIN")
+        self.assertIsNone(receipt["deploymentId"])
 
     def test_conflict_different_bytes_refused_without_repost(self):
         result = self.run_script()

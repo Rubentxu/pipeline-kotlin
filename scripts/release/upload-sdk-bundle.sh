@@ -40,7 +40,12 @@
 # deployment the Portal created, by its list, when the response that carried
 # its identifier was lost — and never by uploading the same version twice.
 # A response with no identifier is therefore an UNCERTAIN state to reconcile,
-# not a success to announce and not a licence to post again blindly.
+# not a success to announce and not a licence to post again blindly. Only a
+# single identifier verifies an upload: several deployments under our name
+# in the list, an upload response naming two identifiers, or a status
+# response naming another deployment than the one queried all leave the
+# receipt UNCERTAIN and pending reconciliation, with no second upload —
+# identical bytes under another deployment are still another deployment.
 #
 # WHAT IT DOES NOT DO
 #
@@ -535,29 +540,51 @@ portal_query() {
     printf '%s' "${code:-000}"
 }
 
+# deployment_id_from_response: $1 = upload response body. Prints the single
+# identifier it names, or nothing when it names none — or several distinct
+# ones, which no adoption may choose between.
 deployment_id_from_response() {
-    local response="$1"
-    local bare field quoted
-    bare="$(printf '%s' "$response" | tr -d '[:space:]')"
-    if [[ "$bare" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
-        printf '%s' "$bare"
-        return 0
-    fi
-    field="$(printf '%s' "$response" \
-        | sed -n 's/.*"deploymentId"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
-    [[ -n "$field" ]] && { printf '%s' "$field"; return 0; }
-    field="$(printf '%s' "$response" \
-        | sed -n 's/.*"deployment_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
-    [[ -n "$field" ]] && { printf '%s' "$field"; return 0; }
-    field="$(printf '%s' "$response" \
-        | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([0-9a-fA-F-]*\)".*/\1/p' | head -1)"
-    if [[ "$field" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
-        printf '%s' "$field"
-        return 0
-    fi
-    quoted="$(printf '%s' "$response" | sed -n 's/^[[:space:]]*"\([^"]*\)"[[:space:]]*$/\1/p' | head -1)"
-    [[ -n "$quoted" ]] && { printf '%s' "$quoted"; return 0; }
-    return 1
+    RCP_RESPONSE="$1" python3 - <<'PY'
+import json, os, re, sys
+raw = os.environ.get("RCP_RESPONSE", "")
+uuid = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+text = raw.strip()
+if uuid.match(text):
+    print(text)
+    sys.exit(0)
+candidates = []
+def consider(value, uuid_only=False):
+    if isinstance(value, str) and value and (not uuid_only or uuid.match(value)):
+        candidates.append(value)
+def from_entry(entry):
+    if isinstance(entry, dict):
+        consider(entry.get("deploymentId"))
+        consider(entry.get("deployment_id"))
+        consider(entry.get("id"), uuid_only=True)
+try:
+    doc = json.loads(text)
+except (TypeError, ValueError):
+    for key in ("deploymentId", "deployment_id", "id"):
+        for value in re.findall(r'"%s"\s*:\s*"([^"]*)"' % key, raw):
+            consider(value, uuid_only=(key == "id"))
+    if not candidates:
+        match = re.match(r'^"([^"]*)"$', text)
+        if match:
+            consider(match.group(1))
+else:
+    if isinstance(doc, str):
+        consider(doc)
+    elif isinstance(doc, dict):
+        from_entry(doc)
+    elif isinstance(doc, list):
+        for entry in doc:
+            from_entry(entry)
+distinct = {value.lower(): value for value in candidates}
+if len(distinct) == 1:
+    print(next(iter(distinct.values())))
+    sys.exit(0)
+sys.exit(1)
+PY
 }
 
 portal_status_of() {
@@ -576,11 +603,41 @@ if isinstance(doc, dict):
 PY
 }
 
+# status_identity_matches: $1 = status body file, $2 = the identifier that
+# was queried. Succeeds when the response names no identifier (the query by
+# identifier is then the binding) or names exactly the queried one; fails
+# when it names another deployment, or several distinct ones.
+status_identity_matches() {
+    RCP_BODY="$1" RCP_WANT="$2" python3 - <<'PY'
+import json, os, sys
+try:
+    with open(os.environ["RCP_BODY"], encoding="utf-8") as fh:
+        doc = json.load(fh)
+except (OSError, ValueError):
+    sys.exit(0)
+entries = [doc] if isinstance(doc, dict) else []
+if isinstance(doc, list):
+    entries = [entry for entry in doc if isinstance(entry, dict)]
+found = {}
+for entry in entries:
+    for key in ("deploymentId", "deployment_id", "id"):
+        value = entry.get(key)
+        if isinstance(value, str) and value:
+            found.setdefault(value.lower(), value)
+if not found:
+    sys.exit(0)
+want = os.environ.get("RCP_WANT", "").lower()
+sys.exit(0 if list(found) == [want] else 1)
+PY
+}
+
 find_deployment_in_list() {
-    # $1 = body file of the deployments list. Prints the identifier of the
-    # deployment whose name is ours, or nothing.
+    # $1 = body file of the deployments list. Prints the identifier only
+    # when every deployment bearing our name names the same one. Exit 0
+    # when a single identifier is verified, 1 when none matches, 2 when
+    # several distinct identifiers match and none may be chosen between.
     RCP_BODY="$1" RCP_NAME="$DEPLOYMENT" python3 - <<'PY'
-import json, os
+import json, os, sys
 try:
     with open(os.environ["RCP_BODY"], encoding="utf-8") as fh:
         doc = json.load(fh)
@@ -595,30 +652,46 @@ elif isinstance(doc, dict):
             entries = doc[key]
             break
 want = os.environ.get("RCP_NAME", "")
+found = {}
 for entry in entries:
     if not isinstance(entry, dict):
         continue
     name = entry.get("name") or entry.get("deploymentName") or entry.get("deployment_name")
     if name == want:
-        ident = entry.get("deploymentId") or entry.get("deployment_id") or entry.get("id")
-        if ident:
-            print(ident)
-            break
+        for key in ("deploymentId", "deployment_id", "id"):
+            ident = entry.get(key)
+            if isinstance(ident, str) and ident:
+                found.setdefault(ident.lower(), ident)
+if len(found) == 1:
+    print(next(iter(found.values())))
+    sys.exit(0)
+sys.exit(2 if found else 1)
 PY
 }
 
-# reconcile_by_list: adopt the deployment the Portal created for our name.
-# Sets DEPLOYMENT_ID and records SUBMITTED on success; returns 1 otherwise.
+# reconcile_by_list: adopt the deployment the Portal created for our name,
+# but only when the list verifies a single identifier for that name. Sets
+# DEPLOYMENT_ID and records SUBMITTED on success; on failure it sets
+# RECONCILE_FAILURE (the reason, never a remote body) and returns 1.
+RECONCILE_FAILURE=""
 reconcile_by_list() {
-    local body="$SCRATCH/deployments.json" code found
+    local body="$SCRATCH/deployments.json" code found="" find_rc=0
+    RECONCILE_FAILURE=""
     code="$(portal_query GET "$DEPLOYMENTS_URL" "$body")"
     if [[ "$code" != "200" ]]; then
-        printf 'reconcile:         the deployments list answered HTTP %s, so the deployment cannot be adopted\n' "$code" >&2
+        RECONCILE_FAILURE="the Portal deployments list answered HTTP $code, so the deployment cannot be adopted; nothing was uploaded again"
+        printf 'reconcile:         %s\n' "$RECONCILE_FAILURE" >&2
         return 1
     fi
-    found="$(find_deployment_in_list "$body")"
+    found="$(find_deployment_in_list "$body")" || find_rc=$?
+    if [[ "$find_rc" -eq 2 ]]; then
+        RECONCILE_FAILURE="the Portal deployments list names several deployments called $DEPLOYMENT, so no single deployment can be adopted for this upload; nothing was uploaded again"
+        printf 'reconcile:         %s\n' "$RECONCILE_FAILURE" >&2
+        return 1
+    fi
     if [[ -z "$found" ]]; then
-        printf 'reconcile:         the deployments list names no deployment %s\n' "$DEPLOYMENT" >&2
+        RECONCILE_FAILURE="the Portal deployments list names no deployment $DEPLOYMENT for this upload; the original upload may have arrived, so nothing was uploaded again"
+        printf 'reconcile:         %s\n' "$RECONCILE_FAILURE" >&2
         return 1
     fi
     DEPLOYMENT_ID="$found"
@@ -649,7 +722,7 @@ uncertain_exit() {
 if [[ -z "$DEPLOYMENT_ID" && "$SKIP_POLL" != "1" ]]; then
     if [[ "$FRESH_INTENT" != "1" ]]; then
         if ! reconcile_by_list; then
-            uncertain_exit "a previous run recorded its intent but the Portal deployments list names no deployment for it; the original upload may have arrived, so nothing was uploaded again"
+            uncertain_exit "${RECONCILE_FAILURE:-a previous run recorded its intent but no deployment could be adopted for it; the original upload may have arrived, so nothing was uploaded again}"
         fi
     else
         upload_body="$SCRATCH/upload-response.txt"
@@ -670,9 +743,9 @@ if [[ -z "$DEPLOYMENT_ID" && "$SKIP_POLL" != "1" ]]; then
                     write_receipt "SUBMITTED" "$DEPLOYMENT_ID" "the Portal accepted the upload (HTTP $upload_code)"
                     printf 'deployment id:     %s\n' "$DEPLOYMENT_ID"
                 elif reconcile_by_list; then
-                    printf 'deployment id:     %s (adopted; the upload response named none)\n' "$DEPLOYMENT_ID"
+                    printf 'deployment id:     %s (adopted; the upload response named none verifiable)\n' "$DEPLOYMENT_ID"
                 else
-                    uncertain_exit "the Portal accepted the upload (HTTP $upload_code) but named no deployment identifier, and the deployments list names none either; the bytes may be published under a deployment this script cannot name"
+                    uncertain_exit "${RECONCILE_FAILURE:-the Portal accepted the upload (HTTP $upload_code) but named no single deployment identifier, and the deployments list verifies none either; the bytes may be published under a deployment this script cannot name}"
                 fi
                 ;;
             4*)
@@ -684,7 +757,7 @@ if [[ -z "$DEPLOYMENT_ID" && "$SKIP_POLL" != "1" ]]; then
                 ;;
             *)
                 if ! reconcile_by_list; then
-                    uncertain_exit "the upload request failed (HTTP $upload_code) and the deployments list names no deployment for it; the request may have arrived, so nothing was uploaded again"
+                    uncertain_exit "${RECONCILE_FAILURE:-the upload request failed (HTTP $upload_code) and no deployment could be adopted for it; the request may have arrived, so nothing was uploaded again}"
                 fi
                 printf 'deployment id:     %s (adopted after the upload request failed with HTTP %s)\n' "$DEPLOYMENT_ID" "$upload_code"
                 ;;
@@ -695,7 +768,10 @@ fi
 # ── 9. wait for PUBLISHED ─────────────────────────────────────────────────────
 #
 # VALIDATED means the Portal accepted the bytes as well-formed; it does not
-# mean a consumer can resolve them, so the wait continues past it. A 404
+# mean a consumer can resolve them, so the wait continues past it. A status
+# that names another deployment — or several — is not this deployment's
+# status at all, however published its bytes look: the receipt stays
+# UNCERTAIN pending reconciliation and nothing is uploaded again. A 404
 # here is the Portal saying it has not indexed the deployment yet — a state
 # to keep asking about, bounded by the timeout, never a success and never a
 # reason to upload again. Only a refusal of the credentials themselves (401,
@@ -714,6 +790,9 @@ if [[ "$SKIP_POLL" != "1" ]]; then
         esac
         poll_code="$(portal_query POST "$status_query_url" "$status_body")"
         if [[ "$poll_code" == "200" ]]; then
+            if ! status_identity_matches "$status_body" "$DEPLOYMENT_ID"; then
+                uncertain_exit "the Portal status response names a different deployment than the one queried, or names several, so the queried deployment's state cannot be trusted; nothing was uploaded again and the receipt stays pending reconciliation"
+            fi
             portal_status="$(portal_status_of "$status_body")"
             case "$portal_status" in
                 PUBLISHED)

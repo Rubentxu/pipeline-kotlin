@@ -219,16 +219,28 @@ class MavenPublicationValidationTest {
     fun `a main JAR that is not the candidate's is refused even when it matches the manifest`() {
         // The bundle and the manifest agree with each other: both carry the
         // substituted JAR. Only the comparison against the candidate's SDK
-        // ZIP sees that the bytes are not the admitted ones.
+        // ZIP sees that the bytes are not the admitted ones. The refusal
+        // must name the JAR as CHANGED, with both digests: an "unexpected"
+        // JAR would say the candidate does not carry it at all, which is a
+        // different fact.
         val substituted = jar.copy(sha256 = "9".repeat(64))
-        val codes = violationsOf(
+        val violations = violationsOf(
             manifest = manifest(artifacts = listOf(pom, substituted)),
             observed = observed(
                 bundleArtifacts = listOf(pom, substituted),
                 certifiedArtifacts = listOf(pom, jar),
             ),
-        ).map { it.code }
+        )
+        val codes = violations.map { it.code }
         assertTrue(codes.contains(MavenPublicationViolationCode.CONTRACT_DISAGREES), "got $codes")
+        val detail = violations.first {
+            it.code == MavenPublicationViolationCode.CONTRACT_DISAGREES
+        }.detail
+        assertTrue(detail.contains("changed ${jar.path}"), "the refusal must name the changed JAR: $detail")
+        assertTrue(
+            detail.contains("(${substituted.sha256} != ${jar.sha256})"),
+            "the refusal must carry both digests: $detail",
+        )
     }
 
     @Test

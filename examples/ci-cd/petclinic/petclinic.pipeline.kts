@@ -1,4 +1,4 @@
-// GENERATED-DIVERGENTE from pipelinek-fabric-examples/pipelines/petclinic-maven.pipeline.kts at ee3759f — do not edit the body by hand; regenerate with tools/petclinic-source.py sync (body pinned divergente in tools/petclinic-source.pin.json)
+// GENERATED-DIVERGENTE from pipelinek-fabric-examples/pipelines/petclinic-maven.pipeline.kts at 104bf00 — do not edit the body by hand; regenerate with tools/petclinic-source.py sync (body pinned divergente in tools/petclinic-source.pin.json)
 // A real Maven project is built, tested, published and raised in an ephemeral staging.
 pipeline {
     // The parameters the pipeline declares it accepts: the name, the type and, for the two numbers, the range.
@@ -65,6 +65,26 @@ pipeline {
                 set -eu
                 . "${'$'}LAB_DIR/env.sh"
                 cd "${'$'}LAB_DIR/project"
+                # (0) Isolate this attempt before Maven runs. Surefire does not clear
+                # target/surefire-reports between invocations, so an earlier suite's
+                # TEST-*.xml would be copied below and counted as this suite's. Move
+                # whatever an earlier suite or attempt left in the source directory
+                # or in the destination — never delete it: it stays under
+                # stale-reports/ for inspection.
+                stale_reports="${'$'}LAB_DIR/stale-reports/unit"
+                mkdir -p "${'$'}stale_reports"
+                stale_attempt=${'$'}(mktemp -d "${'$'}stale_reports/attempt.XXXXXXXX")
+                if [ -d target/surefire-reports ]; then
+                  mv target/surefire-reports "${'$'}stale_attempt/surefire-reports"
+                fi
+                destination_index=0
+                for staged in "${'$'}LAB_DIR/reports/unit"; do
+                  destination_index=${'$'}((destination_index + 1))
+                  if [ -d "${'$'}staged" ] && [ -n "${'$'}(ls -A "${'$'}staged")" ]; then
+                    mv "${'$'}staged" "${'$'}stale_attempt/destination-${'$'}destination_index"
+                  fi
+                done
+                mkdir -p "${'$'}LAB_DIR/reports/unit"
                 maven_log=${'$'}(mktemp "${'$'}{TMPDIR:-/tmp}/pk-mvn.XXXXXXXX")
                 trap 'rm -f -- "${'$'}maven_log"' EXIT
                 (set -o pipefail; ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="!*IntegrationTests" -DfailIfNoTests=false 2>&1 | tee "${'$'}maven_log")
@@ -79,8 +99,11 @@ pipeline {
                   echo "the unit suite ran no test at all" >&2
                   exit 1
                 fi
-                mkdir -p "${'$'}LAB_DIR/reports/unit"
-                cp "${'$'}LAB_DIR/project"/target/surefire-reports/TEST-*.xml "${'$'}LAB_DIR/reports/unit/"
+                for report in "${'$'}LAB_DIR/project"/target/surefire-reports/TEST-*.xml; do
+                  if [ -f "${'$'}report" ]; then
+                    cp "${'$'}report" "${'$'}LAB_DIR/reports/unit/"
+                  fi
+                done
             """.trimIndent())
         }
         stage("integration") {
@@ -88,6 +111,23 @@ pipeline {
                 set -eu
                 . "${'$'}LAB_DIR/env.sh"
                 cd "${'$'}LAB_DIR/project"
+                # (0) Isolate this attempt before Maven runs, as in the unit suite:
+                # move the previous suite's surefire reports aside — never delete
+                # them — so only this run's XML can be staged and counted here.
+                stale_reports="${'$'}LAB_DIR/stale-reports/integration"
+                mkdir -p "${'$'}stale_reports"
+                stale_attempt=${'$'}(mktemp -d "${'$'}stale_reports/attempt.XXXXXXXX")
+                if [ -d target/surefire-reports ]; then
+                  mv target/surefire-reports "${'$'}stale_attempt/surefire-reports"
+                fi
+                destination_index=0
+                for staged in "${'$'}LAB_DIR/reports/integration"; do
+                  destination_index=${'$'}((destination_index + 1))
+                  if [ -d "${'$'}staged" ] && [ -n "${'$'}(ls -A "${'$'}staged")" ]; then
+                    mv "${'$'}staged" "${'$'}stale_attempt/destination-${'$'}destination_index"
+                  fi
+                done
+                mkdir -p "${'$'}LAB_DIR/reports/integration"
                 maven_log=${'$'}(mktemp "${'$'}{TMPDIR:-/tmp}/pk-mvn.XXXXXXXX")
                 trap 'rm -f -- "${'$'}maven_log"' EXIT
                 (set -o pipefail; ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="PetClinicIntegrationTests,CrashControllerIntegrationTests" -DfailIfNoTests=false 2>&1 | tee "${'$'}maven_log")
@@ -102,8 +142,11 @@ pipeline {
                   echo "the integration suite ran no test at all" >&2
                   exit 1
                 fi
-                mkdir -p "${'$'}LAB_DIR/reports/integration"
-                cp "${'$'}LAB_DIR/project"/target/surefire-reports/TEST-*.xml "${'$'}LAB_DIR/reports/integration/"
+                for report in "${'$'}LAB_DIR/project"/target/surefire-reports/TEST-*.xml; do
+                  if [ -f "${'$'}report" ]; then
+                    cp "${'$'}report" "${'$'}LAB_DIR/reports/integration/"
+                  fi
+                done
             """.trimIndent())
         }
         stage("containers") {
@@ -111,6 +154,24 @@ pipeline {
                 set -eu
                 . "${'$'}LAB_DIR/env.sh"
                 cd "${'$'}LAB_DIR/project"
+                # (0) Isolate this attempt before Maven runs, as in the unit suite:
+                # move the earlier suites' surefire reports aside — never delete
+                # them — so only this run's XML (possibly none, without a container
+                # engine) can be staged and counted here.
+                stale_reports="${'$'}LAB_DIR/stale-reports/containers"
+                mkdir -p "${'$'}stale_reports"
+                stale_attempt=${'$'}(mktemp -d "${'$'}stale_reports/attempt.XXXXXXXX")
+                if [ -d target/surefire-reports ]; then
+                  mv target/surefire-reports "${'$'}stale_attempt/surefire-reports"
+                fi
+                destination_index=0
+                for staged in "${'$'}LAB_DIR/reports/containers"; do
+                  destination_index=${'$'}((destination_index + 1))
+                  if [ -d "${'$'}staged" ] && [ -n "${'$'}(ls -A "${'$'}staged")" ]; then
+                    mv "${'$'}staged" "${'$'}stale_attempt/destination-${'$'}destination_index"
+                  fi
+                done
+                mkdir -p "${'$'}LAB_DIR/reports/containers"
                 maven_log=${'$'}(mktemp "${'$'}{TMPDIR:-/tmp}/pk-mvn.XXXXXXXX")
                 trap 'rm -f -- "${'$'}maven_log"' EXIT
                 (set -o pipefail; ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="MySqlIntegrationTests" -DfailIfNoTests=false 2>&1 | tee "${'$'}maven_log")
@@ -131,8 +192,11 @@ pipeline {
                 else
                   echo containers-suite=RAN containers-reason=none
                 fi
-                mkdir -p "${'$'}LAB_DIR/reports/containers"
-                cp "${'$'}LAB_DIR/project"/target/surefire-reports/TEST-*.xml "${'$'}LAB_DIR/reports/containers/"
+                for report in "${'$'}LAB_DIR/project"/target/surefire-reports/TEST-*.xml; do
+                  if [ -f "${'$'}report" ]; then
+                    cp "${'$'}report" "${'$'}LAB_DIR/reports/containers/"
+                  fi
+                done
             """.trimIndent())
         }
         stage("package") {
@@ -179,7 +243,11 @@ pipeline {
                 cp "${'$'}LAB_DIR/project/target/bom.json" artifacts/bom.json
                 for suite in unit integration containers; do
                   mkdir -p "artifacts/surefire-reports/${'$'}suite"
-                  cp "${'$'}LAB_DIR/reports/${'$'}suite/"*.xml "artifacts/surefire-reports/${'$'}suite/"
+                  # A suite that wrote no XML (containers without an engine) copies
+                  # nothing here instead of failing on the unmatched glob.
+                  for report in "${'$'}LAB_DIR/reports/${'$'}suite/"*.xml; do
+                    [ -f "${'$'}report" ] && cp "${'$'}report" "artifacts/surefire-reports/${'$'}suite/"
+                  done
                 done
                 echo artifact-jacoco=${'$'}(sha256sum artifacts/jacoco.xml | cut -d' ' -f1)
                 echo artifact-sbom=${'$'}(sha256sum artifacts/bom.json | cut -d' ' -f1)

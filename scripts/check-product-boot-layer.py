@@ -308,6 +308,23 @@ DECLARED_EXECUTABLES = {
     "scripts/release/promote-stable.sh": (
         "publication: it moves the stable slot to a published release"
     ),
+    "scripts/release/close-promotion.sh": (
+        "publication: it closes a promotion only when the GitHub release is "
+        "published, Central holds the bundle verified under a resumable "
+        "receipt, and a cold consumer resolved the version from Central — "
+        "the GitHub Packages mirror keeps its own independent verdict in the "
+        "same document, and it drives no upload of its own: the Central "
+        "publication is upload-sdk-bundle.sh invoked as a sibling, so what "
+        "is under test is the publication contract and not the behaviour of "
+        "this tree; it is not part of this gate"
+    ),
+    "scripts/release/verify-cold-consumer.sh": (
+        "the cold-consumer gate of the publication: with an empty Gradle "
+        "user home it resolves the published SDK from the remote repository "
+        "by its coordinates and compiles against it, so what is under test "
+        "is the publication contract and not the behaviour of this tree; it "
+        "is not part of this gate"
+    ),
     "scripts/release/publish-github-release.sh": (
         "publication: it publishes the release on GitHub"
     ),
@@ -416,6 +433,12 @@ DECLARED_EXECUTABLES = {
         "the contract test of the Central Portal upload script: it points "
         "the script at a loopback fake Portal and repository, publishes "
         "nothing real and starts nothing of the product"
+    ),
+    "scripts/test_promotion_closure.py": (
+        "the contract test of the promotion closure: it points the closing "
+        "gate and the real Central uploader at a loopback fake Portal and "
+        "repository and a counting cold-consumer double, publishes nothing "
+        "real and starts nothing of the product"
     ),
     "scripts/test_check_sdk_bundle.py": (
         "the regression tests of the SDK bundle checker: they run its own "

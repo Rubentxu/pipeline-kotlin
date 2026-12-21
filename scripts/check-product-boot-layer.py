@@ -336,9 +336,11 @@ DECLARED_EXECUTABLES = {
     ),
     "scripts/release/upload-sdk-bundle.sh": (
         "publication: it uploads the signed Maven bundle to the remote "
-        "destination, and it re-verifies the bundle before it travels, so what "
-        "is under test is the publication contract and not the behaviour of "
-        "this tree; it is not part of this gate"
+        "destination under a resumable receipt, waits for the Portal to "
+        "publish it, and verifies the downloads against the manifest, and it "
+        "re-verifies the bundle before it travels, so what is under test is "
+        "the publication contract and not the behaviour of this tree; it is "
+        "not part of this gate"
     ),
     "scripts/release/verify-external-consumer.sh": (
         "the isolated-consumer gate of the publication: it resolves the SDK this "

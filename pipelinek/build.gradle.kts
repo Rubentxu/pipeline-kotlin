@@ -1658,6 +1658,14 @@ val sdkRemoteUploadUrl = providers.gradleProperty("sdkRemoteUploadUrl")
     .orElse("https://central.sonatype.com/api/v1/publisher/upload")
     .get()
 
+// Where a consumer resolves the published bytes from. The upload script ends
+// only when every artifact the manifest declares downloads from HERE with
+// the manifest digest: the Portal's PUBLISHED is its word, and this is the
+// fact a consumer acts on. A property, for the same reason the endpoint is.
+val sdkRemoteRepositoryUrl = providers.gradleProperty("sdkRemoteRepositoryUrl")
+    .orElse("https://repo.maven.apache.org/maven2/")
+    .get()
+
 // The name the destination shows for the deployment. It names the PUBLICATION and not the
 // artifact: the destination groups the files it receives into one deployment, and a name
 // that said "every coordinate" would say nothing.
@@ -1747,9 +1755,18 @@ val sdkUpload = tasks.register<Exec>("sdkUpload") {
     // The bundle is NOT defaulted here. The admission names the bytes to publish in
     // `maven.bundle`, and the upload sends the same name: a default on this side would be a
     // second authority for what is published, and the two could name different bytes.
+    // The manifest travels the same way: it is the document whose digests the
+    // upload ends by checking against what the repository serves, so it is
+    // the admission's manifest (`maven.manifest`) and no second path.
     val bundle = providers.gradleProperty("maven.bundle").orElse("").get()
     val verdict = providers.gradleProperty("maven.verdict").orElse("").get()
+    val manifest = providers.gradleProperty("maven.manifest").orElse("").get()
 
+    // The receipt is the resumable record of the publication: the script
+    // writes its intent there BEFORE the upload and its deployment
+    // identifier after it, so an interrupted run resumes by consulting the
+    // deployment instead of uploading again. A rerun of this task therefore
+    // never posts twice for the same version and bytes.
     commandLine(
         "bash",
         "scripts/release/upload-sdk-bundle.sh",
@@ -1757,7 +1774,9 @@ val sdkUpload = tasks.register<Exec>("sdkUpload") {
         "--verdict", verdict,
         "--url", sdkRemoteUploadUrl,
         "--deployment", sdkRemoteDeploymentName,
-        "--out", layout.buildDirectory.file("sdk-upload-receipt.txt").get().asFile.absolutePath,
+        "--manifest", manifest,
+        "--repository", sdkRemoteRepositoryUrl,
+        "--out", layout.buildDirectory.file("sdk-upload-receipt.json").get().asFile.absolutePath,
     )
 }
 

@@ -170,10 +170,8 @@ if [[ -z "$CANDIDATE_ID" || -z "$VERSION" || -z "$GITHUB_VERDICT" || -z "$BUNDLE
     usage
 fi
 
-# The candidate this promotion is about, bare: the manifest and the receipt
-# name it without the prefix, and a comparison that kept the prefix would
-# refuse every reuse — or worse, an operator comparing by eye would accept a
-# mismatch the script had already refused to see.
+# CandidateId serializes as sha256:<hex>. Accept both that canonical form
+# and a bare legacy digest at the boundary, comparing only the digest.
 CANDIDATE_BARE="${CANDIDATE_ID#sha256:}"
 if ! grep -Eq '^[0-9a-f]{64}$' <<< "$CANDIDATE_BARE"; then
     printf 'close-promotion: --candidate-id must be sha256:<64 hex>, got %s\n' "$CANDIDATE_ID" >&2
@@ -337,13 +335,37 @@ finish() {
 # the version to Central first would put the consumable bytes ahead of the
 # release that names them, in that order and on purpose.
 
-if grep -q '^github-release: PUBLISHED ' "$GITHUB_VERDICT"; then
+# Only the stable GitHub verdict for this version may authorize the next step.
+if awk -v tag="tag=v$VERSION" 'NR == 1 { ok = ($1 == "github-release:" &&
+        $2 == "PUBLISHED" && $3 == tag && $4 == "prerelease=0") }
+        END { exit !ok }' "$GITHUB_VERDICT"; then
     GITHUB_STATE="PUBLISHED"
 else
     GITHUB_STATE="NOT_PUBLISHED"
-    REASON="the GitHub release verdict does not say PUBLISHED; the promotion stops before Central, because the stable release is the thing Central publication serves"
+    REASON="the GitHub verdict does not identify this published stable version; the promotion stops before Central, because the stable release is the thing Central publication serves"
     finish "NOT DONE" 1
 fi
+
+# Resume is subject to the same current admission as an initial submission.
+if ! grep -q "maven publication ADMITTED:" "$VERDICT" ||
+   grep -qE "maven publication (REFUSED|REJECTED)" "$VERDICT"; then
+    REASON="the current Maven verdict does not admit publication"
+    finish "NOT DONE" 1
+fi
+if ! python3 - "$MANIFEST" "$CANDIDATE_BARE" "$VERSION" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as handle:
+    doc = json.load(handle)
+if not (isinstance(doc, dict) and doc.get("candidate_id") in (sys.argv[2], "sha256:" + sys.argv[2])
+        and doc.get("product_version") == sys.argv[3]):
+    sys.exit(1)
+PY
+then
+    CENTRAL_STATE="CONFLICT"
+    REASON="the Maven manifest does not describe this candidate and version"
+    finish "NOT DONE" 1
+fi
+MANIFEST_DIGEST="$(sha256sum "$MANIFEST" | cut -d' ' -f1)"
 
 # ── 2. Central, through the one uploader ──────────────────────────────────────
 #
@@ -361,7 +383,7 @@ fi
 
 receipt_fields() {
     # Prints: status <TAB> candidateId <TAB> productVersion <TAB>
-    # repositoryUrl <TAB> destination <TAB> deploymentId — or nothing, and a
+    # repositoryUrl <TAB> destination <TAB> manifestSha256 <TAB> deploymentId — or nothing, and a
     # non-zero status, when the receipt cannot be read as the document the
     # uploader writes. A receipt this script cannot read is a receipt it
     # must not guess at.
@@ -379,7 +401,7 @@ def field(name):
     return "" if value is None else str(value)
 print("\t".join(field(n) for n in
                 ("status", "candidateId", "productVersion",
-                 "repositoryUrl", "destination", "deploymentId")))
+                 "repositoryUrl", "destination", "manifestSha256", "deploymentId")))
 PY
 }
 
@@ -387,17 +409,18 @@ central_verified() {
     # The receipt at $CENTRAL_RECEIPT describes THIS publication and says
     # PUBLISHED_VERIFIED. Sets CENTRAL_DETAIL on success; prints the reason
     # to $SCRATCH/central-reason.txt and returns 1 otherwise.
-    local fields status candidate version repository destination deployment_id
+    local fields status candidate version repository destination manifest_digest deployment_id
     if ! fields="$(receipt_fields)"; then
         printf 'the Central receipt %s could not be read as a publication receipt' "$CENTRAL_RECEIPT" \
             > "$SCRATCH/central-reason.txt"
         return 1
     fi
-    IFS=$'\t' read -r status candidate version repository destination deployment_id <<< "$fields"
-    if [[ "$candidate" != "$CANDIDATE_BARE" || "$version" != "$VERSION" \
+    IFS=$'\t' read -r status candidate version repository destination manifest_digest deployment_id <<< "$fields"
+    if [[ "${candidate#sha256:}" != "$CANDIDATE_BARE" || "$version" != "$VERSION" \
+       || "$manifest_digest" != "$MANIFEST_DIGEST" \
        || "$(normalize_url "$repository")" != "$REPOSITORY_NORM" \
        || "$(normalize_url "$destination")" != "$PORTAL_NORM" ]]; then
-        printf 'the Central receipt names candidate=%s version=%s repository=%s destination=%s, and this promotion is candidate=%s version=%s repository=%s destination=%s; another publication receipt proves nothing about this one' \
+        printf 'the Central receipt names candidate=%s version=%s repository=%s destination=%s, and this promotion is candidate=%s version=%s repository=%s destination=%s; another publication receipt or a mismatched manifest cannot authorize this publication' \
             "$candidate" "$version" "$repository" "$destination" \
             "$CANDIDATE_BARE" "$VERSION" "$REPOSITORY_URL" "$PORTAL_URL" \
             > "$SCRATCH/central-reason.txt"
@@ -407,6 +430,10 @@ central_verified() {
         printf 'the Central receipt says %s, not PUBLISHED_VERIFIED' "${status:-<empty>}" \
             > "$SCRATCH/central-reason.txt"
         CENTRAL_RECEIPT_STATUS="$status"
+        return 1
+    fi
+    if [[ -z "$deployment_id" ]]; then
+        printf 'another publication receipt is needed: the deployment id is missing' > "$SCRATCH/central-reason.txt"
         return 1
     fi
     CENTRAL_DETAIL="deployment=${deployment_id:-<none>} receipt=${CENTRAL_RECEIPT}"

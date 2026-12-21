@@ -50,7 +50,7 @@ class FakePortal(ThreadingHTTPServer):
         self.bundle_root = bundle_root
         self.posts = []
         self.upload_response = (201, DEPLOYMENT_ID.encode())
-        self.status_plan = [(200, b'{"deploymentStatus": "PUBLISHED"}')]
+        self.status_plan = [(200, b'{"deploymentState": "PUBLISHED"}')]
         self.status_calls = 0
         self.deployments_body = b"[]"
         self.lock = threading.Lock()
@@ -81,12 +81,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path)
         if path.path == "/api/v1/publisher/status":
-            code, body = self.server.next_status()
-            query = parse_qs(path.query)
-            if query.get("id") != [DEPLOYMENT_ID]:
-                self._send(400, b'{"error": "no deployment id"}')
-                return
-            self._send(code, body)
+            self._send(405, b'{"error":"POST required"}')
         elif path.path == "/api/v1/publisher/deployments":
             self._send(200, self.server.deployments_body)
         elif path.path.startswith("/repo/"):
@@ -100,6 +95,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path)
+        if path.path == "/api/v1/publisher/status":
+            code, body = self.server.next_status()
+            query = parse_qs(path.query)
+            if query.get("id") != [DEPLOYMENT_ID]:
+                self._send(400, b'{"error": "no deployment id"}')
+                return
+            self._send(code, body)
+            return
         raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         mime = b"Content-Type: " + self.headers["Content-Type"].encode() + b"\r\n\r\n"
         message = BytesParser(policy=default).parsebytes(mime + raw)
@@ -119,7 +122,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def status_body(status):
-    return json.dumps({"deploymentStatus": status}).encode()
+    return json.dumps({"deploymentState": status}).encode()
 
 
 class CentralPublishTest(unittest.TestCase):
@@ -208,6 +211,18 @@ class CentralPublishTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.portal.posts, [])
         self.assertFalse(self.receipt.exists())
+
+    def test_refused_upload_does_not_echo_the_remote_body(self):
+        self.portal.upload_response = (400, b"remote-refusal-canary\n")
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(self.portal.posts), 1)
+        self.assertNotIn("remote-refusal-canary", result.stdout + result.stderr)
+        self.assertNotIn(CANARY_PASSWORD, result.stdout + result.stderr)
+        receipt = self.read_receipt()
+        self.assertEqual(receipt["status"], "FAILED")
+        self.assertNotIn("remote-refusal-canary", self.receipt.read_text())
+        self.assertNotIn(CANARY_PASSWORD, self.receipt.read_text())
 
     def test_transient_404_and_validated_then_published_verified(self):
         self.portal.set_status_plan([

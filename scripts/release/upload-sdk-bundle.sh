@@ -487,7 +487,8 @@ if [[ -f "$RECEIPT" ]]; then
     prior_candidate="$(receipt_field candidateId)"
     if [[ "$prior_destination" != "$URL" || "$prior_name" != "$DEPLOYMENT" \
        || "$prior_version" != "$VERSION" || "$prior_zip" != "$ZIP_SHA256" \
-       || ( -n "$prior_candidate" && -n "$CANDIDATE_ID" && "$prior_candidate" != "$CANDIDATE_ID" ) ]]; then
+       || ( -n "$prior_candidate" && -n "$CANDIDATE_ID" \
+            && "${prior_candidate#sha256:}" != "${CANDIDATE_ID#sha256:}" ) ]]; then
         fail "the receipt $RECEIPT names a different publication (destination=$prior_destination name=$prior_name version=$prior_version zip_sha256=$prior_zip candidate=$prior_candidate); refusing to publish over it — a version is never replaced"
     fi
     case "$prior_status" in
@@ -523,13 +524,13 @@ fi
 # bodies go to scratch files, never to the terminal, so nothing the
 # Portal answers can be mistaken for this script's own words.
 
-portal_get() {
-    # $1 = url, $2 = body file. Prints the HTTP code (000 on transport failure).
-    local url="$1" body="$2" code
+portal_query() {
+    # $1 = verb, $2 = url, $3 = body file. Prints the HTTP code (000 on transport failure).
+    local verb="$1" url="$2" body="$3" code
     set +e
     code="$(printf 'header = "Authorization: Bearer %s"\n' "$BEARER" \
         | curl --disable --config - --silent --show-error --max-time 60 \
-            -H "Accept: application/json" -o "$body" -w '%{http_code}' "$url" 2>"$SCRATCH/curl-err.txt")"
+            --request "$verb" -H "Accept: application/json" -o "$body" -w '%{http_code}' "$url" 2>"$SCRATCH/curl-err.txt")"
     set -e
     printf '%s' "${code:-000}"
 }
@@ -560,7 +561,7 @@ deployment_id_from_response() {
 }
 
 portal_status_of() {
-    # $1 = body file. Prints deploymentStatus/status/state, or nothing.
+    # $1 = body file. Central Portal returns deploymentState. An unknown field is not a verdict.
     RCP_BODY="$1" python3 - <<'PY'
 import json, os
 try:
@@ -569,11 +570,9 @@ try:
 except (OSError, ValueError):
     doc = {}
 if isinstance(doc, dict):
-    for key in ("deploymentStatus", "status", "state"):
-        value = doc.get(key)
-        if isinstance(value, str) and value:
-            print(value)
-            break
+    value = doc.get("deploymentState")
+    if isinstance(value, str) and value:
+        print(value)
 PY
 }
 
@@ -612,7 +611,7 @@ PY
 # Sets DEPLOYMENT_ID and records SUBMITTED on success; returns 1 otherwise.
 reconcile_by_list() {
     local body="$SCRATCH/deployments.json" code found
-    code="$(portal_get "$DEPLOYMENTS_URL" "$body")"
+    code="$(portal_query GET "$DEPLOYMENTS_URL" "$body")"
     if [[ "$code" != "200" ]]; then
         printf 'reconcile:         the deployments list answered HTTP %s, so the deployment cannot be adopted\n' "$code" >&2
         return 1
@@ -677,10 +676,9 @@ if [[ -z "$DEPLOYMENT_ID" && "$SKIP_POLL" != "1" ]]; then
                 fi
                 ;;
             4*)
-                detail="$(tr '\n' ' ' < "$upload_body" | cut -c1-300)"
-                write_receipt "FAILED" "" "the Portal refused the upload (HTTP $upload_code): $detail"
+                write_receipt "FAILED" "" "the Portal refused the upload (HTTP $upload_code)"
                 printf 'upload-sdk-bundle: the destination refused the bundle (HTTP %s).\n' "$upload_code" >&2
-                cat -- "$upload_body" >&2
+                printf '           The refusal body is not reproduced here; the receipt records the refusal.\n' >&2
                 printf '           The bundle was NOT published, and the receipt records the refusal.\n' >&2
                 exit 1
                 ;;
@@ -714,7 +712,7 @@ if [[ "$SKIP_POLL" != "1" ]]; then
             *\?*) status_query_url="${STATUS_URL}&id=${DEPLOYMENT_ID}" ;;
             *)    status_query_url="${STATUS_URL}?id=${DEPLOYMENT_ID}" ;;
         esac
-        poll_code="$(portal_get "$status_query_url" "$status_body")"
+        poll_code="$(portal_query POST "$status_query_url" "$status_body")"
         if [[ "$poll_code" == "200" ]]; then
             portal_status="$(portal_status_of "$status_body")"
             case "$portal_status" in

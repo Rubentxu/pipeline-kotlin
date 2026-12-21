@@ -26,6 +26,13 @@ The scenarios are the promotion's partial truths:
     closes DONE with exactly one successful consumer execution.
   - A receipt naming another candidate: CONFLICT, nothing sent — another
     publication's proof does not close this promotion.
+  - The manifest naming the candidate in its canonical sha256:<hex> form:
+    DONE — the producer's representation is the one the closure accepts.
+  - A GitHub verdict for another GA tag, or for a release candidate: NOT
+    DONE before Central is asked; nothing sent.
+  - After a DONE promotion, the manifest changed or the admission
+    withdrawn: NOT DONE on resume and nothing sent again — a receipt
+    binds the exact manifest and the admission it was published under.
 
 The cold consumer double measures the gate's journal, not a compilation:
 the real consumer is scripts/release/verify-cold-consumer.sh, run by the
@@ -64,7 +71,7 @@ class FakePortal(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Handler)
         self.bundle_root = bundle_root
         self.posts = []
-        self.status_plan = [(200, b'{"deploymentStatus": "PUBLISHED"}')]
+        self.status_plan = [(200, b'{"deploymentState": "PUBLISHED"}')]
         self.status_calls = 0
         self.lock = threading.Lock()
 
@@ -94,8 +101,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path)
         if path.path == "/api/v1/publisher/status":
-            code, body = self.server.next_status()
-            self._send(code, body)
+            self._send(405, b'{"error":"POST required"}')
         elif path.path == "/api/v1/publisher/deployments":
             self._send(200, b"[]")
         elif path.path.startswith("/repo/"):
@@ -109,13 +115,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path)
+        if path.path == "/api/v1/publisher/status":
+            code, body = self.server.next_status()
+            self._send(code, body)
+            return
         self.rfile.read(int(self.headers.get("Content-Length", 0)))
         self.server.posts.append({"path": path.path})
         self._send(201, DEPLOYMENT_ID.encode(), "text/plain")
 
 
 def status_body(status):
-    return json.dumps({"deploymentStatus": status}).encode()
+    return json.dumps({"deploymentState": status}).encode()
 
 
 FAKE_COLD_CONSUMER = """#!/usr/bin/env bash
@@ -327,6 +337,70 @@ class PromotionClosureTest(unittest.TestCase):
                          "exactly one successful cold-consumer execution")
         self.assertEqual(self.cold_invocations(), 2,
                          "one failed attempt, then the resumed pass")
+
+    def test_canonical_manifest_candidate_closes_done(self):
+        self.portal.set_status_plan([(200, status_body("PUBLISHED"))])
+        doc = json.loads(self.manifest.read_text())
+        doc["candidate_id"] = f"sha256:{CANDIDATE}"
+        self.manifest.write_text(json.dumps(doc, indent=2) + "\n")
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("promotion: DONE", self.verdict_text())
+        self.assertEqual(len(self.portal.posts), 1)
+
+    def test_other_ga_tag_is_not_done_before_central(self):
+        self.github_verdict.write_text(
+            "github-release: PUBLISHED tag=v9.9.9 prerelease=0 assets=2 remote=origin\n")
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        verdict = self.verdict_text()
+        self.assertIn("promotion: NOT DONE", verdict)
+        self.assertIn("github-release: NOT_PUBLISHED", verdict)
+        self.assertIn("central: NOT_RUN", verdict)
+        self.assertEqual(self.portal.posts, [])
+        self.assertEqual(self.cold_invocations(), 0)
+
+    def test_rc_tag_is_not_done_before_central(self):
+        self.github_verdict.write_text(
+            "github-release: PUBLISHED tag=v0.0.0-rc1 prerelease=1 assets=2 remote=origin\n")
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        verdict = self.verdict_text()
+        self.assertIn("promotion: NOT DONE", verdict)
+        self.assertIn("github-release: NOT_PUBLISHED", verdict)
+        self.assertIn("central: NOT_RUN", verdict)
+        self.assertEqual(self.portal.posts, [])
+        self.assertEqual(self.cold_invocations(), 0)
+
+    def test_manifest_changed_after_restart_is_not_done_without_new_upload(self):
+        self.portal.set_status_plan([(200, status_body("PUBLISHED"))])
+        first = self.run_gate()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.assertIn("promotion: DONE", self.verdict_text())
+        self.assertEqual(len(self.portal.posts), 1)
+
+        doc = json.loads(self.manifest.read_text())
+        doc["artifacts"][0]["sha256"] = "e" * 64
+        self.manifest.write_text(json.dumps(doc, indent=2) + "\n")
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        verdict = self.verdict_text()
+        self.assertIn("promotion: NOT DONE", verdict)
+        self.assertIn("central: CONFLICT", verdict)
+        self.assertEqual(len(self.portal.posts), 1)
+
+    def test_admission_withdrawn_after_restart_is_not_done_without_new_upload(self):
+        self.portal.set_status_plan([(200, status_body("PUBLISHED"))])
+        first = self.run_gate()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.assertIn("promotion: DONE", self.verdict_text())
+        self.assertEqual(len(self.portal.posts), 1)
+
+        self.verdict.write_text("maven publication REFUSED: fixture\n")
+        result = self.run_gate()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("promotion: NOT DONE", self.verdict_text())
+        self.assertEqual(len(self.portal.posts), 1)
 
     def test_receipt_of_another_candidate_is_a_conflict_without_post(self):
         self.portal.set_status_plan([(200, status_body("PUBLISHED"))])

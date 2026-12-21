@@ -18,6 +18,14 @@ The scenarios are the archive's partial truths:
     the restore refuses and copies nothing.
   - A credential-shaped file in the bundle: the archive refuses and stores
     nothing for that candidate.
+  - The declared credentials-API module, with its sources, javadoc,
+    signatures and checksums: archived and restored byte for byte, because
+    its name is a declared coordinate and not a credential.
+  - A file outside the producer's exact inventory — an unlisted classifier
+    even when the manifest declares it, an unexpected sidecar, or a foreign
+    file whose root digest was recomputed to agree: the archive refuses.
+  - A declared piece missing from the bundle: the archive refuses and
+    stores nothing, before any copy is made.
   - A bundle that disagrees with its manifest: the archive refuses.
   - The archive is restricted: owner-only directories and files.
   - Re-archiving the same bytes is an idempotent success; the same
@@ -115,6 +123,26 @@ def prepare(staging, docs, bare, version, jar_bytes):
     for name, data in written.items():
         (docs / name).write_bytes(data)
     return {"files": files, **written}
+
+
+def credentials_module_files(version):
+    """One signed module of the real SDK shape: every base artifact the
+    producer publishes for a library, its detached signature, the checksums
+    of the bases and the checksums of the signatures — as stage-sdk-bundle.sh
+    leaves a staging repository."""
+    prefix = (
+        f"dev/rubentxu/pipelinek/pipelinek-credentials-api/{version}"
+        f"/pipelinek-credentials-api-{version}"
+    )
+    files = {}
+    for ext in (".pom", ".module", ".jar", "-sources.jar", "-javadoc.jar"):
+        base = prefix + ext
+        files[base] = b"fixture artifact\n"
+        files[base + ".asc"] = b"fixture detached signature\n"
+        for suffix in ("", ".asc"):
+            for algorithm in ("md5", "sha1", "sha256", "sha512"):
+                files[base + suffix + "." + algorithm] = b"fixture checksum\n"
+    return files
 
 
 class MavenCandidateArchiveTest(unittest.TestCase):
@@ -296,6 +324,100 @@ class MavenCandidateArchiveTest(unittest.TestCase):
         self.assertEqual(self.run_archive(CANDIDATE_A, self.docs_a).returncode, 0)
         result = self.run_restore(CANDIDATE_B, self.root / "restored")
         self.assertNotEqual(result.returncode, 0)
+
+    def _write_staging(self, files):
+        for rel, data in files.items():
+            target = self.staging / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+
+    def _restage_manifest_over_staging(self):
+        """Rewrite candidate A's manifest and request over whatever the
+        staging directory holds now — artifacts, root digest and the
+        request's digest of the manifest all agree with the bytes, so only
+        the archive's own inventory law can refuse what was added."""
+        files = {
+            path.relative_to(self.staging).as_posix(): path.read_bytes()
+            for path in self.staging.rglob("*") if path.is_file()
+        }
+        kinds = {"jar": "JAR", "pom": "POM", "module": "MODULE"}
+        manifest_path = self.docs_a / "maven-publication-manifest.json"
+        request_path = self.docs_a / "maven-publication-request.json"
+        doc = json.loads(manifest_path.read_text())
+        doc["artifacts"] = [
+            {
+                "path": rel,
+                "kind": kinds[rel.rsplit(".", 1)[-1]],
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
+            for rel, data in sorted(files.items())
+            if rel.endswith((".pom", ".jar", ".module"))
+        ]
+        doc["bundle_sha256"] = root_digest(files)
+        manifest_path.write_text(json.dumps(doc))
+        request = json.loads(request_path.read_text())
+        request["manifest_sha256"] = hashlib.sha256(
+            manifest_path.read_bytes()).hexdigest()
+        request_path.write_text(json.dumps(request))
+        return files
+
+    def test_declared_credentials_api_module_archives_and_restores(self):
+        prepare(self.staging, self.docs_a, CANDIDATE_A, "0.0.0", b"jar A\n")
+        files = credentials_module_files("0.0.0")
+        self._write_staging(files)
+        self._restage_manifest_over_staging()
+        result = self.run_archive(CANDIDATE_A, self.docs_a)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        restored = self.root / "restored"
+        restored_result = self.run_restore(CANDIDATE_A, restored)
+        self.assertEqual(
+            restored_result.returncode, 0,
+            restored_result.stderr + restored_result.stdout)
+        for rel, data in files.items():
+            self.assertEqual((restored / "bundle" / rel).read_bytes(), data, rel)
+
+    def test_unlisted_classifier_refuses_even_when_declared(self):
+        prepare(self.staging, self.docs_a, CANDIDATE_A, "0.0.0", b"jar A\n")
+        files = credentials_module_files("0.0.0")
+        jar = next(rel for rel in files if rel.endswith(".jar")
+                   and "-sources" not in rel and "-javadoc" not in rel)
+        self._write_staging({
+            **files,
+            jar[:-4] + "-token.jar": b"unlisted classifier\n",
+        })
+        self._restage_manifest_over_staging()
+        result = self.run_archive(CANDIDATE_A, self.docs_a)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("credential", result.stderr)
+        self.assertFalse(self.archived(CANDIDATE_A).exists())
+
+    def test_unexpected_sidecar_refuses_archive(self):
+        prepare(self.staging, self.docs_a, CANDIDATE_A, "0.0.0", b"jar A\n")
+        files = credentials_module_files("0.0.0")
+        jar = next(rel for rel in files if rel.endswith(".jar")
+                   and "-sources" not in rel and "-javadoc" not in rel)
+        self._write_staging({**files, jar + ".asc.key": b"not a sidecar\n"})
+        self._restage_manifest_over_staging()
+        result = self.run_archive(CANDIDATE_A, self.docs_a)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("credential", result.stderr)
+        self.assertFalse(self.archived(CANDIDATE_A).exists())
+
+    def test_foreign_file_refuses_even_when_root_digest_agrees(self):
+        prepare(self.staging, self.docs_a, CANDIDATE_A, "0.0.0", b"jar A\n")
+        self._write_staging({"evil.txt": b"not part of the bundle\n"})
+        self._restage_manifest_over_staging()
+        result = self.run_archive(CANDIDATE_A, self.docs_a)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("evil.txt", result.stderr)
+        self.assertFalse(self.archived(CANDIDATE_A).exists())
+
+    def test_missing_declared_piece_refuses_and_archives_nothing(self):
+        prepare(self.staging, self.docs_a, CANDIDATE_A, "0.0.0", b"jar A\n")
+        next(p for p in self.staging.rglob("*.jar")).unlink()
+        result = self.run_archive(CANDIDATE_A, self.docs_a)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.archived(CANDIDATE_A).exists())
 
 
 if __name__ == "__main__":

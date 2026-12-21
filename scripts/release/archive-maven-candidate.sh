@@ -20,8 +20,10 @@
 #     equals bundle_sha256;
 #   - the request names this candidate and this exact manifest;
 #   - the staging receipt names this manifest's version;
-#   - nothing credential-shaped is archived: a file whose name carries a
-#     credential marker, and any symlink, refuses the archive.
+#   - the bundle is exactly the inventory the manifest declares under the
+#     producer's naming — its artifacts and their standard signatures and
+#     checksums; a credential-shaped name outside that inventory, and any
+#     symlink, refuses the archive.
 #
 # An archive that already exists for this candidate is never replaced: the
 # same bytes are an idempotent success, different bytes are a refusal.
@@ -153,9 +155,11 @@ def refuse(message):
     print(f"archive-maven-candidate: {message}", file=sys.stderr)
     sys.exit(1)
 
-# Nothing credential-shaped travels into the archive. The names a Maven
-# bundle carries — POMs, JARs, module metadata, signatures, checksums —
-# never match; a file that does is not part of a bundle, whatever else it is.
+# A name that carries a credential marker refuses the archive — unless the
+# file is exactly one the manifest declares under the producer's naming
+# (the inventory check below): a declared coordinate can itself contain
+# "credential", and its name is not a credential. The documents archived
+# beside the bundle are judged here, by name, with no exception.
 def credential_shaped(name):
     lowered = name.lower()
     return (
@@ -175,10 +179,7 @@ for path in sorted(bundle.rglob("*")):
     if path.is_symlink():
         refuse(f"refusing to archive a symlink: {path}")
     if path.is_file():
-        rel = path.relative_to(bundle).as_posix()
-        if credential_shaped(path.name):
-            refuse(f"refusing to archive the credential-shaped file {rel}")
-        files.append(rel)
+        files.append(path.relative_to(bundle).as_posix())
 if not files:
     refuse(f"the bundle {bundle} holds no file, so there is nothing to archive")
 
@@ -213,6 +214,39 @@ for artifact in artifacts:
         refuse(f"the manifest artifact {rel} names no SHA-256 digest")
     if digests.get(rel) != claimed:
         refuse(f"the bundle bytes of {rel} do not match the manifest digest")
+
+# The exact inventory. A declared artifact belongs to the bundle only under
+# the producer's naming — <group>/<module>/<version>/<module>-<version>
+# carrying the POM, the module metadata, the JAR or its sources/javadoc
+# companions — with its standard sidecars beside it: the detached signature
+# and the four checksums of the artifact and of the signature, the shape
+# stage-sdk-bundle.sh signs and checks. The set is derived from each
+# declared path, so no coordinate is duplicated here. Every other file
+# refuses: a credential-shaped name outside this inventory by that name,
+# and any other foreign file as not part of the declared bundle. This runs
+# before the root digest is judged, so the refusal names the file.
+declared_inventory = set()
+for artifact in artifacts:
+    declared = artifact["path"]
+    parts = pathlib.PurePosixPath(declared).parts
+    if len(parts) < 3 or parts[-2] != version:
+        continue
+    stem = f"{parts[-3]}-{parts[-2]}"
+    if pathlib.PurePosixPath(declared).name not in (
+            stem + ".pom", stem + ".module", stem + ".jar",
+            stem + "-sources.jar", stem + "-javadoc.jar"):
+        continue
+    for signature in ("", ".asc"):
+        for checksum in ("", ".md5", ".sha1", ".sha256", ".sha512"):
+            declared_inventory.add(declared + signature + checksum)
+for rel in files:
+    if rel in declared_inventory:
+        continue
+    if credential_shaped(pathlib.PurePosixPath(rel).name):
+        refuse(f"refusing to archive the credential-shaped file {rel}")
+    refuse(f"refusing to archive {rel}: it is not an artifact the manifest "
+           "declares under the producer's naming, nor a standard signature "
+           "or checksum of one")
 
 preimage = "".join(f"{digests[rel]}  {rel}\n" for rel in sorted(digests))
 root_digest = hashlib.sha256(preimage.encode("utf-8")).hexdigest()

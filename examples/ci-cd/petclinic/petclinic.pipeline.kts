@@ -1,4 +1,4 @@
-// GENERATED-DIVERGENTE from pipelinek-fabric-examples/pipelines/petclinic-maven.pipeline.kts at 938f471 — do not edit the body by hand; regenerate with tools/petclinic-source.py sync (body pinned divergente in tools/petclinic-source.pin.json)
+// GENERATED-DIVERGENTE from pipelinek-fabric-examples/pipelines/petclinic-maven.pipeline.kts at ee3759f — do not edit the body by hand; regenerate with tools/petclinic-source.py sync (body pinned divergente in tools/petclinic-source.pin.json)
 // A real Maven project is built, tested, published and raised in an ephemeral staging.
 pipeline {
     // The parameters the pipeline declares it accepts: the name, the type and, for the two numbers, the range.
@@ -56,10 +56,7 @@ pipeline {
                 set -eu
                 . "${'$'}LAB_DIR/env.sh"
                 cd "${'$'}LAB_DIR/project"
-                if ! ./mvnw -B -Dmaven.repo.local="${'$'}LAB_DIR/m2" validate > "${'$'}LAB_DIR/quality.log" 2>&1; then
-                  tail -40 "${'$'}LAB_DIR/quality.log"
-                  exit 1
-                fi
+                ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" validate
                 echo quality=ok
             """.trimIndent())
         }
@@ -68,11 +65,10 @@ pipeline {
                 set -eu
                 . "${'$'}LAB_DIR/env.sh"
                 cd "${'$'}LAB_DIR/project"
-                if ! ./mvnw -B -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="!*IntegrationTests" -DfailIfNoTests=false > "${'$'}LAB_DIR/unit.log" 2>&1; then
-                  tail -40 "${'$'}LAB_DIR/unit.log"
-                  exit 1
-                fi
-                summary=$(sh "${'$'}LAB_DIR/summary.sh" "${'$'}LAB_DIR/unit.log")
+                maven_log=${'$'}(mktemp "${'$'}{TMPDIR:-/tmp}/pk-mvn.XXXXXXXX")
+                trap 'rm -f -- "${'$'}maven_log"' EXIT
+                (set -o pipefail; ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="!*IntegrationTests" -DfailIfNoTests=false 2>&1 | tee "${'$'}maven_log")
+                summary=$(sh "${'$'}LAB_DIR/summary.sh" "${'$'}maven_log")
                 set -- ${'$'}summary
                 echo unit-tests=${'$'}1 unit-failures=${'$'}2 unit-errors=${'$'}3 unit-skipped=${'$'}4
                 if [ "${'$'}2" != "0" ] || [ "${'$'}3" != "0" ]; then
@@ -92,11 +88,10 @@ pipeline {
                 set -eu
                 . "${'$'}LAB_DIR/env.sh"
                 cd "${'$'}LAB_DIR/project"
-                if ! ./mvnw -B -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="PetClinicIntegrationTests,CrashControllerIntegrationTests" -DfailIfNoTests=false > "${'$'}LAB_DIR/integration.log" 2>&1; then
-                  tail -40 "${'$'}LAB_DIR/integration.log"
-                  exit 1
-                fi
-                summary=$(sh "${'$'}LAB_DIR/summary.sh" "${'$'}LAB_DIR/integration.log")
+                maven_log=${'$'}(mktemp "${'$'}{TMPDIR:-/tmp}/pk-mvn.XXXXXXXX")
+                trap 'rm -f -- "${'$'}maven_log"' EXIT
+                (set -o pipefail; ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="PetClinicIntegrationTests,CrashControllerIntegrationTests" -DfailIfNoTests=false 2>&1 | tee "${'$'}maven_log")
+                summary=$(sh "${'$'}LAB_DIR/summary.sh" "${'$'}maven_log")
                 set -- ${'$'}summary
                 echo integration-tests=${'$'}1 integration-failures=${'$'}2 integration-errors=${'$'}3 integration-skipped=${'$'}4
                 if [ "${'$'}2" != "0" ] || [ "${'$'}3" != "0" ]; then
@@ -116,11 +111,10 @@ pipeline {
                 set -eu
                 . "${'$'}LAB_DIR/env.sh"
                 cd "${'$'}LAB_DIR/project"
-                if ! ./mvnw -B -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="MySqlIntegrationTests" -DfailIfNoTests=false > "${'$'}LAB_DIR/containers.log" 2>&1; then
-                  tail -40 "${'$'}LAB_DIR/containers.log"
-                  exit 1
-                fi
-                summary=$(sh "${'$'}LAB_DIR/summary.sh" "${'$'}LAB_DIR/containers.log")
+                maven_log=${'$'}(mktemp "${'$'}{TMPDIR:-/tmp}/pk-mvn.XXXXXXXX")
+                trap 'rm -f -- "${'$'}maven_log"' EXIT
+                (set -o pipefail; ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="MySqlIntegrationTests" -DfailIfNoTests=false 2>&1 | tee "${'$'}maven_log")
+                summary=$(sh "${'$'}LAB_DIR/summary.sh" "${'$'}maven_log")
                 set -- ${'$'}summary
                 echo containers-tests=${'$'}1 containers-failures=${'$'}2 containers-errors=${'$'}3 containers-skipped=${'$'}4
                 if [ "${'$'}2" != "0" ] || [ "${'$'}3" != "0" ]; then
@@ -128,7 +122,7 @@ pipeline {
                   exit 1
                 fi
                 if [ "${'$'}4" = "${'$'}1" ] && [ "${'$'}1" != "0" ]; then
-                  if grep -q "Could not find a valid Docker environment" "${'$'}LAB_DIR/containers.log"; then
+                  if grep -q "Could not find a valid Docker environment" "${'$'}maven_log"; then
                     reason=no-container-engine
                   else
                     reason=the-suite-skipped-its-tests
@@ -146,14 +140,8 @@ pipeline {
                 set -eu
                 . "${'$'}LAB_DIR/env.sh"
                 cd "${'$'}LAB_DIR/project"
-                if ! ./mvnw -B -Dmaven.repo.local="${'$'}LAB_DIR/m2" verify -Dtest="!MySqlIntegrationTests" -DfailIfNoTests=false > "${'$'}LAB_DIR/package.log" 2>&1; then
-                  tail -40 "${'$'}LAB_DIR/package.log"
-                  exit 1
-                fi
-                if ! ./mvnw -B -Dmaven.repo.local="${'$'}LAB_DIR/m2" org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom > "${'$'}LAB_DIR/sbom.log" 2>&1; then
-                  tail -40 "${'$'}LAB_DIR/sbom.log"
-                  exit 1
-                fi
+                ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" verify -Dtest="!MySqlIntegrationTests" -DfailIfNoTests=false
+                ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom
                 test -f target/site/jacoco/jacoco.xml
                 test -f target/bom.json
                 ls -l target/*.jar

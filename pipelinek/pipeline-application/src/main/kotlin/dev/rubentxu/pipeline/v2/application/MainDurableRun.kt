@@ -470,8 +470,14 @@ private fun publishDurableObservations(
 private data class DurableRunIdentity(
     val runId: String,
     val correlationId: CorrelationId,
+    val definitionId: dev.rubentxu.pipeline.v2.domain.DefinitionId,
     /** Whether the run already had an identity before this invocation reached it. */
     val reused: Boolean,
+    /**
+     * Whether the reused run's stored identity is a legacy one-line record that
+     * provably predates the run-inputs carrier, so carrying no record is legitimate.
+     */
+    val historical: Boolean,
 )
 
 private fun selectDurableRunIdentity(
@@ -503,7 +509,9 @@ private fun selectDurableRunIdentity(
     return DurableRunIdentity(
         runId = runSelection.runId.value,
         correlationId = pk1Correlation,
+        definitionId = definitionId,
         reused = runSelection is DurableRunSelection.Reused,
+        historical = (runSelection as? DurableRunSelection.Reused)?.legacyRecord ?: false,
     )
 }
 
@@ -701,17 +709,33 @@ private fun acquireDurableOwnership(
         definitionId = definitionId,
     )
     val runId = identity.runId
-    val lease = acquireDurableLease(scope, runId, leaseStore)
     // THE VALUES THE RUN IS BUILT FROM belong to the run, not to the invocation that reaches
-    // it: a fresh run records the values of this invocation, and a reused run is built from
-    // the values recorded for it — an invocation that delivers others is refused here, before
-    // the receipt is printed and before anything of the run is compiled or executed.
-    val deliveredParameters = RunInputsCarrier.resolve(
-        config = config,
-        controlDirRoot = controlDirRoot,
-        runId = runId,
-        reused = identity.reused,
-    )
+    // it: a fresh run records the values of this invocation BEFORE its identity is published,
+    // so a crash between the two writes leaves a record no run points at instead of a
+    // published run resumable without its values; a reused run is built from the values
+    // recorded for it — an invocation that delivers others, or whose record is absent or
+    // unreadable, is refused here, before the receipt is printed and before anything of
+    // the run is compiled or executed. The lease still precedes the admission of a reused
+    // run and follows the first writes of a fresh one, whose minted identity nobody else
+    // can hold yet.
+    val lease: DurableLease
+    val deliveredParameters: Map<String, String>
+    if (identity.reused) {
+        lease = acquireDurableLease(scope, runId, leaseStore)
+        deliveredParameters = RunInputsCarrier.admitted(
+            config = config,
+            controlDirRoot = controlDirRoot,
+            runId = runId,
+            historical = identity.historical,
+        )
+    } else {
+        val invocation = RunParameters.delivered(config)
+        RunInputsCarrier.record(controlDirRoot, runId, invocation)
+        RunIdDirectory(controlDirRoot.resolve("last-run"))
+            .record(identity.definitionId, RunId(runId), identity.correlationId)
+        lease = acquireDurableLease(scope, runId, leaseStore)
+        deliveredParameters = invocation
+    }
     // The stashes the run was started with are placed while the run holds its lease and
     // before its receipt is printed: a caller that reads the receipt knows they are in place.
     importStashesForRun(config, controlDirRoot, runId)

@@ -734,7 +734,12 @@ sealed interface DurableRunPolicy {
 sealed interface DurableRunSelection {
     val runId: RunId
 
-    data class Reused(override val runId: RunId, val correlationId: CorrelationId? = null) : DurableRunSelection
+    data class Reused(
+        override val runId: RunId,
+        val correlationId: CorrelationId? = null,
+        /** Whether the stored record is a one-line legacy record: see [StoredRunId.Found]. */
+        val legacyRecord: Boolean = false,
+    ) : DurableRunSelection
     data class StartedFresh(override val runId: RunId, val correlationId: CorrelationId? = null) : DurableRunSelection
 }
 

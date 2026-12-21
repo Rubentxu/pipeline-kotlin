@@ -8,7 +8,17 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
 sealed interface StoredRunId {
-    data class Found(val runId: RunId, val correlationId: CorrelationId? = null) : StoredRunId
+    /**
+     * @param legacyFormat whether the record is a one-line legacy record (run id only,
+     * no correlation line). Such a record predates the correlation AND the run-inputs
+     * carrier, so its run provably carries no recorded parameters; a two-line record
+     * proves no such thing and its run may have had a record that was lost.
+     */
+    data class Found(
+        val runId: RunId,
+        val correlationId: CorrelationId? = null,
+        val legacyFormat: Boolean = false,
+    ) : StoredRunId
     data object Missing : StoredRunId
 }
 
@@ -114,6 +124,10 @@ class RunIdDirectory(private val root: Path) {
         return StoredRunId.Found(
             runId = RunId(recordedRunId),
             correlationId = recordedCorrelation?.let { CorrelationId(it) },
+            // No correlation line with content: a one-line legacy record (or a blank
+            // second line) carries none, and every build that writes a correlation —
+            // which is every build since the correlation existed — writes one.
+            legacyFormat = recordedCorrelation == null,
         )
     }
 

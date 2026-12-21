@@ -156,6 +156,56 @@ class DurableResumeInputsIntegrationTest {
         )
     }
 
+    /**
+     * A run whose record was lost is refused, even when the script's default changed.
+     *
+     * The delivered value is lost with the record, and the resumed invocation must not
+     * rebuild the plan from the default the script carries TODAY: the flip of that default
+     * between the two invocations is exactly the substitution the refusal exists to prevent.
+     * The resume is refused as an invocation error, naming the run, and writes nothing into
+     * the journal of the run it could not reproduce.
+     */
+    @Test
+    fun `a run whose record was lost is refused even when the script default changed`() {
+        val script = writeScript()
+        val first = run("deploy=true", script = script)
+
+        assertEquals(0, first.exit, "the first run did not finish well: ${first.output}")
+        val runId = runIdOf(first.output)
+        val recorded = eventsOf(runId)
+        assertEquals(
+            listOf("base", "deploy"),
+            stagesOf(recorded),
+            "the first run did not announce the stage the delivered value gates",
+        )
+
+        Files.delete(RunInputsCarrier.pathOf(control, runId))
+        val changedScript = root.resolve("deploy-gate-default-on.pipeline.kts")
+        Files.writeString(changedScript, SCRIPT_DEFAULT_ON)
+
+        val resumed = run(script = changedScript, extra = arrayOf("--resume"))
+
+        assertEquals(
+            2,
+            resumed.exit,
+            "the resume over a lost record was not refused as an invocation error: " +
+                resumed.output,
+        )
+        assertTrue(
+            resumed.output.contains(runId),
+            "the refusal does not name the run whose record is lost: ${resumed.output}",
+        )
+        assertTrue(
+            resumed.output.contains("--rerun"),
+            "the refusal does not name the way out: ${resumed.output}",
+        )
+        assertEquals(
+            recorded.size,
+            eventsOf(runId).size,
+            "the refused resume wrote into the journal of a run it could not reproduce",
+        )
+    }
+
     /** The script: a boolean parameter gates whether the plan declares a second stage. */
     private fun writeScript(): Path {
         val script = root.resolve("deploy-gate.pipeline.kts")
@@ -284,6 +334,25 @@ class DurableResumeInputsIntegrationTest {
             pipeline {
                 parameters {
                     boolean("deploy", defaultValue = false)
+                }
+                stages {
+                    stage("base") {
+                        echo("base")
+                    }
+                    if (paramValue("deploy") == ParameterValue.Flag(true)) {
+                        stage("deploy") {
+                            echo("deploying")
+                        }
+                    }
+                }
+            }
+        """.trimIndent()
+
+        /** The same script with the default flipped on: what a changed default looks like. */
+        val SCRIPT_DEFAULT_ON: String = """
+            pipeline {
+                parameters {
+                    boolean("deploy", defaultValue = true)
                 }
                 stages {
                     stage("base") {

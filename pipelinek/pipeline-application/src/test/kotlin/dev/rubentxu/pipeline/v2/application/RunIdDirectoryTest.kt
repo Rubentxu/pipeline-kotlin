@@ -88,6 +88,37 @@ class RunIdDirectoryTest {
         )
     }
 
+    /**
+     * A one-line record is legacy; a two-line record is not.
+     *
+     * The line count is the era signal the run-inputs carrier decides absence with: a
+     * one-line record (run id only) provably predates the correlation and the carrier, so
+     * its run may legitimately carry no recorded parameters, while a two-line record's run
+     * was recorded by a build that writes the carrier file and must be refused without it.
+     */
+    @Test
+    fun `a one-line record is legacy and a two-line record is not`() {
+        val root = tempDir.resolve("last-run")
+        val directory = RunIdDirectory(root)
+        val definitionId = DefinitionId("9f1c2e5a0b3d4f6a8c1e2d4b6f8a0c12")
+        directory.record(definitionId, RunId("run-modern"), CorrelationId("corr-1"))
+
+        val modern = assertInstanceOf(
+            StoredRunId.Found::class.java,
+            directory.findLastRunId(definitionId),
+        )
+        assertFalse(modern.legacyFormat, "a two-line record is not a legacy record")
+
+        Files.createDirectories(root)
+        Files.writeString(root.resolve(definitionId.value), "run-old\n")
+        val legacy = assertInstanceOf(
+            StoredRunId.Found::class.java,
+            directory.findLastRunId(definitionId),
+        )
+        assertEquals(RunId("run-old"), legacy.runId)
+        assertTrue(legacy.legacyFormat, "a one-line record is a legacy record")
+    }
+
     @Test
     fun `a refused identity is refused on the way back too`() {
         val root = tempDir.resolve("last-run")

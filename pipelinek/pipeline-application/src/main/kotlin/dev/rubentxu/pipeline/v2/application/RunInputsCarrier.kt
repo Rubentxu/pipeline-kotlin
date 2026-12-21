@@ -1,6 +1,7 @@
 package dev.rubentxu.pipeline.v2.application
 
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 
 /**
@@ -19,12 +20,19 @@ import java.nio.file.Path
  * ## What decides the values of a run
  *
  * The RUN decides them, and the invocation only proposes. When a run is opened fresh, the
- * invocation's values are recorded under its run id and are the run's values. When the run
- * already exists, the recorded values govern, and an invocation that delivers different ones
- * is refused BY NAME before any compilation, receipt or step of that invocation happens. A
- * run started before this record existed carries no record, and an invocation that tries to
- * give it values is refused for the same reason: a reused run keeps the parameters it was
- * started with.
+ * invocation's values are recorded under its run id BEFORE the run's identity is published,
+ * and are the run's values: a crash between the two writes leaves a record no run points
+ * at, never a published run without its values. When the run already exists, the recorded
+ * values govern, and an invocation that delivers different ones is refused BY NAME before
+ * any compilation, receipt or step of that invocation happens.
+ *
+ * An absent record is NOT an empty set of values. A run whose stored identity is a legacy
+ * one-line record provably predates this carrier and carries no record legitimately: it is
+ * admitted with no values, and an invocation that tries to give it values is refused. Any
+ * other run without its record —lost, or never written because the crash happened under the
+ * old order— is refused by name too, because rebuilding it from nothing would let a changed
+ * default in the script substitute the values the run was started with. A record that is
+ * present but cannot be read refuses the run the same way, through [RunInputsReader].
  *
  * ## Why it is a FILE and not the journal
  *
@@ -43,41 +51,63 @@ internal object RunInputsCarrier {
         controlDirRoot.resolve(DIRECTORY).resolve("$runId.json")
 
     /**
-     * The values the run [runId] is built from.
+     * The values a REUSED run [runId] is built from.
      *
-     * A fresh run records the values of the invocation that opened it; a reused run keeps the
-     * values that were recorded for it, and an invocation whose values differ is refused.
+     * The recorded values govern: an invocation that delivers nothing takes them, and one
+     * that delivers others is refused by name. A run whose record is absent is admitted with
+     * no values ONLY when [historical] says its stored identity is a legacy one-line record
+     * that provably predates this carrier; any other absent record refuses the run, because
+     * absence cannot be told from loss. A record that is present but is not a readable
+     * regular file refuses the run as well, and a regular file the reader cannot read refuses
+     * through [RunInputsReader]: absence, illegibility and an empty set of recorded values
+     * are three different facts and are never rebuilt as one another.
      *
      * @param config the invocation that reached the run
      * @param controlDirRoot the control root the run owns its record in
      * @param runId the identity of the run
-     * @param reused whether the run already had an identity before this invocation
-     * @throws CommandRefused when a reused run is offered values that are not its own
+     * @param historical whether the run's stored identity is a legacy record that predates
+     * this carrier, so carrying no record is legitimate for it
+     * @throws CommandRefused when the record is absent or unreadable, or when the invocation
+     * delivers values that are not the run's own
      */
-    fun resolve(
+    fun admitted(
         config: CliFlags,
         controlDirRoot: Path,
         runId: String,
-        reused: Boolean,
+        historical: Boolean,
     ): Map<String, String> {
         val invocation = RunParameters.delivered(config)
-        if (!reused) {
-            record(controlDirRoot, runId, invocation)
-            return invocation
+        val file = pathOf(controlDirRoot, runId)
+        if (!Files.isRegularFile(file)) {
+            if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+                refuseUnreadable(runId, file)
+            }
+            if (!historical) {
+                refuseMissing(runId, file)
+            }
+            return admittedFor(runId, null, invocation)
         }
-        return admittedFor(runId, recorded(controlDirRoot, runId), invocation)
+        return admittedFor(runId, RunInputsReader.read(file.toString()), invocation)
     }
 
-    /**
-     * The values recorded for [runId], or null when the run carries no record.
-     *
-     * A record that cannot be read refuses the run: the reader fails closed, with the code of
-     * an argument that was not understood.
-     */
-    fun recorded(controlDirRoot: Path, runId: String): Map<String, String>? {
-        val file = pathOf(controlDirRoot, runId)
-        if (!Files.isRegularFile(file)) return null
-        return RunInputsReader.read(file.toString())
+    /** Refuses a run whose record is absent: loss must not be rebuilt as an empty run. */
+    private fun refuseMissing(runId: String, file: Path): Nothing {
+        val message = "the run $runId carries no recorded parameters: the file '$file' is " +
+            "absent, and an absent record cannot be told from a lost one. A run that keeps " +
+            "its identity keeps the parameters it was started with; --rerun starts a run " +
+            "with the values of this invocation."
+        System.err.println("Error: $message")
+        throw CommandRefused(CliExit.InvalidArgument(message = message))
+    }
+
+    /** Refuses a run whose record is present but is not a readable regular file. */
+    private fun refuseUnreadable(runId: String, file: Path): Nothing {
+        val message = "the recorded parameters of the run $runId could not be read: the " +
+            "file '$file' is not a regular file. A run that keeps its identity keeps the " +
+            "parameters it was started with; --rerun starts a run with the values of this " +
+            "invocation."
+        System.err.println("Error: $message")
+        throw CommandRefused(CliExit.InvalidArgument(message = message))
     }
 
     /**

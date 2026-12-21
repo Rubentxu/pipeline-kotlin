@@ -427,6 +427,11 @@ DECLARED_EXECUTABLES = {
         "the law of the selection by diff: it runs the classifier and the gate "
         "script over scratch git repositories and starts nothing of the product"
     ),
+    "scripts/test_read_junit_reports.py": (
+        "the law of the JUnit census: it runs the report reader and the gate "
+        "script census over scratch result directories and starts nothing of "
+        "the product"
+    ),
     "scripts/test_pipelinek_automation_tools.py": (
         "the regression tests of the offline tooling scripts: they run the "
         "scripts' own functions and start nothing of the product"

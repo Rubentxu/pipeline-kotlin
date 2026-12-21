@@ -821,6 +821,15 @@ if want_stage 1; then
     # by stage 5.
     stage1_guards+=("the selection by diff fails closed|scripts/test_classify_diff.py|selection-by-diff.out|stage 1: the selection-by-diff law")
 
+    # --- The census of the JUnit reports counts in one process -----------------
+    # The reader walks a lane's results directory itself and prints the
+    # verdict, so a report is never priced by a process of its own and never
+    # cut in two by the shell. The law holds the control cases apart: a lane
+    # that wrote nothing, a lane whose reports declare nothing executed, a
+    # report that declares no counter, a report that cannot be read, and a
+    # report whose name holds a space or a character outside ASCII.
+    stage1_guards+=("the census of the JUnit reports|scripts/test_read_junit_reports.py|junit-census.out|stage 1: the JUnit census law")
+
     # The checks run together, and every one of them is waited for before any
     # verdict is read, so a run that stops leaves no check running behind it.
     stage1_guard_titles=()
@@ -994,62 +1003,38 @@ stage2_wall_ms=$(( $(now_ms) - stage2_started_ms ))
 # a zero is a claim about the run: reading the absence as a zero would publish
 # a run that nobody declared.
 #
-# The census answers with a VERDICT, and the verdict names which of the three
+# The census answers with a VERDICT, and the verdict names which of the
 # shapes it found:
 #
 #   OK <reports> <tests> <failed> <skipped> <rewritten> <module>
 #   NO_REPORT    the lane wrote no report at all
 #   NO_COUNTERS  a report declares no counter, so the run cannot be counted
+#   UNREADABLE   a report is there and cannot be read
 #   NOTHING_RAN  the reports are there and declare no executed test
 #
-# The last two are refusals, and they are refusals of the MEASURE, not of the
-# presence of files: a green over nothing has three shapes and all three are
-# refused here.
+# All but the first are refusals, and they are refusals of the MEASURE, not
+# of the presence of files: a green over nothing has several shapes and all
+# of them are refused here. A report that cannot be read is not a report
+# that is missing, and a counter that is absent is not a zero: each shape
+# names the file and the reason on the error stream of the run.
+#
+# The census is counted in ONE process. The reader walks the results
+# directory itself, reads the moment of every report where it lies and
+# parses it there, so no process is started per report and no path is
+# printed and split back into fields by the shell: a report whose name
+# holds a space is counted whole, with the counters it declares. The reader
+# is asked over every report there is: a report it refuses is a report
+# whose counters cannot be measured, and the census does not measure the
+# rest of them and call that a count.
 census_reports() {
     local module="$1" lane="$2" results_dir="$3" since="$4"
-    local reports=0 total=0 failed=0 skipped=0 rewritten=0 xml
-    local paths=()
-    while IFS= read -r xml; do
-        [[ -n "$xml" ]] || continue
-        paths+=("$xml")
-        if [[ "$(stat -c %Y "$xml")" -ge "$since" ]]; then
-            rewritten=$((rewritten + 1))
-        fi
-    done < <(find "$results_dir" -name 'TEST-*.xml' 2>/dev/null | LC_ALL=C sort)
-    reports=${#paths[@]}
-
-    if [[ $reports -eq 0 ]]; then
-        printf 'NO_REPORT %s\n' "$module"
+    local verdict
+    verdict="$(python3 scripts/read-junit-reports.py --census "$results_dir" "$since" "$module")" || {
+        [[ -n "$verdict" ]] || verdict="UNREADABLE $module"
+        printf '%s\n' "$verdict"
         return 1
-    fi
-
-    local measured
-    # The reader is asked once for the whole set of reports of the module,
-    # and it is asked over every report there is: a report it refuses is a
-    # report whose counters cannot be measured, and the census does not
-    # measure the rest of them and call that a count. The refusal names the
-    # file and the attribute, and it is written where the reader writes it:
-    # on the error stream of the run.
-    if ! measured="$(python3 scripts/read-junit-reports.py "${paths[@]}")"; then
-        printf 'NO_COUNTERS %s\n' "$module"
-        return 1
-    fi
-
-    local path t f e s
-    while read -r path t f e s; do
-        [[ -n "$path" ]] || continue
-        total=$((total + t))
-        failed=$((failed + f + e))
-        skipped=$((skipped + s))
-    done <<< "$measured"
-
-    if [[ "$total" -eq 0 ]]; then
-        printf 'NOTHING_RAN %s\n' "$module"
-        return 1
-    fi
-
-    printf 'OK %s %s %s %s %s %s\n' \
-        "$reports" "$total" "$failed" "$skipped" "$rewritten" "$module"
+    }
+    printf '%s\n' "$verdict"
 }
 
 # The rows of a lane that did not measure, named by the class and the name the
@@ -1111,6 +1096,7 @@ stage3_started_ms="$(now_ms)"
 stage3_started_s=$(( stage3_started_ms / 1000 ))
 silent_modules=()
 undeclared_modules=()
+unreadable_modules=()
 empty_modules=()
 selected_out_unit_modules=()
 unmeasured_unit_modules=()
@@ -1169,12 +1155,13 @@ if want_stage 3; then
                 # it is counted apart and not refused. WITHOUT a filter the
                 # same two shapes ARE a green over nothing, and they are
                 # refused below.
-                if [[ ${#test_filters[@]} -gt 0 && "$census_verdict" != NO_COUNTERS* ]]; then
+                if [[ ${#test_filters[@]} -gt 0 && "$census_verdict" != NO_COUNTERS* && "$census_verdict" != UNREADABLE* ]]; then
                     selected_out_unit_modules+=("$m")
                     continue
                 fi
                 case "$census_verdict" in
                     NO_COUNTERS*) undeclared_modules+=("$m") ;;
+                    UNREADABLE*) unreadable_modules+=("$m") ;;
                     NOTHING_RAN*) empty_modules+=("$m") ;;
                     *) silent_modules+=("$m") ;;
                 esac
@@ -1207,6 +1194,15 @@ if want_stage 3; then
             printf '    file and the attribute above.\n' >&2
             printf '  %s\n' "${undeclared_modules[@]}" >&2
             fail "stage 3: a JUnit report does not declare its counters"
+        fi
+
+        if [[ ${#unreadable_modules[@]} -gt 0 ]]; then
+            printf '    a module with a unit test source produced a JUnit report that\n' >&2
+            printf '    is present and cannot be read, so the run it describes cannot\n' >&2
+            printf '    be counted. An unreadable report is not a missing one, and\n' >&2
+            printf '    the reader named the file and the reason above.\n' >&2
+            printf '  %s\n' "${unreadable_modules[@]}" >&2
+            fail "stage 3: a JUnit report cannot be read"
         fi
 
         # The other half of the same green: the reports are there and they
@@ -1270,6 +1266,7 @@ stage4_started_ms="$(now_ms)"
 stage4_started_s=$(( stage4_started_ms / 1000 ))
 silent_integration_modules=()
 undeclared_integration_modules=()
+unreadable_integration_modules=()
 empty_integration_modules=()
 selected_out_integration_modules=()
 unmeasured_integration_modules=()
@@ -1322,12 +1319,13 @@ if want_stage 4; then
                 # The same reading as the unit lane: a filter that names no
                 # test in this module leaves no report behind, and that is the
                 # filter naming the modules it does not cover.
-                if [[ ${#test_filters[@]} -gt 0 && "$census_verdict" != NO_COUNTERS* ]]; then
+                if [[ ${#test_filters[@]} -gt 0 && "$census_verdict" != NO_COUNTERS* && "$census_verdict" != UNREADABLE* ]]; then
                     selected_out_integration_modules+=("$m")
                     continue
                 fi
                 case "$census_verdict" in
                     NO_COUNTERS*) undeclared_integration_modules+=("$m") ;;
+                    UNREADABLE*) unreadable_integration_modules+=("$m") ;;
                     NOTHING_RAN*) empty_integration_modules+=("$m") ;;
                     *) silent_integration_modules+=("$m") ;;
                 esac
@@ -1359,6 +1357,16 @@ if want_stage 4; then
             printf '    named the file and the attribute above.\n' >&2
             printf '  %s\n' "${undeclared_integration_modules[@]}" >&2
             fail "stage 4: a JUnit report does not declare its counters"
+        fi
+
+        if [[ ${#unreadable_integration_modules[@]} -gt 0 ]]; then
+            printf '    a module with an integration-test source produced a JUnit\n' >&2
+            printf '    report that is present and cannot be read, so the run it\n' >&2
+            printf '    describes cannot be counted. An unreadable report is not a\n' >&2
+            printf '    missing one, and the reader named the file and the reason\n' >&2
+            printf '    above.\n' >&2
+            printf '  %s\n' "${unreadable_integration_modules[@]}" >&2
+            fail "stage 4: a JUnit report cannot be read"
         fi
 
         # The other half of the same green: the reports are there and they

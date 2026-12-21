@@ -31,7 +31,37 @@ user hands to the pipeline is the product's own parser, in the module that
 publishes the JUnit capability; this one answers a narrower question, about
 what the lane's own reports declare.
 
+With `--census` the reader walks one lane's results directory itself, in this
+one process, and prints the verdict the gate acts on instead of one line per
+report. The gate used to enumerate the reports with `find`, ask the shell for
+the modification time of every one of them with a process per report, and
+then split the lines of this reader back into fields: a path that holds a
+space was cut in two and the counters after it were read as the wrong fields.
+In census mode no path is printed and read back, no process is started per
+report, and the modification time is read in-process:
+
+    read-junit-reports.py --census RESULTS_DIR SINCE MODULE
+
+It prints exactly one verdict line and exits zero only for the first shape:
+
+    OK <reports> <tests> <failed> <skipped> <rewritten> <module>
+    NO_REPORT <module>     the lane wrote no report at all
+    NOTHING_RAN <module>   the reports declare no executed test
+    NO_COUNTERS <module>   a report parses and declares no usable counter
+    UNREADABLE <module>    a report is present and cannot be read
+
+`failed` adds the failures and the errors the reports declare; `skipped` is
+counted apart, because a row that did not measure is not a row that failed.
+`rewritten` counts the reports whose moment is not older than SINCE: the ones
+this run wrote, against the ones it inherited from an earlier invocation over
+the same inputs. When several reports refuse, the first one in path order
+decides between NO_COUNTERS and UNREADABLE, and every refusing report is
+named on the error stream with its reason, so no refusal is hidden behind
+another. A read failure is told apart from a missing report: the file is
+there, and the verdict says it could not be read, naming the file and why.
+
 Usage: read-junit-reports.py REPORT [REPORT ...]
+       read-junit-reports.py --census RESULTS_DIR SINCE MODULE
 """
 
 from __future__ import annotations
@@ -39,6 +69,7 @@ from __future__ import annotations
 import re
 import sys
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 # The counters a report's root declares. Every one of them is required: a
 # report that leaves one out does not say how many of that kind it ran, and a
@@ -57,37 +88,141 @@ WHOLE = re.compile(r"[0-9]+")
 NEGATIVE = re.compile(r"-[0-9]+")
 
 
-def read_report(path: str) -> tuple[dict[str, int] | None, str | None]:
-    """The counters the root of the report declares, or None and the reason."""
+# Why a report refused, in the two shapes the census tells apart. A report
+# that cannot be read was present and its counters could not be obtained at
+# all; a report that declares no usable counter was read, and what it
+# declares is absent or is not a count. The two say different things about
+# the lane that wrote them, and the census verdict names them apart.
+UNREADABLE = "unreadable"
+UNDECLARED = "undeclared"
+
+
+def read_report_typed(
+    path: str,
+) -> tuple[dict[str, int] | None, str | None, str | None]:
+    """The counters, or None, the reason, and the shape of the refusal."""
     try:
         root = ET.parse(path).getroot()
     except ET.ParseError as error:
-        return None, f"the report is not well-formed XML: {error}"
+        return None, f"the report is not well-formed XML: {error}", UNREADABLE
     except OSError as error:
-        return None, f"the report cannot be read: {error}"
+        return None, f"the report cannot be read: {error}", UNREADABLE
 
     if root.tag not in ROOTS:
         return None, (
             "the root of a JUnit report must be <testsuite> or <testsuites>, "
-            f"and this one is <{root.tag}>"
+            f"and this one is <{root.tag}>",
+            UNDECLARED,
         )
 
     declared: dict[str, int] = {}
     for name in COUNTERS:
         raw = root.get(name)
         if raw is None:
-            return None, f'the root declares no "{name}" counter'
+            return None, f'the root declares no "{name}" counter', UNDECLARED
         text = raw.strip()
         if NEGATIVE.fullmatch(text):
-            return None, f'the root declares "{name}={raw}", which is negative'
+            return (
+                None,
+                f'the root declares "{name}={raw}", which is negative',
+                UNDECLARED,
+            )
         if not WHOLE.fullmatch(text):
-            return None, f'the root declares "{name}={raw}", which is not a whole number'
+            return (
+                None,
+                f'the root declares "{name}={raw}", which is not a whole number',
+                UNDECLARED,
+            )
         declared[name] = int(text)
 
-    return declared, None
+    return declared, None, None
+
+
+def read_report(path: str) -> tuple[dict[str, int] | None, str | None]:
+    """The counters the root of the report declares, or None and the reason."""
+    declared, reason, _kind = read_report_typed(path)
+    return declared, reason
+
+
+def census(results_dir: str, since: int, module: str) -> int:
+    """The verdict of one lane, counted over its results directory in-process.
+
+    The directory is walked once, the reports are taken in path order, and
+    every report is read and timed where it lies: no path is printed and
+    split back into fields, and no process is started per report. Every
+    refusing report is named on the error stream; the first refusal in path
+    order decides whether the verdict is NO_COUNTERS or UNREADABLE.
+    """
+    root = Path(results_dir)
+    try:
+        reports = sorted(root.rglob("TEST-*.xml"), key=lambda path: str(path))
+    except OSError:
+        reports = []
+
+    total = 0
+    failed = 0
+    skipped = 0
+    rewritten = 0
+    refusal: str | None = None
+    for report in reports:
+        try:
+            moment = report.stat().st_mtime_ns // 1_000_000_000
+        except OSError as error:
+            print(
+                f"read-junit-reports: {report}: the report cannot be read: {error}",
+                file=sys.stderr,
+            )
+            if refusal is None:
+                refusal = UNREADABLE
+            continue
+        declared, reason, kind = read_report_typed(str(report))
+        if declared is None:
+            print(f"read-junit-reports: {report}: {reason}", file=sys.stderr)
+            if refusal is None:
+                refusal = kind
+            continue
+        if moment >= since:
+            rewritten += 1
+        total += declared["tests"]
+        failed += declared["failures"] + declared["errors"]
+        skipped += declared["skipped"]
+
+    if refusal == UNREADABLE:
+        print(f"UNREADABLE {module}")
+        return 1
+    if refusal == UNDECLARED:
+        print(f"NO_COUNTERS {module}")
+        return 1
+    if not reports:
+        print(f"NO_REPORT {module}")
+        return 1
+    if total == 0:
+        print(f"NOTHING_RAN {module}")
+        return 1
+    print(f"OK {len(reports)} {total} {failed} {skipped} {rewritten} {module}")
+    return 0
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) >= 2 and argv[1] == "--census":
+        if len(argv) != 5:
+            print(
+                "read-junit-reports: usage: "
+                "read-junit-reports.py --census RESULTS_DIR SINCE MODULE",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            since = int(argv[3])
+        except ValueError:
+            print(
+                "read-junit-reports: usage: "
+                "read-junit-reports.py --census RESULTS_DIR SINCE MODULE",
+                file=sys.stderr,
+            )
+            return 2
+        return census(argv[2], since, argv[4])
+
     if len(argv) < 2:
         print(
             "read-junit-reports: usage: read-junit-reports.py REPORT [REPORT ...]",

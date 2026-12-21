@@ -157,16 +157,16 @@ class DurableResumeInputsIntegrationTest {
     }
 
     /**
-     * A run whose record was lost is refused, even when the script's default changed.
+     * A run whose record was lost is refused instead of rebuilt from the defaults.
      *
-     * The delivered value is lost with the record, and the resumed invocation must not
-     * rebuild the plan from the default the script carries TODAY: the flip of that default
-     * between the two invocations is exactly the substitution the refusal exists to prevent.
-     * The resume is refused as an invocation error, naming the run, and writes nothing into
-     * the journal of the run it could not reproduce.
+     * The delivered value is lost with the record, and a resume that rebuilt the plan from
+     * the declaration's defaults would silently drop the stage the journal already records
+     * — a changed default substituting the input the run was started with. The resume is
+     * refused as an invocation error, naming the run, before anything is recompiled, and
+     * writes nothing into the journal of the run it could not reproduce.
      */
     @Test
-    fun `a run whose record was lost is refused even when the script default changed`() {
+    fun `a run whose record was lost is refused instead of rebuilt from the defaults`() {
         val script = writeScript()
         val first = run("deploy=true", script = script)
 
@@ -180,10 +180,8 @@ class DurableResumeInputsIntegrationTest {
         )
 
         Files.delete(RunInputsCarrier.pathOf(control, runId))
-        val changedScript = root.resolve("deploy-gate-default-on.pipeline.kts")
-        Files.writeString(changedScript, SCRIPT_DEFAULT_ON)
 
-        val resumed = run(script = changedScript, extra = arrayOf("--resume"))
+        val resumed = run(script = script, extra = arrayOf("--resume"))
 
         assertEquals(
             2,
@@ -334,25 +332,6 @@ class DurableResumeInputsIntegrationTest {
             pipeline {
                 parameters {
                     boolean("deploy", defaultValue = false)
-                }
-                stages {
-                    stage("base") {
-                        echo("base")
-                    }
-                    if (paramValue("deploy") == ParameterValue.Flag(true)) {
-                        stage("deploy") {
-                            echo("deploying")
-                        }
-                    }
-                }
-            }
-        """.trimIndent()
-
-        /** The same script with the default flipped on: what a changed default looks like. */
-        val SCRIPT_DEFAULT_ON: String = """
-            pipeline {
-                parameters {
-                    boolean("deploy", defaultValue = true)
                 }
                 stages {
                     stage("base") {

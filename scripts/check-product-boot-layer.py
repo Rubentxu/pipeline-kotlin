@@ -432,6 +432,11 @@ DECLARED_EXECUTABLES = {
         "script census over scratch result directories and starts nothing of "
         "the product"
     ),
+    "scripts/test_petclinic_example.py": (
+        "the law of the worked-out example reports: it runs the declared "
+        "stage fragments with a substituted build tool over scratch "
+        "directories and starts nothing of the product"
+    ),
     "scripts/test_pipelinek_automation_tools.py": (
         "the regression tests of the offline tooling scripts: they run the "
         "scripts' own functions and start nothing of the product"

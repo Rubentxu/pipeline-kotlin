@@ -40,13 +40,14 @@ pipeline {
                 #!/bin/sh
                 # The counts of a surefire log: the tests, the failures, the errors and the skipped.
                 # The totals line is the one without a time: the line of every class carries one.
+                # A build that failed logs that totals line at error level, so both prefixes count.
                 log="$1"
-                line=${'$'}(grep -E '^\[INFO\] Tests run: [0-9]+, Failures: [0-9]+, Errors: [0-9]+, Skipped: [0-9]+${'$'}' "${'$'}log" | tail -1)
+                line=${'$'}(grep -E '^\[(INFO|ERROR)\] Tests run: [0-9]+, Failures: [0-9]+, Errors: [0-9]+, Skipped: [0-9]+${'$'}' "${'$'}log" | tail -1)
                 if [ -z "${'$'}line" ]; then
                   echo "the log says nothing about the tests" >&2
                   exit 1
                 fi
-                echo "${'$'}line" | sed -E 's/^\[INFO\] Tests run: ([0-9]+), Failures: ([0-9]+), Errors: ([0-9]+), Skipped: ([0-9]+)$/\1 \2 \3 \4/'
+                echo "${'$'}line" | sed -E 's/^\[(INFO|ERROR)\] Tests run: ([0-9]+), Failures: ([0-9]+), Errors: ([0-9]+), Skipped: ([0-9]+)$/\2 \3 \4 \5/'
                 HELPER
                 chmod +x "${'$'}LAB_DIR/summary.sh"
             """.trimIndent())
@@ -87,10 +88,38 @@ pipeline {
                 mkdir -p "${'$'}LAB_DIR/reports/unit"
                 maven_log=${'$'}(mktemp "${'$'}{TMPDIR:-/tmp}/pk-mvn.XXXXXXXX")
                 trap 'rm -f -- "${'$'}maven_log"' EXIT
-                (set -o pipefail; ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="!*IntegrationTests" -DfailIfNoTests=false 2>&1 | tee "${'$'}maven_log")
-                summary=$(sh "${'$'}LAB_DIR/summary.sh" "${'$'}maven_log")
-                set -- ${'$'}summary
-                echo unit-tests=${'$'}1 unit-failures=${'$'}2 unit-errors=${'$'}3 unit-skipped=${'$'}4
+                # Capture the Maven status instead of letting the error exit
+                # kill the stage at this line: the reports of a red attempt
+                # are the evidence of the failure, so whatever XML this
+                # attempt produced is copied below BEFORE the exit code is
+                # propagated. pipefail and both channels stay as they were:
+                # the subshell merges stderr into the log the console reads.
+                maven_status=0
+                (set -o pipefail; ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="!*IntegrationTests" -DfailIfNoTests=false 2>&1 | tee "${'$'}maven_log") || maven_status=${'$'}?
+                summary_status=0
+                summary=$(sh "${'$'}LAB_DIR/summary.sh" "${'$'}maven_log") || summary_status=${'$'}?
+                if [ "${'$'}summary_status" -eq 0 ]; then
+                  set -- ${'$'}summary
+                  echo unit-tests=${'$'}1 unit-failures=${'$'}2 unit-errors=${'$'}3 unit-skipped=${'$'}4
+                fi
+                copy_failed=0
+                for report in "${'$'}LAB_DIR/project"/target/surefire-reports/TEST-*.xml; do
+                  if [ -f "${'$'}report" ]; then
+                    cp "${'$'}report" "${'$'}LAB_DIR/reports/unit/" || copy_failed=1
+                  fi
+                done
+                if [ "${'$'}copy_failed" -ne 0 ]; then
+                  echo "JUnit copy failed" >&2
+                fi
+                if [ "${'$'}maven_status" -ne 0 ]; then
+                  exit "${'$'}maven_status"
+                fi
+                if [ "${'$'}summary_status" -ne 0 ]; then
+                  exit "${'$'}summary_status"
+                fi
+                if [ "${'$'}copy_failed" -ne 0 ]; then
+                  exit 1
+                fi
                 if [ "${'$'}2" != "0" ] || [ "${'$'}3" != "0" ]; then
                   echo "the unit suite failed" >&2
                   exit 1
@@ -99,11 +128,6 @@ pipeline {
                   echo "the unit suite ran no test at all" >&2
                   exit 1
                 fi
-                for report in "${'$'}LAB_DIR/project"/target/surefire-reports/TEST-*.xml; do
-                  if [ -f "${'$'}report" ]; then
-                    cp "${'$'}report" "${'$'}LAB_DIR/reports/unit/"
-                  fi
-                done
             """.trimIndent())
         }
         stage("integration") {
@@ -130,10 +154,34 @@ pipeline {
                 mkdir -p "${'$'}LAB_DIR/reports/integration"
                 maven_log=${'$'}(mktemp "${'$'}{TMPDIR:-/tmp}/pk-mvn.XXXXXXXX")
                 trap 'rm -f -- "${'$'}maven_log"' EXIT
-                (set -o pipefail; ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="PetClinicIntegrationTests,CrashControllerIntegrationTests" -DfailIfNoTests=false 2>&1 | tee "${'$'}maven_log")
-                summary=$(sh "${'$'}LAB_DIR/summary.sh" "${'$'}maven_log")
-                set -- ${'$'}summary
-                echo integration-tests=${'$'}1 integration-failures=${'$'}2 integration-errors=${'$'}3 integration-skipped=${'$'}4
+                # Capture the statuses and copy this attempt's XML before
+                # propagating any exit code, as in the unit suite.
+                maven_status=0
+                (set -o pipefail; ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="PetClinicIntegrationTests,CrashControllerIntegrationTests" -DfailIfNoTests=false 2>&1 | tee "${'$'}maven_log") || maven_status=${'$'}?
+                summary_status=0
+                summary=$(sh "${'$'}LAB_DIR/summary.sh" "${'$'}maven_log") || summary_status=${'$'}?
+                if [ "${'$'}summary_status" -eq 0 ]; then
+                  set -- ${'$'}summary
+                  echo integration-tests=${'$'}1 integration-failures=${'$'}2 integration-errors=${'$'}3 integration-skipped=${'$'}4
+                fi
+                copy_failed=0
+                for report in "${'$'}LAB_DIR/project"/target/surefire-reports/TEST-*.xml; do
+                  if [ -f "${'$'}report" ]; then
+                    cp "${'$'}report" "${'$'}LAB_DIR/reports/integration/" || copy_failed=1
+                  fi
+                done
+                if [ "${'$'}copy_failed" -ne 0 ]; then
+                  echo "JUnit copy failed" >&2
+                fi
+                if [ "${'$'}maven_status" -ne 0 ]; then
+                  exit "${'$'}maven_status"
+                fi
+                if [ "${'$'}summary_status" -ne 0 ]; then
+                  exit "${'$'}summary_status"
+                fi
+                if [ "${'$'}copy_failed" -ne 0 ]; then
+                  exit 1
+                fi
                 if [ "${'$'}2" != "0" ] || [ "${'$'}3" != "0" ]; then
                   echo "the integration suite failed" >&2
                   exit 1
@@ -142,11 +190,6 @@ pipeline {
                   echo "the integration suite ran no test at all" >&2
                   exit 1
                 fi
-                for report in "${'$'}LAB_DIR/project"/target/surefire-reports/TEST-*.xml; do
-                  if [ -f "${'$'}report" ]; then
-                    cp "${'$'}report" "${'$'}LAB_DIR/reports/integration/"
-                  fi
-                done
             """.trimIndent())
         }
         stage("containers") {
@@ -174,10 +217,37 @@ pipeline {
                 mkdir -p "${'$'}LAB_DIR/reports/containers"
                 maven_log=${'$'}(mktemp "${'$'}{TMPDIR:-/tmp}/pk-mvn.XXXXXXXX")
                 trap 'rm -f -- "${'$'}maven_log"' EXIT
-                (set -o pipefail; ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="MySqlIntegrationTests" -DfailIfNoTests=false 2>&1 | tee "${'$'}maven_log")
-                summary=$(sh "${'$'}LAB_DIR/summary.sh" "${'$'}maven_log")
-                set -- ${'$'}summary
-                echo containers-tests=${'$'}1 containers-failures=${'$'}2 containers-errors=${'$'}3 containers-skipped=${'$'}4
+                # Capture the statuses and copy this attempt's XML before
+                # propagating any exit code or verdict, as in the unit
+                # suite. An attempt that produced no XML — this suite
+                # without a container engine — copies nothing here and is
+                # told apart below from a copy that could not be made.
+                maven_status=0
+                (set -o pipefail; ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="MySqlIntegrationTests" -DfailIfNoTests=false 2>&1 | tee "${'$'}maven_log") || maven_status=${'$'}?
+                summary_status=0
+                summary=$(sh "${'$'}LAB_DIR/summary.sh" "${'$'}maven_log") || summary_status=${'$'}?
+                if [ "${'$'}summary_status" -eq 0 ]; then
+                  set -- ${'$'}summary
+                  echo containers-tests=${'$'}1 containers-failures=${'$'}2 containers-errors=${'$'}3 containers-skipped=${'$'}4
+                fi
+                copy_failed=0
+                for report in "${'$'}LAB_DIR/project"/target/surefire-reports/TEST-*.xml; do
+                  if [ -f "${'$'}report" ]; then
+                    cp "${'$'}report" "${'$'}LAB_DIR/reports/containers/" || copy_failed=1
+                  fi
+                done
+                if [ "${'$'}copy_failed" -ne 0 ]; then
+                  echo "JUnit copy failed" >&2
+                fi
+                if [ "${'$'}maven_status" -ne 0 ]; then
+                  exit "${'$'}maven_status"
+                fi
+                if [ "${'$'}summary_status" -ne 0 ]; then
+                  exit "${'$'}summary_status"
+                fi
+                if [ "${'$'}copy_failed" -ne 0 ]; then
+                  exit 1
+                fi
                 if [ "${'$'}2" != "0" ] || [ "${'$'}3" != "0" ]; then
                   echo "the suite of the containers failed" >&2
                   exit 1
@@ -192,11 +262,6 @@ pipeline {
                 else
                   echo containers-suite=RAN containers-reason=none
                 fi
-                for report in "${'$'}LAB_DIR/project"/target/surefire-reports/TEST-*.xml; do
-                  if [ -f "${'$'}report" ]; then
-                    cp "${'$'}report" "${'$'}LAB_DIR/reports/containers/"
-                  fi
-                done
             """.trimIndent())
         }
         stage("package") {

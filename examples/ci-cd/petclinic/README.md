@@ -147,7 +147,11 @@ criterio de aceptación de la tarea que lo lleva (PKH-793) y su limpieza dependi
 
 1. La consola del build dice la etapa y la suite: `unit-failures=2` manda a los informes de
    `artifacts/surefire-reports/unit/`, que el build archiva y la página del build sirve para
-   descargar.
+   descargar. Los XML que el intento produjo se copian a `reports/<suite>` antes de que la
+   etapa propague su código de salida, así que un intento en rojo deja su evidencia abierta
+   aunque el intérprete salga al primer error. Si un XML presente no se pudo copiar, la etapa
+   lo dice por stderr con `JUnit copy failed`: eso es una incidencia de copia, distinta de un
+   intento que no produjo ningún XML.
 2. El registro de la etapa termina con las últimas 40 líneas del log de Maven: el fallo está ahí,
    con su stack.
 3. Si la etapa que falló es `containers` y el motivo es `no-container-engine`, no es un fallo: es
@@ -284,7 +288,11 @@ criterion of the task that carries it asks for (PKH-793) and its dependent clean
 
 1. The build's console names the stage and the suite: `unit-failures=2` points at the reports of
    `artifacts/surefire-reports/unit/`, which the build archives and the build page serves for
-   download.
+   download. The XML the attempt produced is copied to `reports/<suite>` before the stage
+   propagates its exit code, so a red attempt leaves its evidence openable even though the
+   interpreter exits on the first error. A present XML that could not be copied is reported on
+   stderr as `JUnit copy failed`: a copy incidence, told apart from an attempt that produced
+   no XML at all.
 2. The failing stage's log ends with the last 40 lines of the Maven log: the failure is there,
    with its stack.
 3. If the stage that failed is `containers` and the reason is `no-container-engine`, that is not a

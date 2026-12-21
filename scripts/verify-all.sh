@@ -830,6 +830,15 @@ if want_stage 1; then
     # report whose name holds a space or a character outside ASCII.
     stage1_guards+=("the census of the JUnit reports|scripts/test_read_junit_reports.py|junit-census.out|stage 1: the JUnit census law")
 
+    # --- A failing suite of the worked-out example keeps its reports ---------
+    # Each test stage runs under an interpreter that exits on the first error,
+    # so the stage captures the build status, copies whatever reports the
+    # attempt produced, and only then propagates the failure. The law runs
+    # the declared fragments with a substituted build tool and holds the
+    # shapes apart: a failure with a report, a failure with none, a copy that
+    # cannot be made, and a suite the machine cannot run at all.
+    stage1_guards+=("a failing suite of the worked-out example keeps its reports|scripts/test_petclinic_example.py|petclinic-example.out|stage 1: the worked-out example reports law")
+
     # The checks run together, and every one of them is waited for before any
     # verdict is read, so a run that stops leaves no check running behind it.
     stage1_guard_titles=()

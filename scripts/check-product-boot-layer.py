@@ -412,6 +412,15 @@ DECLARED_EXECUTABLES = {
         "script at a loopback stub, publishes nothing and starts nothing of "
         "the product"
     ),
+    "scripts/test_central_publish.py": (
+        "the contract test of the Central Portal upload script: it points "
+        "the script at a loopback fake Portal and repository, publishes "
+        "nothing real and starts nothing of the product"
+    ),
+    "scripts/test_check_sdk_bundle.py": (
+        "the regression tests of the SDK bundle checker: they run its own "
+        "functions over fixture bundles and start nothing of the product"
+    ),
     "scripts/test_pipelinek_resume_state.py": (
         "the regression tests of the resume-state script: they run its own "
         "functions and start nothing of the product"

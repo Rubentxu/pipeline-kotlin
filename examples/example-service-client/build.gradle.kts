@@ -1,6 +1,7 @@
 // `java` resolves to JavaPluginExtension inside a Kotlin DSL script, so these
 // imports are what make the unqualified names below mean the JDK's own.
 import java.io.File
+import java.net.URL
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.zip.ZipFile
@@ -406,7 +407,7 @@ val verifyResolvedIdentity by tasks.registering {
                     val declaredUrl = "${repository.trimEnd('/')}/${id.group.replace('.', '/')}" +
                         "/${id.name}/${id.version}/${id.name}-${id.version}.jar.sha256"
                     val declaredDigest = try {
-                        java.net.URL(declaredUrl).readText().trim().split(Regex("\\s+")).firstOrNull()
+                        URL(declaredUrl).readText().trim().split(Regex("\\s+")).firstOrNull()
                     } catch (e: Exception) {
                         null
                     }

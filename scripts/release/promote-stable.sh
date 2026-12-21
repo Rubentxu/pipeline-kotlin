@@ -582,6 +582,13 @@ VERDICT_FILE="$SCRATCH_DIR/verdict"
     printf 'carrying the RC assets and the RC digest authority:\n'
     printf '  publish-github-release.sh --tag %s --title <title> --notes-file <file> \\\n' "$STABLE_TAG"
     printf '      --asset <rc asset>... --expect-sums <rc SHA256SUMS>\n'
+    printf 'then CLOSE the promotion with scripts/release/close-promotion.sh: the\n'
+    printf 'promotion is not DONE on the GitHub release alone. DONE also demands\n'
+    printf 'that Central holds the publication verified for this candidate under\n'
+    printf 'its resumable receipt, and that a cold consumer — nothing of this\n'
+    printf 'candidate cached anywhere — resolved this version from Central and\n'
+    printf 'compiled against it. The GitHub Packages mirror keeps its own\n'
+    printf 'verdict in that document and decides neither way.\n'
 } > "$VERDICT_FILE"
 
 

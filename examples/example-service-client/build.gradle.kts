@@ -334,6 +334,15 @@ val verifyResolvedIdentity by tasks.registering {
     description = "Checks that the bytes the consumer resolved are the ones the repository declares."
     val classpath = configurations.named("runtimeClasspath")
     val repository = sdkRepo
+    // The repository under test can be a directory (the isolated-consumer
+    // gate, against the local publication) or a URL (the cold consumer, against
+    // the remote repository the promotion published to). The law is the same
+    // in both shapes — the resolved bytes must be the ones the repository
+    // declares — but a remote repository declares its digests in sidecars it
+    // SERVES, and a digest read from a local copy of the repository would
+    // measure the copy instead of the remote. The branch is on the shape of
+    // the address this build was asked to resolve from, never on the result.
+    val remoteRepository = repository.startsWith("http://") || repository.startsWith("https://")
     val productGroups = setOf("dev.rubentxu.pipelinek", "dev.rubentxu.pipeline.v2")
     val groupPaths = listOf("dev/rubentxu/pipelinek", "dev/rubentxu/pipeline/v2")
     val client = clientArtifactName
@@ -386,25 +395,46 @@ val verifyResolvedIdentity by tasks.registering {
             .filter { it.file.name.endsWith(".jar") }
             .forEach { artifact ->
                 val id = artifact.moduleVersion.id
-                val directory = File(root, "${id.group.replace('.', '/')}/${id.name}/${id.version}")
-                val published = File(directory, "${id.name}-${id.version}.jar")
-                val declared = File(directory, "${id.name}-${id.version}.jar.sha256")
-                if (!published.isFile) {
-                    mismatches.add("${id.name}: the repository carries no artifact of it")
-                    return@forEach
-                }
-                if (!declared.isFile) {
-                    mismatches.add("${id.name}: the repository declares no digest of it")
-                    return@forEach
-                }
-                val declaredDigest = declared.readText().trim()
-                val publishedDigest = sha256Of(published)
                 val resolvedDigest = sha256Of(artifact.file)
-                if (declaredDigest != publishedDigest) {
-                    mismatches.add("${id.name}: the digest the repository declares is not the digest of its own bytes")
-                }
-                if (resolvedDigest != publishedDigest) {
-                    mismatches.add("${id.name}: the consumer resolved bytes the repository does not declare")
+                if (remoteRepository) {
+                    // The remote repository declares the digest in the .sha256
+                    // sidecar it serves beside the artifact. It is read from
+                    // the repository itself, token by token as a checksum file
+                    // is written, and a repository that declares no digest —
+                    // or cannot be asked — declares nothing the resolved bytes
+                    // could be concordant with.
+                    val declaredUrl = "${repository.trimEnd('/')}/${id.group.replace('.', '/')}" +
+                        "/${id.name}/${id.version}/${id.name}-${id.version}.jar.sha256"
+                    val declaredDigest = try {
+                        java.net.URL(declaredUrl).readText().trim().split(Regex("\\s+")).firstOrNull()
+                    } catch (e: Exception) {
+                        null
+                    }
+                    if (declaredDigest == null) {
+                        mismatches.add("${id.name}: the repository declares no digest of it")
+                    } else if (resolvedDigest != declaredDigest) {
+                        mismatches.add("${id.name}: the consumer resolved bytes the repository does not declare")
+                    }
+                } else {
+                    val directory = File(root, "${id.group.replace('.', '/')}/${id.name}/${id.version}")
+                    val published = File(directory, "${id.name}-${id.version}.jar")
+                    val declared = File(directory, "${id.name}-${id.version}.jar.sha256")
+                    if (!published.isFile) {
+                        mismatches.add("${id.name}: the repository carries no artifact of it")
+                        return@forEach
+                    }
+                    if (!declared.isFile) {
+                        mismatches.add("${id.name}: the repository declares no digest of it")
+                        return@forEach
+                    }
+                    val declaredDigest = declared.readText().trim()
+                    val publishedDigest = sha256Of(published)
+                    if (declaredDigest != publishedDigest) {
+                        mismatches.add("${id.name}: the digest the repository declares is not the digest of its own bytes")
+                    }
+                    if (resolvedDigest != publishedDigest) {
+                        mismatches.add("${id.name}: the consumer resolved bytes the repository does not declare")
+                    }
                 }
                 matched.add("${id.name}-${id.version}.jar")
                 if (id.name == client) {

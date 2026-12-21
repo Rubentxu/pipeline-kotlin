@@ -164,6 +164,51 @@ class OptionProviderStartupIntegrationTest {
     }
 
     @Test
+    fun `a durable resume does not reevaluate a catalog that changed since the run started`() {
+        val script = writeDynamicScript(CONTROLLED_PROVIDER)
+        val params = listOf("--param", "repo=acme/app", "--param", "branch=main")
+
+        val first = runCli(durableArguments(script, params), MODE_OFFER)
+        assertEquals(0, first.exit, "the first durable run did not finish well: ${first.output}")
+
+        val resumed = runCli(durableArguments(script, params, "--resume"), MODE_WITHDRAWN)
+        assertEquals(
+            0,
+            resumed.exit,
+            "the resume reevaluated a mutable catalog: ${resumed.output}",
+        )
+    }
+
+    @Test
+    fun `locally invalid CLI inputs reach no provider question`() {
+        val script = writeDynamicScript(CONTROLLED_PROVIDER)
+        val unknownWord = RunInputsRefusal.TheParameterIsUnknown("undeclared").reason
+
+        Files.deleteIfExists(root.resolve("questions.count"))
+        val invalid = runCli(
+            volatileArguments(
+                script,
+                listOf(
+                    "--param", "repo=acme/app",
+                    "--param", "branch=main",
+                    "--param", "undeclared=x",
+                ),
+            ),
+            MODE_OFFER,
+        )
+        assertEquals(2, invalid.exit, "the CLI accepted an unknown parameter: ${invalid.output}")
+        assertTrue(
+            invalid.output.contains(unknownWord),
+            "the CLI refusal did not name the local rule: ${invalid.output}",
+        )
+        assertEquals(0, linesOf(root.resolve("questions.count")))
+    }
+
+    /** How many provider questions a child counted in [file]; no file reads as none. */
+    private fun linesOf(file: Path): Int =
+        if (Files.exists(file)) Files.readAllLines(file).size else 0
+
+    @Test
     fun `the interactive session asks an authorized parameter once and accepts its answer`() {
         ControlledOptionProvider.modeOverride = MODE_OFFER
         val declaration = dynamicDeclaration(CONTROLLED_PROVIDER)
@@ -281,9 +326,10 @@ class OptionProviderStartupIntegrationTest {
      * the controlled provider in [mode], and returns its exit code and what it printed.
      */
     private fun runCli(arguments: List<String>, mode: String): Finished {
-        val argv = listOf(
+        val fullArgv = listOf(
             Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             "-D${ControlledOptionProvider.MODE_PROPERTY}=$mode",
+            "-D${ControlledOptionProvider.COUNT_FILE_PROPERTY}=${root.resolve("questions.count")}",
             "-cp",
             System.getProperty("java.class.path"),
             MAIN_CLASS,
@@ -291,7 +337,7 @@ class OptionProviderStartupIntegrationTest {
         val invocation = "cli-${++invocations}"
         val captured = CapturedOutput()
         val request = TaskExecutionRequest(
-            task = TaskSpec.ExecTask(argv),
+            task = TaskSpec.ExecTask(fullArgv),
             runId = RunId(invocation),
             opId = invocation,
             timeoutMs = CLI_DEADLINE_SECONDS * 1000L,

@@ -175,14 +175,76 @@ class RunInputs private constructor(
             raw: Map<String, String>,
             options: ResolvedOptions,
         ): RunInputsOutcome {
-            declarationRefusal(declaration)?.let { return RunInputsOutcome.Refused(it) }
+            val effective = when (val checked = localChecked(declaration, raw)) {
+                is LocalChecked.Refused -> return RunInputsOutcome.Refused(checked.refusal)
+                is LocalChecked.Checked -> checked.effective
+            }
+
+            OptionParameters.refusal(declaration, effective, options)?.let {
+                return RunInputsOutcome.Refused(it)
+            }
+
+            return RunInputsOutcome.Accepted(RunInputs(declaration.toList(), effective))
+        }
+
+        /**
+         * The refusal of the LOCAL rules [declaration] and [raw] break, or null when they
+         * break none.
+         *
+         * The local rules are every rule [of] applies except the membership of a value in
+         * the options a provider offers: whether the declaration can be checked against,
+         * whether every delivered name is legal and declared, whether a delivered value
+         * belongs to a parameter that is inactive in this run, whether what the declaration
+         * requires was delivered, and whether every effective value fits its type and
+         * satisfies its constraints. A value of a parameter that takes its texts from a
+         * provider fits its type by construction, so this answer says nothing about whether
+         * the provider still offers it: that membership is decided only against the options
+         * in effect, and only once the local rules hold.
+         *
+         * ## Why it can be asked on its own
+         *
+         * Because a caller that is about to ask a provider has to name a local refusal
+         * BEFORE it touches the network: a type error, an unknown name or an invalid
+         * dependency can be resolved without calling the catalog, and asking first would
+         * spend an external question on a run that its own values already refuse. The
+         * same answer serves a run that is resumed: the values it was started with were
+         * admitted against the options of that moment, and reevaluating a catalog that
+         * may since have changed would let a mutable set refuse a run that already
+         * exists. The refusal names the parameter and the rule and never carries the
+         * delivered value, so a sensitive value is not published by asking locally first.
+         *
+         * The checks are pure, they run in the order [of] documents, and they have no
+         * effect: asking twice answers twice the same.
+         */
+        fun localRefusal(
+            declaration: List<ParameterSpec>,
+            raw: Map<String, String>,
+        ): RunInputsRefusal? = when (val checked = localChecked(declaration, raw)) {
+            is LocalChecked.Refused -> checked.refusal
+            is LocalChecked.Checked -> null
+        }
+
+        /**
+         * The LOCAL checks of [of], once: the refusal they give, or the effective values
+         * that survived them.
+         *
+         * The options are not consulted here. Whether the surviving values belong to the
+         * options in effect is the last check of [of] and the only one that needs a
+         * provider, so a caller can ask [localRefusal] first and ask a provider only for
+         * values this answer let through.
+         */
+        private fun localChecked(
+            declaration: List<ParameterSpec>,
+            raw: Map<String, String>,
+        ): LocalChecked {
+            declarationRefusal(declaration)?.let { return LocalChecked.Refused(it) }
 
             for (name in raw.keys) {
                 if (!NAME_PATTERN.matches(name)) {
-                    return RunInputsOutcome.Refused(RunInputsRefusal.TheNameIsNotLegal(name))
+                    return LocalChecked.Refused(RunInputsRefusal.TheNameIsNotLegal(name))
                 }
                 if (ClientInputRules.isReserved(name)) {
-                    return RunInputsOutcome.Refused(RunInputsRefusal.TheNameIsReserved(name))
+                    return LocalChecked.Refused(RunInputsRefusal.TheNameIsReserved(name))
                 }
             }
 
@@ -193,7 +255,7 @@ class RunInputs private constructor(
 
             for (name in raw.keys) {
                 if (!declared.containsKey(name)) {
-                    return RunInputsOutcome.Refused(RunInputsRefusal.TheParameterIsUnknown(name))
+                    return LocalChecked.Refused(RunInputsRefusal.TheParameterIsUnknown(name))
                 }
             }
 
@@ -206,14 +268,18 @@ class RunInputs private constructor(
             for (spec in declaration) {
                 if (!raw.containsKey(spec.name)) continue
                 if (resolution.stateOf(spec.name) == ParameterState.Inactive) {
-                    return RunInputsOutcome.Refused(RunInputsRefusal.TheParameterIsInactive(spec.name))
+                    return LocalChecked.Refused(
+                        RunInputsRefusal.TheParameterIsInactive(spec.name),
+                    )
                 }
             }
 
             for (spec in declaration) {
                 if (spec.name !in resolution.required) continue
                 if (!raw.containsKey(spec.name)) {
-                    return RunInputsOutcome.Refused(RunInputsRefusal.TheParameterIsMissing(spec.name))
+                    return LocalChecked.Refused(
+                        RunInputsRefusal.TheParameterIsMissing(spec.name),
+                    )
                 }
             }
 
@@ -221,13 +287,13 @@ class RunInputs private constructor(
             for (spec in declaration) {
                 val value = resolution.values[spec.name] ?: continue
                 effective[spec.name] = value
-                if (!valueFits(spec, value)) {
-                    return RunInputsOutcome.Refused(
+                if (!TypedReads.valueFits(spec, value)) {
+                    return LocalChecked.Refused(
                         RunInputsRefusal.TheValueHasTheWrongType(spec.name, spec.type),
                     )
                 }
                 ParameterConstraintCheck.violation(spec, value)?.let { violation ->
-                    return RunInputsOutcome.Refused(
+                    return LocalChecked.Refused(
                         RunInputsRefusal.TheValueBreaksAConstraint(
                             spec.name,
                             violation.constraint,
@@ -237,11 +303,17 @@ class RunInputs private constructor(
                 }
             }
 
-            OptionParameters.refusal(declaration, effective, options)?.let {
-                return RunInputsOutcome.Refused(it)
-            }
+            return LocalChecked.Checked(effective)
+        }
 
-            return RunInputsOutcome.Accepted(RunInputs(declaration.toList(), effective))
+        /** The answer of the local checks: a refusal, or the effective values that held. */
+        private sealed interface LocalChecked {
+
+            /** A local rule broke, and [refusal] names it. */
+            data class Refused(val refusal: RunInputsRefusal) : LocalChecked
+
+            /** No local rule broke, and [effective] carries the values of the run. */
+            data class Checked(val effective: Map<String, String>) : LocalChecked
         }
 
         /**
@@ -281,53 +353,14 @@ class RunInputs private constructor(
                 is ParameterState.Inactive -> ParameterValue.Inactive
                 is ParameterState.Absent -> ParameterValue.Absent
                 is ParameterState.Value -> {
-                    if (delivered.containsKey(name)) return typed(spec, state.text)
-                    if (!defaultFits(spec, spec.defaultValue)) throw defaultDoesNotFit(spec)
-                    typed(spec, state.text)
+                    if (delivered.containsKey(name)) return TypedReads.typed(spec, state.text)
+                    if (!defaultFits(spec, spec.defaultValue)) {
+                        throw TypedReads.defaultDoesNotFit(spec)
+                    }
+                    TypedReads.typed(spec, state.text)
                 }
             }
         }
-
-        /**
-         * The typed value of the text [text] under [spec], or the refusal that it does not fit.
-         *
-         * The fit is decided by [valueFits], the same rule [of] applies to the effective values
-         * of a run, so a read cannot accept a value the admission of the run would refuse.
-         */
-        private fun typed(spec: ParameterSpec, text: String): ParameterValue = when (spec.type) {
-            TYPE_STRING -> ParameterValue.Text(text)
-            TYPE_BOOLEAN -> {
-                if (!valueFits(spec, text)) throw valueDoesNotFit(spec)
-                ParameterValue.Flag(text == "true")
-            }
-
-            TYPE_CHOICE -> {
-                if (!valueFits(spec, text)) throw valueDoesNotFit(spec)
-                ParameterValue.Choice(text)
-            }
-
-            TYPE_DYNAMIC -> {
-                if (!valueFits(spec, text)) throw valueDoesNotFit(spec)
-                ParameterValue.Choice(text)
-            }
-
-            else -> throw IllegalArgumentException(
-                "the parameter '${spec.name}' declares the type '${spec.type}', which this " +
-                    "product does not know",
-            )
-        }
-
-        /** The refusal of an effective value that does not fit the declaration of [spec]. */
-        private fun valueDoesNotFit(spec: ParameterSpec): IllegalArgumentException =
-            IllegalArgumentException(
-                "the value of the parameter '${spec.name}' does not fit the type '${spec.type}'",
-            )
-
-        /** The refusal of a default that does not fit the declaration of [spec]. */
-        private fun defaultDoesNotFit(spec: ParameterSpec): IllegalArgumentException =
-            IllegalArgumentException(
-                "the default of the parameter '${spec.name}' does not fit the type '${spec.type}'",
-            )
 
         /**
          * The refusal of a declaration this product cannot check against, or nothing.
@@ -473,25 +506,6 @@ class RunInputs private constructor(
         }
 
         /**
-         * Whether [value] fits the type of [spec].
-         *
-         * A text fits a text. A text fits a boolean when it is `true` or `false`, and the
-         * spelling is EXACT: a value that said `True` would be a text the caller can read but
-         * the type cannot hold, and the run would have to guess which one the caller meant.
-         * A text fits a closed set when it is one of the texts of the set. A text fits a
-         * parameter whose set is decided by a provider, and whether it is one of the offered
-         * texts is checked against the options in effect.
-         */
-        private fun valueFits(spec: ParameterSpec, value: String): Boolean =
-            when (spec.type) {
-                TYPE_STRING -> true
-                TYPE_BOOLEAN -> value == "true" || value == "false"
-                TYPE_CHOICE -> value in spec.choices
-                TYPE_DYNAMIC -> true
-                else -> false
-            }
-
-        /**
          * Whether [default] fits the type of [spec].
          *
          * The default is TYPED, and the type of the declaration is what says which state fits:
@@ -623,6 +637,62 @@ class RunInputs private constructor(
             }
         }
     }
+}
+
+/**
+ * The typed reads of a parameter value while the plan is built.
+ *
+ * A read cannot accept a value the admission of a run would refuse, so the fit is
+ * decided by the same [TypedReads.valueFits] rule the local checks apply, and a text
+ * that does not fit is refused without repeating the delivered text.
+ */
+private object TypedReads {
+
+    /** The typed value of the text [text] under [spec], or the refusal that it does not fit. */
+    fun typed(spec: ParameterSpec, text: String): ParameterValue = when (spec.type) {
+        RunInputs.TYPE_STRING -> ParameterValue.Text(text)
+        RunInputs.TYPE_BOOLEAN -> {
+            if (!valueFits(spec, text)) throw valueDoesNotFit(spec)
+            ParameterValue.Flag(text == "true")
+        }
+
+        RunInputs.TYPE_CHOICE -> {
+            if (!valueFits(spec, text)) throw valueDoesNotFit(spec)
+            ParameterValue.Choice(text)
+        }
+
+        RunInputs.TYPE_DYNAMIC -> {
+            if (!valueFits(spec, text)) throw valueDoesNotFit(spec)
+            ParameterValue.Choice(text)
+        }
+
+        else -> throw IllegalArgumentException(
+            "the parameter '${spec.name}' declares the type '${spec.type}', which this " +
+                "product does not know",
+        )
+    }
+
+    /** Whether [value] fits the type of [spec]. */
+    fun valueFits(spec: ParameterSpec, value: String): Boolean =
+        when (spec.type) {
+            RunInputs.TYPE_STRING -> true
+            RunInputs.TYPE_BOOLEAN -> value == "true" || value == "false"
+            RunInputs.TYPE_CHOICE -> value in spec.choices
+            RunInputs.TYPE_DYNAMIC -> true
+            else -> false
+        }
+
+    /** The refusal of an effective value that does not fit the declaration of [spec]. */
+    fun valueDoesNotFit(spec: ParameterSpec): IllegalArgumentException =
+        IllegalArgumentException(
+            "the value of the parameter '${spec.name}' does not fit the type '${spec.type}'",
+        )
+
+    /** The refusal of a default that does not fit the declaration of [spec]. */
+    fun defaultDoesNotFit(spec: ParameterSpec): IllegalArgumentException =
+        IllegalArgumentException(
+            "the default of the parameter '${spec.name}' does not fit the type '${spec.type}'",
+        )
 }
 
 /**

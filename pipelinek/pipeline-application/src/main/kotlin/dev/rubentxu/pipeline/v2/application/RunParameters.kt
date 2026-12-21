@@ -124,19 +124,23 @@ internal object RunParameters {
      * The options in effect for the parameters of [declaration] that take them from a
      * provider.
      *
-     * The resolution asks the providers the [registry] authorizes, and it asks them with the
-     * EFFECTIVE values of the run — the value a caller delivered or the one the declaration
-     * carries by default — because that is the value the question is about. A provider that
-     * is not authorized, a provider that refused and an answer that breaks a limit are
-     * refused by name, and the refusal is printed here, where the refusal of the parameters
-     * of a run is printed.
+     * The LOCAL rules are judged first, and a refusal of them is named here before any
+     * provider is asked: a value of the wrong type, a name nobody declared, an invalid
+     * dependency, a delivered inactive parameter or a missing obligation are refusals the
+     * run's own values already decide, and asking a provider about them would spend an
+     * external question on a run that is already refused. Only values the local rules let
+     * through are asked about, with the EFFECTIVE values of the run — the value a caller
+     * delivered or the one the declaration carries by default — because that is the value
+     * the question is about. A provider that is not authorized, a provider that refused
+     * and an answer that breaks a limit are refused by name, and the refusal is printed
+     * here, where the refusal of the parameters of a run is printed.
      */
     private fun resolveOptions(
         declaration: List<ParameterSpec>,
         delivered: Map<String, String>,
         registry: OptionProviderRegistry,
     ): ResolvedOptions {
-        RunInputs.declarationRefusal(declaration)?.let { refusal ->
+        RunInputs.localRefusal(declaration, delivered)?.let { refusal ->
             ParameterRefusal.againstDeclaration(refusal)
         }
         val effective = OptionParameters.effectiveValues(declaration, delivered)
@@ -188,13 +192,40 @@ internal object RunParameters {
     ): RunParameterValues {
         val inputs = compiledPipeline?.let { of(delivered, it.parameters) }
             ?: return RunParameterValues.EMPTY
-        val values = RunParameterValues.of(inputs.values)
+        return exported(RunParameterValues.of(inputs.values))
+    }
+
+    /**
+     * The effective values of a run that is RESUMED, from the values it was started with.
+     *
+     * The recorded values were admitted when the run started, against the options in
+     * effect at that moment, and the plan of the run was built from them. A resume is
+     * therefore checked against the LOCAL rules only — declaration, names, activation,
+     * obligation, types and constraints — and no provider is asked: reevaluating a
+     * mutable catalog could refuse a run that already exists and has already executed,
+     * because an option it carries was withdrawn since it started. A fresh run decides
+     * its membership in the catalog at admission ([of]); a resumed run keeps the
+     * admission it was started with.
+     */
+    fun effectiveRecorded(
+        delivered: Map<String, String>,
+        compiledPipeline: CompiledPipeline?,
+    ): RunParameterValues {
+        val declaration = compiledPipeline?.parameters ?: return RunParameterValues.EMPTY
+        RunInputs.localRefusal(declaration, delivered)?.let { refusal ->
+            ParameterRefusal.againstDeclaration(refusal)
+        }
+        val values = RunParameterValues.of(OptionParameters.effectiveValues(declaration, delivered))
+        return exported(values)
+    }
+
+    /** The [values] once the export to the environment of the run has accepted them. */
+    private fun exported(values: RunParameterValues): RunParameterValues =
         when (val exported = ParameterEnvironment.export(values)) {
-            is ParameterEnvironmentOutcome.Accepted -> return values
+            is ParameterEnvironmentOutcome.Accepted -> values
             is ParameterEnvironmentOutcome.Refused ->
                 // The operator is told the refusal HERE, before the unwinding: the branch that
                 // owns the run turns a CommandRefused into an exit code and prints nothing.
                 ParameterRefusal.againstEnvironment(exported)
         }
-    }
 }

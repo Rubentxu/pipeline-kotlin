@@ -977,6 +977,14 @@ internal class ServiceRunSupervisor(
         contract: List<dev.rubentxu.pipeline.v2.domain.ParameterSpec>,
     ): RunInputsOutcome {
         if (values.isEmpty() && contract.isEmpty()) return RunInputsOutcome.Accepted(RunInputs.EMPTY)
+        // The LOCAL rules are judged first, with the same preparation the command line
+        // applies: a wrong type, an unknown name, an invalid dependency, a delivered
+        // inactive parameter or a missing obligation is refused by name here, before any
+        // provider is asked. The refusal travels in the outcome's own vocabulary, and no
+        // delivered value is echoed in it.
+        RunInputs.localRefusal(contract, values)?.let { refusal ->
+            return RunInputsOutcome.Refused(refusal)
+        }
         // The options are resolved against the ONE registry the composition authorizes —
         // the same set the child resolves against when it checks the run against the
         // script's own declaration — so the service cannot admit a value the child would

@@ -1,12 +1,17 @@
 package dev.rubentxu.pipeline.v2.application
 
 import dev.rubentxu.pipeline.v2.service.ServiceRefusal
+import dev.rubentxu.pipeline.v2.domain.OptionDependency
+import dev.rubentxu.pipeline.v2.domain.ParameterOptionSource
+import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.domain.durable.DurableTaskRuntime
 import dev.rubentxu.pipeline.v2.domain.durable.ExecutionOutputSink
 import dev.rubentxu.pipeline.v2.domain.durable.OutputChunk
 import dev.rubentxu.pipeline.v2.domain.durable.TaskExecutionRequest
 import dev.rubentxu.pipeline.v2.domain.durable.TaskExecutionResult
 import dev.rubentxu.pipeline.v2.domain.durable.TaskSpec
+import dev.rubentxu.pipeline.v2.dsl.RunInputs
+import dev.rubentxu.pipeline.v2.dsl.RunInputsRefusal
 import kotlinx.coroutines.delay
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -119,6 +124,42 @@ class ServiceRunSupervisorTest {
             "a name that names nothing is refused by name",
         )
         assertEquals(0, port.requests.size, "no child was launched for a name that does not resolve")
+    }
+
+    @Test
+    fun `a locally invalid parameter is refused by its local rule and no child is launched`(
+        @TempDir root: Path,
+    ) {
+        val port = FakePort { request, sink -> sink.append(receiptOf(request)) }
+        val supervisor = supervisor(root, port)
+
+        val outcome = supervisor.start(
+            request(
+                "build.kts",
+                parameters = mapOf("repo" to "acme/app", "flag" to "yes", "branch" to "main"),
+                contract = listOf(
+                    ParameterSpec(name = "repo", type = RunInputs.TYPE_STRING),
+                    ParameterSpec(name = "flag", type = RunInputs.TYPE_BOOLEAN),
+                    ParameterSpec(
+                        name = "branch",
+                        type = RunInputs.TYPE_DYNAMIC,
+                        options = ParameterOptionSource(
+                            providerId = "git-repository",
+                            dependencies = listOf(OptionDependency("repo", RunInputs.TYPE_STRING)),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val refused = assertInstanceOf(ServiceStartOutcome.Refused::class.java, outcome)
+        val expected = RunInputsRefusal.TheValueHasTheWrongType("flag", RunInputs.TYPE_BOOLEAN)
+        assertEquals(
+            ServiceRefusal.ParametersRefused(expected.reason, expected.detail),
+            refused.refusal,
+            "the service did not name the local rule before asking any provider",
+        )
+        assertEquals(0, port.requests.size, "no child was launched for a locally refused start")
     }
 
     @Test
@@ -686,12 +727,16 @@ class ServiceRunSupervisorTest {
         key: String? = null,
         digest: String = DIGEST,
         credentialProvider: String? = null,
+        parameters: Map<String, String> = emptyMap(),
+        contract: List<ParameterSpec> = emptyList(),
     ): ServiceStartRequest = ServiceStartRequest(
         script = script,
         workspace = null,
         idempotencyKey = key,
         credentialDigest = digest,
         credentialProvider = credentialProvider,
+        parameters = parameters,
+        parameterContract = contract,
     )
 
     /**

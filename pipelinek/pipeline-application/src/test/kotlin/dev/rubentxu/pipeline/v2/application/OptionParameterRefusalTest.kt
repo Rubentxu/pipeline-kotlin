@@ -62,11 +62,35 @@ class OptionParameterRefusalTest {
         override val providerId: String,
         private val texts: List<String>,
     ) : OptionProvider {
+
+        /** How many times this provider was asked. */
+        val questions = java.util.concurrent.atomic.AtomicInteger(0)
+
         override fun options(
             parameter: String,
             dependencies: List<OptionDependencyValue>,
-        ): OptionAnswer = OptionAnswer.Offered(texts)
+        ): OptionAnswer {
+            questions.incrementAndGet()
+            return OptionAnswer.Offered(texts)
+        }
     }
+
+    /** The declaration whose `branch` depends on `repo` and on the boolean `flag`. */
+    private val declarationWithDependency: List<ParameterSpec> = listOf(
+        ParameterSpec(name = "repo", type = RunInputs.TYPE_STRING),
+        ParameterSpec(name = "flag", type = RunInputs.TYPE_BOOLEAN),
+        ParameterSpec(
+            name = "branch",
+            type = RunInputs.TYPE_DYNAMIC,
+            options = ParameterOptionSource(
+                providerId = "git-repository",
+                dependencies = listOf(
+                    OptionDependency("repo", RunInputs.TYPE_STRING),
+                    OptionDependency("flag", RunInputs.TYPE_BOOLEAN),
+                ),
+            ),
+        ),
+    )
 
     @Test
     fun `the refusal of the options names the rule that broke`() {
@@ -91,18 +115,18 @@ class OptionParameterRefusalTest {
                 ),
             ),
         )
-        val registry = OptionProviderRegistry.of(
-            FixedProvider("git-repository", listOf("main", "develop")),
-        )
+        val provider = FixedProvider("git-repository", listOf("main", "develop"))
         val delivered = mapOf("repo" to "acme/app", "branch" to secret)
-        val authority = staleAuthority(declaration, delivered, registry)
+        val authority = staleAuthority(declaration, delivered, OptionProviderRegistry.of(provider))
+        provider.questions.set(0)
 
         val refusal = capture {
-            RunParameters.of(delivered, declaration, registry)
+            RunParameters.of(delivered, declaration, OptionProviderRegistry.of(provider))
         }
 
         assertRule(refusal, authority, "branch")
         assertFalse(refusal.stderr.contains(secret), "the refusal echoed the value")
+        assertEquals(1, provider.questions.get(), "the stale option was not asked about once")
     }
 
     @Test
@@ -122,6 +146,49 @@ class OptionParameterRefusalTest {
         }
 
         assertRule(refusal, authority, "branch")
+    }
+
+    @Test
+    fun `a dependency of the wrong type is refused locally and the provider is never asked`() {
+        val provider = FixedProvider("git-repository", listOf("main", "develop"))
+        val secret = "s3cr3t-yes"
+
+        val refusal = capture {
+            RunParameters.of(
+                mapOf("repo" to "acme/app", "flag" to secret, "branch" to "main"),
+                declarationWithDependency,
+                OptionProviderRegistry.of(provider),
+            )
+        }
+
+        val expected = RunInputsRefusal.TheValueHasTheWrongType("flag", RunInputs.TYPE_BOOLEAN)
+        assertTrue(
+            refusal.exit.message.contains("${expected.reason} (${expected.detail})"),
+            "the refusal did not name the local rule: '${refusal.exit.message}'",
+        )
+        assertFalse(refusal.stderr.contains(secret), "the refusal echoed the delivered value")
+        assertEquals(
+            0,
+            provider.questions.get(),
+            "a provider question was spent on a local refusal",
+        )
+    }
+
+    @Test
+    fun `a sound dynamic value is asked about exactly once`() {
+        val provider = FixedProvider("git-repository", listOf("main", "develop"))
+        val inputs = RunParameters.of(
+            mapOf("repo" to "acme/app", "flag" to "true", "branch" to "main"),
+            declarationWithDependency,
+            OptionProviderRegistry.of(provider),
+        )
+
+        assertEquals("main", inputs.values["branch"], "the offered option was not kept")
+        assertEquals(
+            1,
+            provider.questions.get(),
+            "a sound value was not asked about exactly once",
+        )
     }
 
     @Test

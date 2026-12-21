@@ -4,6 +4,9 @@ import dev.rubentxu.pipeline.v2.domain.option.OptionAnswer
 import dev.rubentxu.pipeline.v2.domain.option.OptionDependencyValue
 import dev.rubentxu.pipeline.v2.domain.option.OptionProvider
 import dev.rubentxu.pipeline.v2.domain.option.OptionRefusal
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -31,6 +34,7 @@ class ControlledOptionProvider : OptionProvider {
         dependencies: List<OptionDependencyValue>,
     ): OptionAnswer {
         questions.incrementAndGet()
+        countQuestion()
         return when (mode()) {
             MODE_WITHDRAWN -> OptionAnswer.Offered(listOf("develop"))
             MODE_FAIL -> OptionAnswer.Refused(
@@ -43,6 +47,17 @@ class ControlledOptionProvider : OptionProvider {
 
             else -> OptionAnswer.Offered(listOf("main", "develop"))
         }
+    }
+
+    /**
+     * Appends one line to the count file a child row named, so a parent process can
+     * count the questions a child JVM asked without sharing its memory.
+     */
+    private fun countQuestion() {
+        val named = System.getProperty(COUNT_FILE_PROPERTY) ?: return
+        Files.writeString(
+            Path.of(named), "question\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND,
+        )
     }
 
     companion object {
@@ -61,6 +76,9 @@ class ControlledOptionProvider : OptionProvider {
 
         /** The system property a child JVM reads its mode from. */
         const val MODE_PROPERTY: String = "pkh849.controlled.mode"
+
+        /** The system property a child JVM reads the file it counts its questions in. */
+        const val COUNT_FILE_PROPERTY: String = "pkh849.controlled.countFile"
 
         /** The mode of this process when it is set from the lane instead of the property. */
         @Volatile

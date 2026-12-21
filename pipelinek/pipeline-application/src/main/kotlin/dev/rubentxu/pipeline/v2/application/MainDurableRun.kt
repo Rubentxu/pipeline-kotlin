@@ -13,6 +13,7 @@ import dev.rubentxu.pipeline.v2.application.observation.ObservationView
 import dev.rubentxu.pipeline.v2.application.observation.RunObservationOutput
 import dev.rubentxu.pipeline.v2.credentials.api.SecretPatternRegistry
 import dev.rubentxu.pipeline.v2.credentials.executor.SecretMaskingStrictness
+import dev.rubentxu.pipeline.v2.domain.CompiledPipeline
 import dev.rubentxu.pipeline.v2.domain.CorrelationId
 import dev.rubentxu.pipeline.v2.domain.RunId
 import dev.rubentxu.pipeline.v2.domain.RunOutcome
@@ -190,7 +191,10 @@ private fun runDurablePipelineOwned(
     // The PARAMETERS of the run: checked against the declaration the compilation just
     // produced, and carried by the run so a step can read the effective value. The check
     // is HERE because this is the first moment the product knows what the script declares.
-    val runParameters = RunParameters.effective(ownership.deliveredParameters, compiledPipeline)
+    // A REUSED run keeps the admission it was started with: its recorded values are
+    // checked against the local rules only, and no provider is asked again, so a catalog
+    // that changed since the run started cannot refuse the resume.
+    val runParameters = parametersOf(ownership, compiledPipeline)
 
     // Build orchestrator with all durable dependencies
     // SAGA / durable run: the durable Saga obligations live in the SAME database as the journal and
@@ -672,6 +676,23 @@ internal fun <S> acquireDurableLease(
 }
 
 /**
+ * The parameters of the run [ownership] was built with.
+ *
+ * A reused run keeps the admission it was started with: its recorded values are checked
+ * against the local rules only, and no provider is asked again, so a catalog that changed
+ * since the run started cannot refuse the resume. A fresh run decides its membership in
+ * the catalog at admission.
+ */
+private fun parametersOf(
+    ownership: DurableOwnership,
+    compiledPipeline: CompiledPipeline?,
+) = if (ownership.resumed) {
+    RunParameters.effectiveRecorded(ownership.deliveredParameters, compiledPipeline)
+} else {
+    RunParameters.effective(ownership.deliveredParameters, compiledPipeline)
+}
+
+/**
  * The ownership a durable run takes on itself: which run it is, and the lease that says this
  * process is the one publishing it.
  */
@@ -680,6 +701,8 @@ private data class DurableOwnership(
     val lease: DurableLease,
     /** The values the run is built from: the recorded ones when it was reused. */
     val deliveredParameters: Map<String, String>,
+    /** Whether the run was reused, so its values keep the admission they started with. */
+    val resumed: Boolean,
 )
 
 /**
@@ -760,6 +783,7 @@ private fun acquireDurableOwnership(
         runId = runId,
         lease = lease,
         deliveredParameters = deliveredParameters,
+        resumed = identity.reused,
     )
 }
 

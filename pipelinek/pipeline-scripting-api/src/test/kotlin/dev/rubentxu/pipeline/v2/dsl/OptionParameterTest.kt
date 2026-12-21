@@ -1,6 +1,10 @@
 package dev.rubentxu.pipeline.v2.dsl
 
 import dev.rubentxu.pipeline.v2.domain.OptionDependency
+import dev.rubentxu.pipeline.v2.domain.ParameterCondition
+import dev.rubentxu.pipeline.v2.domain.ParameterConstraints
+import dev.rubentxu.pipeline.v2.domain.ParameterOperand
+import dev.rubentxu.pipeline.v2.domain.ParameterOperator
 import dev.rubentxu.pipeline.v2.domain.ParameterOptionSource
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.domain.option.OptionDependencyValue
@@ -164,6 +168,128 @@ class OptionParameterTest {
 
         val refused = assertInstanceOf(RunInputsOutcome.Refused::class.java, outcome).refusal
         assertEquals("the-options-were-not-resolved", refused.reason)
+    }
+
+    @Test
+    fun `the local rules let a dynamic value through without deciding its membership`() {
+        val refusal = RunInputs.localRefusal(
+            declaration,
+            mapOf("repo" to "acme/app", "branch" to "gone"),
+        )
+
+        assertEquals(
+            null,
+            refusal,
+            "a locally sound dynamic value was refused before any provider could answer",
+        )
+    }
+
+    @Test
+    fun `the local rules name a wrong type without echoing the value`() {
+        val secret = "yes-but-secret"
+        val withFlag = declaration + ParameterSpec(name = "flag", type = RunInputs.TYPE_BOOLEAN)
+        val refusal = RunInputs.localRefusal(
+            withFlag,
+            mapOf("repo" to "acme/app", "branch" to "main", "flag" to secret),
+        )
+
+        val wrongType = assertInstanceOf(
+            RunInputsRefusal.TheValueHasTheWrongType::class.java,
+            refusal,
+        )
+        assertEquals("flag", wrongType.parameter, "the refusal named another parameter")
+        assertFalse(refusal?.detail?.contains(secret) ?: true, "the refusal echoed the value")
+    }
+
+    @Test
+    fun `the local rules name an unknown name and a missing obligation`() {
+        val unknown = RunInputs.localRefusal(
+            declaration,
+            mapOf("repo" to "acme/app", "branch" to "main", "undeclared" to "x"),
+        )
+        assertInstanceOf(RunInputsRefusal.TheParameterIsUnknown::class.java, unknown)
+
+        val missing = RunInputs.localRefusal(declaration, mapOf("repo" to "acme/app"))
+        assertInstanceOf(RunInputsRefusal.TheParameterIsMissing::class.java, missing)
+    }
+
+    @Test
+    fun `the local rules refuse a declaration whose dependency expects another type`() {
+        val refusal = RunInputs.localRefusal(
+            listOf(
+                ParameterSpec(name = "repo", type = RunInputs.TYPE_STRING),
+                ParameterSpec(
+                    name = "branch",
+                    type = RunInputs.TYPE_DYNAMIC,
+                    options = ParameterOptionSource(
+                        providerId = "git-repository",
+                        dependencies = listOf(OptionDependency("repo", RunInputs.TYPE_BOOLEAN)),
+                    ),
+                ),
+            ),
+            mapOf("repo" to "acme/app", "branch" to "main"),
+        )
+
+        assertEquals(
+            "the-declaration-is-not-legal",
+            refusal?.reason,
+            "an invalid dependency was not refused locally",
+        )
+    }
+
+    @Test
+    fun `the local rules name a constraint, a dependency type and an inactive value`() {
+        val constrained = listOf(
+            ParameterSpec(
+                name = "repo",
+                type = RunInputs.TYPE_STRING,
+                constraints = ParameterConstraints(minLength = 3),
+            ),
+            ParameterSpec(name = "branch", type = RunInputs.TYPE_DYNAMIC, options = source),
+        )
+        val constraint = RunInputs.localRefusal(
+            constrained,
+            mapOf("repo" to "ab", "branch" to "main"),
+        )
+        assertInstanceOf(RunInputsRefusal.TheValueBreaksAConstraint::class.java, constraint)
+
+        val withFlag = listOf(
+            ParameterSpec(name = "repo", type = RunInputs.TYPE_STRING),
+            ParameterSpec(name = "flag", type = RunInputs.TYPE_BOOLEAN),
+            ParameterSpec(
+                name = "branch",
+                type = RunInputs.TYPE_DYNAMIC,
+                options = ParameterOptionSource(
+                    providerId = "git-repository",
+                    dependencies = listOf(OptionDependency("flag", RunInputs.TYPE_BOOLEAN)),
+                ),
+            ),
+        )
+        val dependency = RunInputs.localRefusal(
+            withFlag,
+            mapOf("repo" to "acme/app", "flag" to "yes", "branch" to "main"),
+        )
+        assertInstanceOf(RunInputsRefusal.TheValueHasTheWrongType::class.java, dependency)
+
+        val inactive = listOf(
+            ParameterSpec(name = "mode", type = RunInputs.TYPE_STRING, required = false),
+            ParameterSpec(
+                name = "branch",
+                type = RunInputs.TYPE_DYNAMIC,
+                required = false,
+                options = ParameterOptionSource(providerId = "git-repository"),
+                activeIf = ParameterCondition.Comparison(
+                    ParameterOperand.Field("mode"),
+                    ParameterOperator.EQUALS,
+                    ParameterOperand.Literal("advanced"),
+                ),
+            ),
+        )
+        val deliveredInactive = RunInputs.localRefusal(
+            inactive,
+            mapOf("mode" to "fast", "branch" to "main"),
+        )
+        assertInstanceOf(RunInputsRefusal.TheParameterIsInactive::class.java, deliveredInactive)
     }
 
     @Test

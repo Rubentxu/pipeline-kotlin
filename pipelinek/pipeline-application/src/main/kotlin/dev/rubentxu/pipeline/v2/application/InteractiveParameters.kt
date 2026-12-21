@@ -100,6 +100,11 @@ internal object InteractiveParameters {
     /**
      * The options in effect for the values the session already carries, or the refusal.
      *
+     * A round whose values break a LOCAL rule resolves nothing: the judge is asked with
+     * no options in effect, and it answers the local refusal —a missing parameter to ask
+     * for, or a type, name or activation refusal to end the session with— before any
+     * provider is touched. Only a round the local rules let through asks a provider.
+     *
      * Only a parameter whose value AND whose dependencies the effective values already
      * carry is resolved in this round: a dependency the judge is about to demand is asked
      * for first, and resolving its dependent before it exists would refuse the run for a
@@ -114,6 +119,7 @@ internal object InteractiveParameters {
         values: Map<String, String>,
         registry: OptionProviderRegistry,
     ): ResolvedOptions {
+        if (RunInputs.localRefusal(declaration, values) != null) return ResolvedOptions.EMPTY
         val effective = OptionParameters.effectiveValues(declaration, values)
         val inScope = declaration.filter { spec ->
             val source = spec.options ?: return@filter true

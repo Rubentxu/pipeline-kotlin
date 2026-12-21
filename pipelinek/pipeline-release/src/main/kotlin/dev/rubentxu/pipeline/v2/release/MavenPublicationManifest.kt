@@ -247,6 +247,21 @@ enum class MavenArtifactKind {
      */
     val isContract: Boolean
         get() = this == POM || this == MODULE
+
+    /**
+     * Whether this kind is compared with the candidate's SDK ZIP, path by
+     * path and SHA-256 by SHA-256: the contracts above, and the main JAR.
+     *
+     * The main JAR belongs in the comparison because a bundle whose JAR was
+     * substituted after the certification would otherwise agree with its
+     * own manifest, with its own bundle digest, and with every contract,
+     * while publishing classes the candidate never carried. The sources
+     * and javadoc companions are not compared: the SDK ZIP is not the
+     * authority on them, and a comparison against a document that does not
+     * carry them would refuse every bundle.
+     */
+    val isComparedWithCandidate: Boolean
+        get() = isContract || this == JAR
 }
 
 /**
@@ -287,10 +302,11 @@ data class MavenObservedPublication(
     /** What the target repository already holds at the version. */
     val published: MavenPublishedVersion,
     /**
-     * The contracts carried by the candidate's SDK ZIP: the POMs and the
-     * Gradle module metadata it was admitted with.
+     * The artifacts carried by the candidate's SDK ZIP that a bundle is
+     * compared with: its POMs, its Gradle module metadata and its main
+     * JARs, admitted with the candidate.
      */
-    val certifiedContracts: List<MavenArtifactDigest>,
+    val certifiedArtifacts: List<MavenArtifactDigest>,
     /** The digest of the manifest document as it was read. */
     val manifestSha256: String,
 )

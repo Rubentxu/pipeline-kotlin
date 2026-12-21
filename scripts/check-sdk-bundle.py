@@ -382,7 +382,7 @@ def check_pom_metadata(
 
 
 def missing_variant_files(artifact: str, version_dir: Path, document: dict) -> list[str]:
-    """The files the variants of the metadata resolve, and the ones the bundle lacks.
+    """The files the variants resolve, checked by presence AND by SHA-256.
 
     The Gradle module metadata is the document a consumer of Gradle resolves IN
     PREFERENCE to the POM: it says which variant resolves and which file the
@@ -390,12 +390,22 @@ def missing_variant_files(artifact: str, version_dir: Path, document: dict) -> l
     is a variant no consumer can resolve, and a bundle that carries the
     metadata anyway certifies a coordinate that cannot be used.
 
+    Presence is not enough. A substituted JAR is present, resolves, and is
+    wrong, so the digest the metadata declares for each file is recomputed
+    from the bytes and compared: a variant that declares no SHA-256, or one
+    that disagrees with the file on disk, is refused by name. Gradle usually
+    points several variants at the same JAR, so each distinct file is
+    measured once.
+
     The url is read as a path RELATIVE to the version directory, the way the
     resolver reads it. A url that leaves that directory is refused by name: a
     metadata that points outside the bundle is not naming a file of it.
     """
     problems: list[str] = []
     root = version_dir.resolve()
+    measured: dict[Path, str] = {}
+    primary = root / f"{artifact}-{version_dir.name}.jar"
+    saw_primary = False
     for variant in document.get("variants", []):
         name = str(variant.get("name", "a variant without a name"))
         for entry in variant.get("files", []):
@@ -415,6 +425,18 @@ def missing_variant_files(artifact: str, version_dir: Path, document: dict) -> l
                     f"{artifact}: the variant '{name}' names the file '{url}', "
                     "which the bundle does not carry"
                 )
+                continue
+            if resolved == primary:
+                saw_primary = True
+            if resolved not in measured:
+                measured[resolved] = digest_of(resolved, "sha256")
+            if str(entry.get("sha256") or "").lower() != measured[resolved]:
+                problems.append(
+                    f"{artifact}: the variant '{name}' has an absent or different SHA-256 for '{url}'"
+                )
+    # A POM-only BOM legitimately publishes no primary JAR.
+    if primary.is_file() and not saw_primary:
+        problems.append(f"{artifact}: no variant names the main JAR '{primary.name}'")
     return problems
 
 

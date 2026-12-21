@@ -112,13 +112,13 @@ class MavenPublicationValidationTest {
         bundleArtifacts: List<MavenArtifactDigest> = listOf(pom, jar),
         bundleSha256: String = bundleDigest,
         published: MavenPublishedVersion = MavenPublishedVersion.Absent,
-        certifiedContracts: List<MavenArtifactDigest> = listOf(pom),
+        certifiedArtifacts: List<MavenArtifactDigest> = listOf(pom, jar),
         manifestSha256: String = manifestDigest,
     ): MavenObservedPublication = MavenObservedPublication(
         bundleArtifacts = bundleArtifacts,
         bundleSha256 = bundleSha256,
         published = published,
-        certifiedContracts = certifiedContracts,
+        certifiedArtifacts = certifiedArtifacts,
         manifestSha256 = manifestSha256,
     )
 
@@ -210,9 +210,44 @@ class MavenPublicationValidationTest {
     }
 
     @Test
-    fun `contracts that are not the candidate's are refused`() {
-        val codes = violationsOf(observed = observed(certifiedContracts = emptyList())).map { it.code }
+    fun `certified artifacts that are not the candidate's are refused`() {
+        val codes = violationsOf(observed = observed(certifiedArtifacts = emptyList())).map { it.code }
         assertTrue(codes.contains(MavenPublicationViolationCode.CONTRACT_DISAGREES), "got $codes")
+    }
+
+    @Test
+    fun `a main JAR that is not the candidate's is refused even when it matches the manifest`() {
+        // The bundle and the manifest agree with each other: both carry the
+        // substituted JAR. Only the comparison against the candidate's SDK
+        // ZIP sees that the bytes are not the admitted ones.
+        val substituted = jar.copy(sha256 = "9".repeat(64))
+        val codes = violationsOf(
+            manifest = manifest(artifacts = listOf(pom, substituted)),
+            observed = observed(
+                bundleArtifacts = listOf(pom, substituted),
+                certifiedArtifacts = listOf(pom, jar),
+            ),
+        ).map { it.code }
+        assertTrue(codes.contains(MavenPublicationViolationCode.CONTRACT_DISAGREES), "got $codes")
+    }
+
+    @Test
+    fun `a BOM without a main JAR is compared by its POM alone`() {
+        val bomPom = MavenArtifactDigest(
+            path = "dev/rubentxu/pipeline/v2/pipeline-bom/0.93.0/pipeline-bom-0.93.0.pom",
+            kind = MavenArtifactKind.POM,
+            sha256 = "5".repeat(64),
+        )
+        val verdict = evaluateMavenPublication(
+            request(),
+            manifest(artifacts = listOf(bomPom)),
+            certification(),
+            observed(
+                bundleArtifacts = listOf(bomPom),
+                certifiedArtifacts = listOf(bomPom),
+            ),
+        )
+        assertInstanceOf(MavenPublicationVerdict.Admitted::class.java, verdict)
     }
 
     @Test
@@ -229,7 +264,7 @@ class MavenPublicationValidationTest {
             certification(),
             observed(
                 bundleArtifacts = listOf(pom, jar, module),
-                certifiedContracts = listOf(pom, module),
+                certifiedArtifacts = listOf(pom, jar, module),
             ),
         )
         assertInstanceOf(MavenPublicationVerdict.Admitted::class.java, verdict)
@@ -241,7 +276,7 @@ class MavenPublicationValidationTest {
             manifest = manifest(artifacts = listOf(pom, jar, module)),
             observed = observed(
                 bundleArtifacts = listOf(pom, jar, module),
-                certifiedContracts = listOf(pom, module.copy(sha256 = "4".repeat(64))),
+                certifiedArtifacts = listOf(pom, jar, module.copy(sha256 = "4".repeat(64))),
             ),
         ).map { it.code }
         assertTrue(codes.contains(MavenPublicationViolationCode.CONTRACT_DISAGREES), "got $codes")
@@ -253,7 +288,7 @@ class MavenPublicationValidationTest {
             manifest = manifest(artifacts = listOf(pom, jar, module)),
             observed = observed(
                 bundleArtifacts = listOf(pom, jar, module),
-                certifiedContracts = listOf(pom),
+                certifiedArtifacts = listOf(pom, jar),
             ),
         ).map { it.code }
         assertTrue(codes.contains(MavenPublicationViolationCode.CONTRACT_DISAGREES), "got $codes")
@@ -265,7 +300,7 @@ class MavenPublicationValidationTest {
             manifest = manifest(artifacts = listOf(pom, jar, module)),
             observed = observed(
                 bundleArtifacts = listOf(pom, jar),
-                certifiedContracts = listOf(pom, module),
+                certifiedArtifacts = listOf(pom, jar, module),
             ),
         ).map { it.code }
         assertTrue(codes.contains(MavenPublicationViolationCode.ARTIFACT_DISAGREES), "got $codes")
@@ -375,7 +410,7 @@ class MavenPublicationValidationTest {
                     bundleArtifacts = emptyList(),
                     bundleSha256 = "0".repeat(64),
                     published = MavenPublishedVersion.Present(emptyList()),
-                    certifiedContracts = emptyList(),
+                    certifiedArtifacts = emptyList(),
                 ),
             ),
         )

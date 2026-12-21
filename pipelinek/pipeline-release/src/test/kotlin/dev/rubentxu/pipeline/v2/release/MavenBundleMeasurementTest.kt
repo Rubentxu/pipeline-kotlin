@@ -118,36 +118,37 @@ class MavenBundleMeasurementTest {
     }
 
     @Test
-    fun `the contracts of a candidate are its POMs and its module metadata`() {
+    fun `the certified artifacts of a candidate are its POMs, its module metadata and its main JAR`() {
         val zip = writeZip(
             mapOf(
                 "dev/rubentxu/pipelinek/pipelinek-domain/0.96.0/pipelinek-domain-0.96.0.pom" to pomBytes,
                 "dev/rubentxu/pipelinek/pipelinek-domain/0.96.0/pipelinek-domain-0.96.0.module" to moduleBytes,
                 "dev/rubentxu/pipelinek/pipelinek-domain/0.96.0/pipelinek-domain-0.96.0.jar" to jarBytes,
+                "dev/rubentxu/pipelinek/pipelinek-domain/0.96.0/pipelinek-domain-0.96.0-sources.jar" to jarBytes,
             ),
         )
 
-        val contracts = MavenBundleMeasurement.contractsIn(zip)
+        val certified = MavenBundleMeasurement.certifiedIn(zip)
 
         assertEquals(
-            listOf(MavenArtifactKind.MODULE, MavenArtifactKind.POM),
-            contracts.map { it.kind },
-            "the JAR is not a contract: $contracts",
+            listOf(MavenArtifactKind.JAR, MavenArtifactKind.MODULE, MavenArtifactKind.POM),
+            certified.map { it.kind },
+            "the sources companion is not compared with the candidate: $certified",
         )
     }
 
     @Test
-    fun `a contract carries the digest of the bytes the candidate carries`() {
+    fun `a certified artifact carries the digest of the bytes the candidate carries`() {
         val zip = writeZip(
             mapOf(
                 "dev/rubentxu/pipelinek/pipelinek-domain/0.96.0/pipelinek-domain-0.96.0.module" to moduleBytes,
             ),
         )
 
-        val contract = MavenBundleMeasurement.contractsIn(zip).single()
+        val certified = MavenBundleMeasurement.certifiedIn(zip).single()
 
-        assertEquals(MavenArtifactKind.MODULE, contract.kind)
-        assertEquals(Sha256.ofBytes(moduleBytes), contract.sha256)
+        assertEquals(MavenArtifactKind.MODULE, certified.kind)
+        assertEquals(Sha256.ofBytes(moduleBytes), certified.sha256)
     }
 
     /** Write [bytes] at [relative] under the bundle. */

@@ -91,33 +91,41 @@ object MavenBundleMeasurement {
     }
 
     /**
-     * The contracts the candidate's SDK ZIP carries: its POM entries and its
-     * Gradle module metadata, with the digest of each one.
+     * The certified artifacts the candidate's SDK ZIP carries: its POM
+     * entries, its Gradle module metadata and its main JARs, with the
+     * digest of each one.
      *
-     * These are the contracts the candidate was admitted with, and the
-     * comparison between them and the manifest's contracts is what proves
-     * that the bundle publishes the candidate's contracts and not others.
+     * These are the artifacts the candidate was admitted with, and the
+     * comparison between them and the manifest's is what proves that the
+     * bundle publishes the candidate's artifacts and not others.
      *
      * The module metadata is here for the same reason the POM is: it is the
      * document a consumer of Gradle resolves IN PREFERENCE to the POM, so a
      * bundle whose module metadata differs from the candidate's publishes
      * variants the candidate never had, and a comparison that only looked
      * at the POMs would call that bundle the candidate's.
+     *
+     * The main JAR is here for the same reason: a bundle whose JAR was
+     * substituted still agrees with its own manifest and its own bundle
+     * digest, so only a comparison against the candidate's bytes refuses
+     * it. The sources and javadoc companions are not here: the SDK ZIP is
+     * not the authority on them, and the BOM coordinate has no main JAR to
+     * compare.
      */
-    fun contractsIn(sdkZip: Path): List<MavenArtifactDigest> {
-        val contracts = mutableListOf<MavenArtifactDigest>()
+    fun certifiedIn(sdkZip: Path): List<MavenArtifactDigest> {
+        val certified = mutableListOf<MavenArtifactDigest>()
         ZipFile(sdkZip.toFile()).use { archive ->
             val entries = archive.entries().toList()
             for (entry in entries) {
                 if (entry.isDirectory) continue
                 val name = entry.name
                 val kind = kindOf(name) ?: continue
-                if (!kind.isContract) continue
+                if (!kind.isComparedWithCandidate) continue
                 val digest = archive.getInputStream(entry).use { digestOf(it) }
-                contracts += MavenArtifactDigest(name, kind, digest)
+                certified += MavenArtifactDigest(name, kind, digest)
             }
         }
-        return contracts.sortedBy { it.path }
+        return certified.sortedBy { it.path }
     }
 
     /**

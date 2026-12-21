@@ -80,7 +80,7 @@ enum class MavenPublicationViolationCode {
     /** The manifest on disk is not the manifest the request names. */
     MANIFEST_DIGEST_DISAGREES,
 
-    /** The contracts published are not the contracts the candidate was admitted with. */
+    /** The certified artifacts published (POM, module metadata, main JAR) are not the candidate's. */
     CONTRACT_DISAGREES,
 
     /** The bytes to publish are not the bytes the manifest describes. */
@@ -122,12 +122,15 @@ enum class MavenPublicationViolationCode {
  * 5. The manifest on disk must be the manifest the request names, by digest.
  *    A manifest that was swapped after the request was written is a request
  *    about something else.
- * 6. The contracts published must be the contracts the candidate was admitted
- *    with. The candidate's SDK ZIP carries the POMs and the Gradle module
- *    metadata of those contracts, so the comparison is between the manifest's
- *    contracts and the ZIP's. A bundle whose module metadata differs from the
- *    candidate's publishes variants the candidate never had, and a comparison
- *    that only looked at the POMs would call that bundle the candidate's.
+ * 6. The certified artifacts published must be the ones the candidate was
+ *    admitted with. The candidate's SDK ZIP carries the POMs, the Gradle
+ *    module metadata and the main JARs of those contracts, so the comparison
+ *    is between the manifest's certified artifacts and the ZIP's, by path
+ *    and by SHA-256. A bundle whose module metadata differs from the
+ *    candidate's publishes variants the candidate never had, and a bundle
+ *    whose main JAR was substituted publishes classes the candidate never
+ *    carried; a comparison that only looked at the POMs would call both
+ *    bundles the candidate's.
  * 7. The bytes to publish must be the bytes the manifest describes, artifact
  *    by artifact and bundle by bundle. A path that rebuilds an artifact
  *    after the certification is a path that publishes something nobody
@@ -177,13 +180,13 @@ fun evaluateMavenPublication(
         )
     }
 
-    val contracts = manifest.artifacts.filter { it.kind.isContract }
-    val contractDifference = difference(contracts, observed.certifiedContracts)
-    if (contractDifference != null) {
+    val certified = manifest.artifacts.filter { it.kind.isComparedWithCandidate }
+    val certifiedDifference = difference(certified, observed.certifiedArtifacts)
+    if (certifiedDifference != null) {
         violations += MavenPublicationViolation(
             MavenPublicationViolationCode.CONTRACT_DISAGREES,
-            "the contracts of the bundle are not the contracts the candidate was admitted with: " +
-                contractDifference,
+            "the certified artifacts of the bundle (POMs, Gradle module metadata and main JARs) " +
+                "are not the ones the candidate was admitted with: $certifiedDifference",
         )
     }
 

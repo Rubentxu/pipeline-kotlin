@@ -125,7 +125,7 @@ object MavenPublicationAdmission {
                     publishedRoot,
                     request.productVersion.toString(),
                 ),
-                certifiedContracts = MavenBundleMeasurement.contractsIn(sdkZip),
+                certifiedArtifacts = MavenBundleMeasurement.certifiedIn(sdkZip),
                 manifestSha256 = Sha256.ofFile(manifestPath),
             )
         } catch (e: IOException) {

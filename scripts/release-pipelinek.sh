@@ -67,12 +67,17 @@
 #   pipelinek-<train>.sbom.json    the SBOM
 #   pipelinek-<train>.sdk.zip      the SDK contract bundle
 #   pipelinek-bom-<train>.json     the SDK BOM JSON
-# Plus two provenance artefacts, staged with the payload and covered by
+# Plus provenance artefacts, staged with the payload and covered by
 # SHA256SUMS as well:
 #   manifest.json    the consumer-facing receipt (schema
 #                    `pipelinek-release-manifest-1`): the digest of the ZIP,
 #                    the commit it was built from, the version and the tag.
 #   git-head.txt     the same commit identity as a bare 40-hex line.
+#   maven-publication-manifest.json / maven-publication-request.json
+#                    the signed Maven bundle of this candidate, generated
+#                    once from this revision and pinned by digest: what a
+#                    later Maven publication may send, and the ask for it.
+#                    The signed bundle itself stays in the build tree.
 # Plus the release's own digest authority:
 #   SHA256SUMS       generated over everything above except itself. A release
 #                    has ONE digest authority: the candidate's own authority
@@ -591,6 +596,81 @@ echo "release-pipelinek: staged manifest.json (pipelinek-release-manifest-1) for
 STAGED_PATHS+=("${EVIDENCE_DIR}/git-head.txt")
 echo "release-pipelinek: staged git-head.txt"
 
+# ----------------------------------------------------------------------------
+# 5b-bis. The signed Maven bundle of THIS candidate, generated once.
+#     The SDK ZIP above is the contract bundle a consumer resolves from; it
+#     carries no signatures. The bytes a Maven repository receives are the
+#     staging repository signed by the key the repository declares for the
+#     Maven artifacts, and they are generated HERE, once, from this revision:
+#     the same clean tree the gate admitted minutes ago. Generating them is
+#     what makes rebuilding a GA from a different revision unnecessary, and
+#     the manifest below pins their digest against this candidate, so a later
+#     publication consumes these bytes or refuses.
+#
+#     A version with no demonstrable link to a candidate is not rebuilt here.
+#     Without the candidate handoff this section refuses by name: a historical
+#     version in that state waits for a new candidate, because bytes rebuilt
+#     from another revision are not the bytes any certification admitted.
+#
+#     This section publishes nothing to Maven. It writes the manifest and the
+#     request that ASK; the publication door decides, and it refuses without
+#     a certification that admits this candidate. A candidate published as a
+#     prerelease therefore sends no stable bytes from here.
+# ----------------------------------------------------------------------------
+
+CANDIDATE_HANDOFF_JSON="${REPO_ROOT}/pipelinek/pipeline-release/build/candidate/candidate-handoff.json"
+SDK_BUNDLE_DIR="${REPO_ROOT}/pipelinek/build/sdk-repo-staging"
+SDK_BUNDLE_RECEIPT="${EVIDENCE_DIR}/sdk-bundle.txt"
+
+if [ ! -f "$CANDIDATE_HANDOFF_JSON" ]; then
+    echo "release-pipelinek: refusing — this version has no candidate handoff at $CANDIDATE_HANDOFF_JSON." >&2
+    echo "    Without the handoff there is no demonstrable link between the version and a" >&2
+    echo "    certified candidate, and the signed bundle is NOT rebuilt from another revision:" >&2
+    echo "    a historical version without that link waits for a new candidate. No tag was created." >&2
+    rm -rf "$EVIDENCE_DIR"
+    exit 1
+fi
+
+echo "release-pipelinek: staging and signing the Maven bundle for ${PIPELINEK_RELEASE_TRAIN} (once, from this revision)"
+if ! "${REPO_ROOT}/scripts/release/stage-sdk-bundle.sh" --out "$SDK_BUNDLE_RECEIPT"; then
+    echo "release-pipelinek: refusing to publish — the signed Maven bundle could not be staged and proven." >&2
+    echo "    No tag was created." >&2
+    rm -rf "$EVIDENCE_DIR"
+    exit 1
+fi
+
+BUNDLE_VERSION="$(sed -n 's/^version=//p' "$SDK_BUNDLE_RECEIPT" | head -n 1)"
+if [ "$BUNDLE_VERSION" != "$PIPELINEK_RELEASE_TRAIN" ]; then
+    echo "release-pipelinek: refusing to publish — the staged bundle carries version '$BUNDLE_VERSION'" >&2
+    echo "    and this candidate is version '$PIPELINEK_RELEASE_TRAIN'. The bundle must be the" >&2
+    echo "    bundle of this version. No tag was created." >&2
+    rm -rf "$EVIDENCE_DIR"
+    exit 1
+fi
+
+echo "release-pipelinek: writing the Maven publication manifest and request for ${PIPELINEK_RELEASE_TRAIN}"
+if ! "${REPO_ROOT}/scripts/release/build-maven-publication-manifest.sh" \
+    --handoff "$CANDIDATE_HANDOFF_JSON" \
+    --bundle "$SDK_BUNDLE_DIR" \
+    --out "$EVIDENCE_DIR"; then
+    echo "release-pipelinek: refusing to publish — the Maven publication manifest could not be written." >&2
+    echo "    No tag was created." >&2
+    rm -rf "$EVIDENCE_DIR"
+    exit 1
+fi
+
+for publication_doc in maven-publication-manifest.json maven-publication-request.json; do
+    if [ ! -f "${EVIDENCE_DIR}/${publication_doc}" ]; then
+        echo "release-pipelinek: refusing to publish — ${publication_doc} was not written." >&2
+        echo "    No tag was created." >&2
+        rm -rf "$EVIDENCE_DIR"
+        exit 1
+    fi
+    STAGED_PATHS+=("${EVIDENCE_DIR}/${publication_doc}")
+    echo "release-pipelinek: staged ${publication_doc}"
+done
+echo "release-pipelinek: signed bundle retained at ${SDK_BUNDLE_DIR} (pinned by maven-publication-manifest.json)"
+
 # Build SHA256SUMS over the staged set. The digests describe the STAGED bytes,
 # which are the bytes about to be uploaded.
 if [ ${#STAGED_PATHS[@]} -eq 0 ]; then
@@ -827,6 +907,22 @@ done
     printf '```\n'
     cat "$PACKAGED_COMMANDS_VERDICT"
     printf '```\n'
+} >> "${EVIDENCE_DIR}/HANDOFF.md"
+
+{
+    printf '\n## The signed Maven bundle\n\n'
+    printf 'Generated once, in this job, from this revision: the staging repository was\n'
+    printf 'signed with the key the repository declares for the Maven artifacts and\n'
+    printf 'measured into `maven-publication-manifest.json`, which binds every artifact\n'
+    printf '(POM, Gradle module metadata and main JAR, by path and SHA-256) to this\n'
+    printf 'candidate, this version and the SDK ZIP above. `maven-publication-request.json`\n'
+    printf 'is the ask for exactly that manifest. Both documents are published with this\n'
+    printf 'release and covered by `SHA256SUMS`; the signed bundle itself is retained in\n'
+    printf 'the build tree at `%s`, pinned by the manifest digest.\n\n' "$SDK_BUNDLE_DIR"
+    printf 'This release sends no bytes to Maven: the publication door refuses without a\n'
+    printf 'certification that admits this candidate, so a prerelease candidate publishes\n'
+    printf 'no stable Maven bytes. A version with no candidate handoff is not rebuilt\n'
+    printf 'from another revision; it waits for a new candidate.\n'
 } >> "${EVIDENCE_DIR}/HANDOFF.md"
 
 cat >> "${EVIDENCE_DIR}/HANDOFF.md" <<HANDOFF_EOF

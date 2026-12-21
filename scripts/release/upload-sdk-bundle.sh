@@ -405,18 +405,18 @@ def take(field, env, keep_when_empty=False):
         doc[field] = value
     elif not keep_when_empty or field not in doc:
         doc[field] = None
-take("destination", "RCP_DESTINATION")
-take("deploymentName", "RCP_DEPLOYMENT_NAME")
-take("publishingType", "RCP_PUBLISHING_TYPE")
-take("productVersion", "RCP_VERSION")
-take("candidateId", "RCP_CANDIDATE_ID")
-take("sdkZipName", "RCP_SDK_ZIP_NAME")
-take("sdkZipSha256", "RCP_SDK_ZIP_SHA256")
-take("manifestSha256", "RCP_MANIFEST_SHA256")
-take("manifestBundleSha256", "RCP_MANIFEST_BUNDLE_SHA256")
-take("zipSha256", "RCP_ZIP_SHA256")
-take("repositoryUrl", "RCP_REPOSITORY_URL")
-take("signingKey", "RCP_SIGNING_KEY")
+take("destination", "RCP_DESTINATION", keep_when_empty=True)
+take("deploymentName", "RCP_DEPLOYMENT_NAME", keep_when_empty=True)
+take("publishingType", "RCP_PUBLISHING_TYPE", keep_when_empty=True)
+take("productVersion", "RCP_VERSION", keep_when_empty=True)
+take("candidateId", "RCP_CANDIDATE_ID", keep_when_empty=True)
+take("sdkZipName", "RCP_SDK_ZIP_NAME", keep_when_empty=True)
+take("sdkZipSha256", "RCP_SDK_ZIP_SHA256", keep_when_empty=True)
+take("manifestSha256", "RCP_MANIFEST_SHA256", keep_when_empty=True)
+take("manifestBundleSha256", "RCP_MANIFEST_BUNDLE_SHA256", keep_when_empty=True)
+take("zipSha256", "RCP_ZIP_SHA256", keep_when_empty=True)
+take("repositoryUrl", "RCP_REPOSITORY_URL", keep_when_empty=True)
+take("signingKey", "RCP_SIGNING_KEY", keep_when_empty=True)
 take("deploymentId", "RCP_DEPLOYMENT_ID", keep_when_empty=True)
 doc["status"] = os.environ["RCP_STATUS"]
 doc["updatedAt"] = now
@@ -800,7 +800,7 @@ while [[ -s "$PENDING" ]]; do
     while IFS=$'\t' read -r declared_sha path; do
         [[ -n "$path" ]] || continue
         set +e
-        download_code="$(curl --disable --silent --show-error --max-time 120 \
+        download_code="$(curl --disable --silent --show-error --max-time 120 -L \
             -o "$DOWNLOAD_FILE" -w '%{http_code}' "${REPO_BASE}${path}" 2>/dev/null)"
         set -e
         if [[ "${download_code:-000}" == "200" ]] \

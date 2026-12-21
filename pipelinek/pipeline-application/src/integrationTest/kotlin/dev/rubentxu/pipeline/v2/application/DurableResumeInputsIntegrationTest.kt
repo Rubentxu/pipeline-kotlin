@@ -8,6 +8,7 @@ import dev.rubentxu.pipeline.v2.domain.durable.TaskExecutionRequest
 import dev.rubentxu.pipeline.v2.domain.durable.TaskSpec
 import dev.rubentxu.pipeline.v2.domain.durable.TaskStream
 import dev.rubentxu.pipeline.v2.events.DomainEvent
+import dev.rubentxu.pipeline.v2.events.RunCorrelated
 import dev.rubentxu.pipeline.v2.events.StageStarted
 import dev.rubentxu.pipeline.v2.events.durable.EventStoreAdmission
 import dev.rubentxu.pipeline.v2.events.durable.EventStorePurpose
@@ -204,6 +205,149 @@ class DurableResumeInputsIntegrationTest {
         )
     }
 
+    /**
+     * A resumed run answers to the correlation it was started with.
+     *
+     * The first invocation delivers a correlation token and the resume delivers
+     * none: the resumed receipt and its durable correlation event carry the
+     * STORED token, so the receipt an operator joined on the first attempt
+     * still joins the resumed one. A fresh token here would orphan every
+     * record the invoker joined by correlation.
+     */
+    @Test
+    fun `a resumed run keeps the correlation it was started with`() {
+        val script = writeScript()
+        val first = run(script = script, extra = arrayOf("--correlation-id", "corr-pkh882"))
+
+        assertEquals(0, first.exit, "the first run did not finish well: ${first.output}")
+        val runId = runIdOf(first.output)
+        assertEquals(
+            "corr-pkh882",
+            correlationOf(first.output),
+            "the first run did not publish the correlation it was given",
+        )
+        val recorded = eventsOf(runId)
+        val mark = recorded.maxOf { it.sequence }
+
+        val resumed = run(script = script, extra = arrayOf("--resume"))
+
+        assertEquals(0, resumed.exit, "the resumed run did not finish well: ${resumed.output}")
+        assertEquals(
+            runId,
+            runIdOf(resumed.output),
+            "the resume did not reuse the run id of the run it resumed",
+        )
+        assertEquals(
+            "corr-pkh882",
+            correlationOf(resumed.output),
+            "the resumed receipt does not carry the stored correlation",
+        )
+        val ofTheResume = eventsOf(runId).filter { it.sequence > mark }
+        assertEquals(
+            listOf("corr-pkh882"),
+            correlationsOf(ofTheResume).distinct(),
+            "the resumed invocation correlated itself with a fresh token",
+        )
+    }
+
+    /**
+     * A resumed run whose record lost its values field is refused.
+     *
+     * The durable writer always writes the field, so a recorded file without
+     * it is an incomplete entry, not a run that delivered nothing: the resume
+     * refuses as an invocation error, naming the rule, and writes nothing
+     * into the journal of the run it could not reproduce.
+     */
+    @Test
+    fun `a resumed run whose record lost its values is refused instead of read as empty`() {
+        val script = writeScript()
+        val first = run("deploy=true", script = script)
+
+        assertEquals(0, first.exit, "the first run did not finish well: ${first.output}")
+        val runId = runIdOf(first.output)
+        val recorded = eventsOf(runId)
+        assertEquals(
+            listOf("base", "deploy"),
+            stagesOf(recorded),
+            "the first run did not announce the stage the delivered value gates",
+        )
+
+        val file = RunInputsCarrier.pathOf(control, runId)
+        Files.writeString(file, """{"schema":"${RunInputsReader.SCHEMA}"}""")
+
+        val resumed = run(script = script, extra = arrayOf("--resume"))
+
+        assertEquals(
+            2,
+            resumed.exit,
+            "the resume over a record without values was not refused as an invocation error: " +
+                resumed.output,
+        )
+        assertTrue(
+            resumed.output.contains("the-snapshot-carries-no-values"),
+            "the refusal does not name the rule it broke: ${resumed.output}",
+        )
+        assertFalse(
+            resumed.output.contains("deploying"),
+            "the refused resume executed a step: ${resumed.output}",
+        )
+        assertEquals(
+            recorded.size,
+            eventsOf(runId).size,
+            "the refused resume wrote into the journal of a run it could not reproduce",
+        )
+    }
+
+    /**
+     * A resumed run over a three-line durable identity record is refused.
+     *
+     * The last-run record carries one line (legacy) or two (modern); a third
+     * line is an ambiguous durable entry no writer produces. The resume
+     * refuses while selecting the run, before any lease, receipt or step of
+     * that invocation, and the journal keeps exactly the first run's events.
+     */
+    @Test
+    fun `a resumed run over a three-line durable record is refused`() {
+        val script = writeScript()
+        val first = run("deploy=true", script = script)
+
+        assertEquals(0, first.exit, "the first run did not finish well: ${first.output}")
+        val runId = runIdOf(first.output)
+        val recorded = eventsOf(runId)
+        assertEquals(
+            listOf("base", "deploy"),
+            stagesOf(recorded),
+            "the first run did not announce the stage the delivered value gates",
+        )
+
+        val record = Files.newDirectoryStream(control.resolve("last-run")).use { stream ->
+            stream.single()
+        }
+        Files.writeString(record, Files.readString(record) + "unexpected\n")
+
+        val resumed = run(script = script, extra = arrayOf("--resume"))
+
+        assertEquals(
+            2,
+            resumed.exit,
+            "the resume over a three-line record was not refused as an invocation error: " +
+                resumed.output,
+        )
+        assertTrue(
+            resumed.output.contains("neither a legacy identity nor a valid correlation line"),
+            "the refusal does not name the shape it refuses: ${resumed.output}",
+        )
+        assertFalse(
+            resumed.output.contains("deploying"),
+            "the refused resume executed a step: ${resumed.output}",
+        )
+        assertEquals(
+            recorded.size,
+            eventsOf(runId).size,
+            "the refused resume wrote into the journal of a run it could not reproduce",
+        )
+    }
+
     /** The script: a boolean parameter gates whether the plan declares a second stage. */
     private fun writeScript(): Path {
         val script = root.resolve("deploy-gate.pipeline.kts")
@@ -286,6 +430,21 @@ class DurableResumeInputsIntegrationTest {
             store.close()
         }
     }
+
+    /** The correlation the launch receipt of an invocation published. */
+    private fun correlationOf(output: String): String {
+        val receipt = output.lineSequence()
+            .mapNotNull { line ->
+                runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull()
+            }
+            .firstOrNull { it["correlationId"] != null }
+            ?: throw AssertionError("the CLI printed no launch receipt: $output")
+        return receipt.getValue("correlationId").jsonPrimitive.content
+    }
+
+    /** The correlations the durable correlation events of [events] carry, in order. */
+    private fun correlationsOf(events: List<DomainEvent>): List<String> =
+        events.filterIsInstance<RunCorrelated>().map { it.correlationId.value }
 
     /** The names of the stages an invocation announced, in order. */
     private fun stagesOf(events: List<DomainEvent>): List<String> =

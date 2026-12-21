@@ -112,7 +112,7 @@ class RunIdDirectory(private val root: Path) {
         if (!Files.isRegularFile(file)) {
             return StoredRunId.Missing
         }
-        val lines = Files.readString(file).lines()
+        val lines = Files.readAllLines(file)
         val recordedRunId = lines.getOrNull(0)?.trim().orEmpty()
         if (recordedRunId.isBlank()) {
             throw IllegalArgumentException(
@@ -121,13 +121,17 @@ class RunIdDirectory(private val root: Path) {
             )
         }
         val recordedCorrelation = lines.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
+        // Exactly one line is the legacy record; exactly two, with content on the
+        // second, is the modern one. Anything else — a blank correlation line, a
+        // third line — is an ambiguous durable entry and is refused instead of
+        // being read as the legacy identity it does not provably carry.
+        require(lines.size == 1 || (lines.size == 2 && recordedCorrelation != null)) {
+            "The durable run record $file has neither a legacy identity nor a valid correlation line."
+        }
         return StoredRunId.Found(
             runId = RunId(recordedRunId),
             correlationId = recordedCorrelation?.let { CorrelationId(it) },
-            // No correlation line with content: a one-line legacy record (or a blank
-            // second line) carries none, and every build that writes a correlation —
-            // which is every build since the correlation existed — writes one.
-            legacyFormat = recordedCorrelation == null,
+            legacyFormat = lines.size == 1,
         )
     }
 

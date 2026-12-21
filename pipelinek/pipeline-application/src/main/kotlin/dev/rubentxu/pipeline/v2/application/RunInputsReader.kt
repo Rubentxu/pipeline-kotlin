@@ -55,7 +55,20 @@ internal object RunInputsReader {
      */
     fun read(path: String?): Map<String, String> {
         if (path == null) return emptyMap()
-        return when (val outcome = of(Path.of(path))) {
+        return readValues(of(Path.of(path)))
+    }
+
+    /**
+     * The values a RECORDED snapshot carries, or the refusal of that snapshot.
+     *
+     * The durable writer always writes the values field, even when the map is empty, so a
+     * modern recorded file without it is an incomplete entry, not an empty set of values:
+     * absence is refused here instead of being read as the run that delivered nothing.
+     */
+    fun readRecorded(file: Path): Map<String, String> = readValues(of(file, requireValues = true))
+
+    private fun readValues(outcome: RunInputsSnapshotOutcome): Map<String, String> {
+        return when (outcome) {
             is RunInputsSnapshotOutcome.Accepted -> outcome.values
             is RunInputsSnapshotOutcome.Refused -> ParameterRefusal.againstSnapshot(outcome.refusal)
         }
@@ -74,7 +87,9 @@ internal object RunInputsReader {
      * speaks. The refusal carries the word of the rule and the file the operator has to
      * fix, and the content of the document stays inside the document.
      */
-    fun of(file: Path): RunInputsSnapshotOutcome {
+    fun of(file: Path): RunInputsSnapshotOutcome = of(file, requireValues = false)
+
+    private fun of(file: Path, requireValues: Boolean): RunInputsSnapshotOutcome {
         val text = try {
             Files.readString(file)
         } catch (failure: Exception) {
@@ -95,6 +110,11 @@ internal object RunInputsReader {
         if (document.text("schema") != SCHEMA) {
             return RunInputsSnapshotOutcome.Refused(
                 RunInputsSnapshotRefusal.TheSnapshotSpeaksAnotherSchema(file.toString()),
+            )
+        }
+        if (requireValues && "values" !in document) {
+            return RunInputsSnapshotOutcome.Refused(
+                RunInputsSnapshotRefusal.TheSnapshotCarriesNoValues(file.toString()),
             )
         }
         val values = document.values()

@@ -152,6 +152,74 @@ class RunInputsSnapshotRefusalTest {
     }
 
     /**
+     * A RECORDED snapshot without a values field is refused, never read as empty.
+     *
+     * The durable writer always writes the field, even for an empty set, so a
+     * modern recorded file that lacks it is an incomplete entry: unknown data
+     * must not become a deliberately empty selection. The refusal names the
+     * rule and the file, and not the rest of the document's content.
+     */
+    @Test
+    fun `a recorded snapshot without values is refused with the rule the reader declared`(
+        @TempDir root: Path,
+    ) {
+        val snapshot = root.resolve("run-inputs.json")
+        Files.writeString(snapshot, """{"schema":"${RunInputsReader.SCHEMA}","note":"$SECRET"}""")
+
+        val refusal = capture { RunInputsReader.readRecorded(snapshot) }
+
+        assertRefusal(
+            refusal,
+            authority = RunInputsSnapshotRefusal.TheSnapshotCarriesNoValues(snapshot.toString()),
+            expected = RunInputsSnapshotRefusal.TheSnapshotCarriesNoValues::class.java,
+            echo = listOf(SECRET),
+        )
+    }
+
+    /**
+     * A RECORDED snapshot with an explicitly empty set of values is accepted.
+     *
+     * The empty map the writer writes for a run that delivered nothing is a
+     * fact, not an absence: it admits the resume the snapshot without the
+     * field above refuses.
+     */
+    @Test
+    fun `a recorded snapshot with an explicitly empty set of values is accepted`(
+        @TempDir root: Path,
+    ) {
+        val snapshot = root.resolve("run-inputs.json")
+        Files.writeString(snapshot, """{"schema":"${RunInputsReader.SCHEMA}","values":{}}""")
+
+        assertEquals(
+            emptyMap<String, String>(),
+            RunInputsReader.readRecorded(snapshot),
+            "the explicitly empty recorded set is the run that delivered nothing",
+        )
+    }
+
+    /**
+     * The INVOCATION snapshot keeps its older reading: no values field, no values.
+     *
+     * [RunInputsReader.read] serves the snapshot a service wrote for the child
+     * it launched, where an absent field has always read as no values delivered.
+     * The strictness belongs to the recorded carrier, whose writer's shape is
+     * known; pinning the difference keeps the two readings from drifting together.
+     */
+    @Test
+    fun `an invocation snapshot without values still reads as no values`(
+        @TempDir root: Path,
+    ) {
+        val snapshot = root.resolve("run-inputs.json")
+        Files.writeString(snapshot, """{"schema":"${RunInputsReader.SCHEMA}"}""")
+
+        assertEquals(
+            emptyMap<String, String>(),
+            RunInputsReader.read(snapshot.toString()),
+            "the invocation snapshot without the field carries no delivered values",
+        )
+    }
+
+    /**
      * The refusal the operator read, and the facts it has to carry.
      *
      * The facts are the ones the guarantee names: the operator READ the sentence, the

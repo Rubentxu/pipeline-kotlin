@@ -87,7 +87,7 @@ internal object RunInputsCarrier {
             }
             return admittedFor(runId, null, invocation)
         }
-        return admittedFor(runId, RunInputsReader.read(file.toString()), invocation)
+        return admittedFor(runId, RunInputsReader.readRecorded(file), invocation)
     }
 
     /** Refuses a run whose record is absent: loss must not be rebuilt as an empty run. */

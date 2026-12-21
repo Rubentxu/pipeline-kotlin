@@ -506,9 +506,11 @@ private fun selectDurableRunIdentity(
         System.err.println("Error: ${e.message}")
         throw CommandRefused(CliExit.InvalidArgument(message = e.message ?: "the run cannot be resumed"))
     }
+    // A reused run keeps the correlation it was recorded with: the token this
+    // invocation minted answers for a fresh run, never for one that already has one.
     return DurableRunIdentity(
         runId = runSelection.runId.value,
-        correlationId = pk1Correlation,
+        correlationId = (runSelection as? DurableRunSelection.Reused)?.correlationId ?: pk1Correlation,
         definitionId = definitionId,
         reused = runSelection is DurableRunSelection.Reused,
         historical = (runSelection as? DurableRunSelection.Reused)?.legacyRecord ?: false,

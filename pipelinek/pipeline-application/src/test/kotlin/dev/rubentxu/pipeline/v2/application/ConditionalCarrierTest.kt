@@ -6,6 +6,7 @@ import dev.rubentxu.pipeline.v2.domain.ParameterOperator
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.dsl.RunInputs
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -212,6 +213,74 @@ class ConditionalCarrierTest {
         val message = (refused as CommandRefused).exit.message
         assertTrue(message.contains("run-1"), "the refusal names the run: $message")
         assertTrue(message.contains("--rerun"), "the refusal names the way out: $message")
+    }
+
+    /**
+     * A modern record without a values field is refused, not read as empty.
+     *
+     * The writer always writes the field, so its absence in a recorded file is
+     * an incomplete durable entry: the unknown must not become the empty set
+     * a run deliberately started with, and the refusal names the rule and the
+     * file instead of rebuilding the run from nothing.
+     */
+    @Test
+    fun `a modern record without a values field is refused instead of read as empty`(
+        @TempDir root: Path,
+    ) {
+        val control = root.resolve("control")
+        val file = RunInputsCarrier.pathOf(control, "run-1")
+        Files.createDirectories(file.parent)
+        Files.writeString(file, """{"schema":"${RunInputsReader.SCHEMA}"}""")
+
+        val refused = runCatching {
+            RunInputsCarrier.admitted(flags(), control, "run-1", historical = false)
+        }.exceptionOrNull()
+
+        assertNotNull(refused, "a record without values was read as a run with no inputs")
+        val message = (refused as CommandRefused).exit.message
+        val rule = RunInputsSnapshotRefusal.TheSnapshotCarriesNoValues(file.toString())
+        assertTrue(message.contains(rule.reason), "the refusal names the rule: $message")
+        assertTrue(message.contains(file.toString()), "the refusal names the file: $message")
+    }
+
+    /**
+     * A refused invocation neither mutates the frozen record nor echoes its values.
+     *
+     * The record holds the values the run was started with and keeps them
+     * byte for byte when an invocation is refused for offering others; the
+     * refusal names the parameter and the run, and no value crosses into it.
+     */
+    @Test
+    fun `a refused invocation leaves the frozen record untouched and echoes no value`(
+        @TempDir root: Path,
+    ) {
+        val control = root.resolve("control")
+        val stored = "the-stored-secret-value"
+        val offered = "the-offered-secret-value"
+        RunInputsCarrier.record(control, "run-1", mapOf("mode" to stored))
+        val file = RunInputsCarrier.pathOf(control, "run-1")
+        val before = Files.readString(file)
+
+        val refused = runCatching {
+            RunInputsCarrier.admitted(
+                flags(parameters = mapOf("mode" to offered)),
+                control,
+                "run-1",
+                historical = false,
+            )
+        }.exceptionOrNull()
+
+        assertNotNull(refused, "an invocation with other values was admitted")
+        val message = (refused as CommandRefused).exit.message
+        assertTrue(message.contains("mode"), "the refusal names the parameter: $message")
+        assertTrue(message.contains("run-1"), "the refusal names the run: $message")
+        assertFalse(message.contains(stored), "the refusal echoed the stored value: $message")
+        assertFalse(message.contains(offered), "the refusal echoed the offered value: $message")
+        assertEquals(
+            before,
+            Files.readString(file),
+            "the refused invocation rewrote the record the run was frozen with",
+        )
     }
 
     /**

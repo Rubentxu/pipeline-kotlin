@@ -37,7 +37,11 @@ internal fun selectDurableRun(
         StoredRunId.Missing -> generateFreshRun(runIdGenerator, correlationId)
     }
     DurableRunPolicy.ResumePriorRun -> when (val stored = runIdDirectory.findLastRunId(definitionId)) {
-        is StoredRunId.Found -> DurableRunSelection.Reused(stored.runId, legacyRecord = stored.legacyFormat)
+        is StoredRunId.Found -> DurableRunSelection.Reused(
+            stored.runId,
+            stored.correlationId ?: correlationId,
+            stored.legacyFormat,
+        )
         StoredRunId.Missing -> throw IllegalArgumentException(
             "No prior run recorded for this pipeline definition; " +
                 "--resume requires a previous run executed with the same --db/--control-root"

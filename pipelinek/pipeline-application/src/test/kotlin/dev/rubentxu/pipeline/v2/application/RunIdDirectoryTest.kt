@@ -131,4 +131,75 @@ class RunIdDirectoryTest {
             RunIdDirectory(root).findLastRunId(DefinitionId("Pipeline"))
         }
     }
+
+    /**
+     * A two-line record carries the correlation it was recorded with.
+     *
+     * The stored correlation is the identity a resume answers to: reading the
+     * record must hand it back, not a fresh token minted by the reader.
+     */
+    @Test
+    fun `a two-line record carries its stored correlation`() {
+        val root = tempDir.resolve("last-run")
+        val definitionId = DefinitionId("sample")
+        RunIdDirectory(root).record(definitionId, RunId("run-01"), CorrelationId("stored"))
+
+        val found = assertInstanceOf(
+            StoredRunId.Found::class.java,
+            RunIdDirectory(root).findLastRunId(definitionId),
+        )
+        assertEquals(RunId("run-01"), found.runId)
+        assertEquals(CorrelationId("stored"), found.correlationId, "the stored correlation is read back")
+        assertFalse(found.legacyFormat, "a two-line record is not a legacy record")
+    }
+
+    /**
+     * A three-line record is refused instead of read as a legacy identity.
+     *
+     * No writer of this product writes a third line, so the extra line cannot be
+     * told from corruption: the record has neither the legacy shape (one line)
+     * nor a valid modern one (a correlation line and nothing after it), and a
+     * resume over it must refuse by name instead of admitting the run as
+     * historical, with no recorded parameters.
+     */
+    @Test
+    fun `a three-line record is refused instead of read as a legacy identity`() {
+        val root = tempDir.resolve("last-run")
+        Files.createDirectories(root)
+        Files.writeString(root.resolve("sample"), "run-01\n\nunexpected\n")
+
+        val thrown = assertThrows(IllegalArgumentException::class.java) {
+            RunIdDirectory(root).findLastRunId(DefinitionId("sample"))
+        }
+        assertTrue(
+            thrown.message?.contains("neither a legacy identity nor a valid correlation line") == true,
+            "the refusal must name the shape it refuses: <${thrown.message}>",
+        )
+        assertTrue(
+            thrown.message?.contains("sample") == true,
+            "the refusal must name the record it refuses: <${thrown.message}>",
+        )
+    }
+
+    /**
+     * A two-line record whose correlation line is blank is refused the same way.
+     *
+     * A blank second line is not a legacy record — those have one line — and not
+     * a modern one either: it carries no correlation a resume could answer to,
+     * so the ambiguity refuses instead of being read as history.
+     */
+    @Test
+    fun `a two-line record with a blank correlation line is refused`() {
+        val root = tempDir.resolve("last-run")
+        Files.createDirectories(root)
+        Files.writeString(root.resolve("sample"), "run-01\n\n")
+
+        val thrown = assertThrows(IllegalArgumentException::class.java) {
+            RunIdDirectory(root).findLastRunId(DefinitionId("sample"))
+        }
+        assertTrue(
+            thrown.message?.contains("neither a legacy identity nor a valid correlation line") == true,
+            "the refusal must name the shape it refuses: <${thrown.message}>",
+        )
+    }
 }

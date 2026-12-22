@@ -93,27 +93,15 @@ class DurableResumeInputsIntegrationTest {
         assertEquals(0, first.exit, "the first run did not finish well: ${first.output}")
         val runId = runIdOf(first.output)
         val recorded = eventsOf(runId)
-        assertEquals(
-            listOf("base", "deploy"),
-            stagesOf(recorded),
-            "the first run did not announce the stage the delivered value gates",
-        )
+        assertEquals(listOf("base", "deploy"), stagesOf(recorded), "the first run did not announce the stage the delivered value gates")
 
         val resumed = run(script = script, extra = arrayOf("--resume"))
 
         assertEquals(0, resumed.exit, "the resumed run did not finish well: ${resumed.output}")
-        assertEquals(
-            runId,
-            runIdOf(resumed.output),
-            "the resume did not reuse the run id of the run it resumed",
-        )
+        assertEquals(runId, runIdOf(resumed.output), "the resume did not reuse the run id of the run it resumed")
         val mark = recorded.maxOf { it.sequence }
         val ofTheResume = eventsOf(runId).filter { it.sequence > mark }
-        assertEquals(
-            listOf("base", "deploy"),
-            stagesOf(ofTheResume),
-            "the resumed invocation rebuilt the plan without the stage the run was started with",
-        )
+        assertEquals(listOf("base", "deploy"), stagesOf(ofTheResume), "the resumed invocation rebuilt the plan without the stage the run was started with")
     }
 
     @Test
@@ -124,37 +112,15 @@ class DurableResumeInputsIntegrationTest {
         assertEquals(0, first.exit, "the first run did not finish well: ${first.output}")
         val runId = runIdOf(first.output)
         val recorded = eventsOf(runId)
-        assertEquals(
-            listOf("base"),
-            stagesOf(recorded),
-            "the first run did not run with the default its declaration carries",
-        )
+        assertEquals(listOf("base"), stagesOf(recorded), "the first run did not run with the default its declaration carries")
 
         val resumed = run("deploy=true", script = script, extra = arrayOf("--resume"))
 
-        assertEquals(
-            2,
-            resumed.exit,
-            "the resume that delivers other parameters was not refused as an invocation error: " +
-                resumed.output,
-        )
-        assertTrue(
-            resumed.output.contains("deploy"),
-            "the refusal does not name the parameter it refuses: ${resumed.output}",
-        )
-        assertTrue(
-            resumed.output.contains(runId),
-            "the refusal does not name the run whose parameters it protects: ${resumed.output}",
-        )
-        assertFalse(
-            resumed.output.contains("deploying"),
-            "the refused resume executed a step: ${resumed.output}",
-        )
-        assertEquals(
-            recorded.size,
-            eventsOf(runId).size,
-            "the refused resume wrote into the journal of a run it could not reproduce",
-        )
+        assertEquals(2, resumed.exit, "the resume that delivers other parameters was not refused as an invocation error: " + resumed.output)
+        assertTrue(resumed.output.contains("deploy"), "the refusal does not name the parameter it refuses: ${resumed.output}")
+        assertTrue(resumed.output.contains(runId), "the refusal does not name the run whose parameters it protects: ${resumed.output}")
+        assertFalse(resumed.output.contains("deploying"), "the refused resume executed a step: ${resumed.output}")
+        assertEquals(recorded.size, eventsOf(runId).size, "the refused resume wrote into the journal of a run it could not reproduce")
     }
 
     /**

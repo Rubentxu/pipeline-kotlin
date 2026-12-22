@@ -215,12 +215,8 @@ class OptionProviderStartupIntegrationTest {
 
     /** The run id of the launch receipt the CLI printed. */
     private fun runIdOf(output: String): String {
-        val receipt = output.lineSequence()
-            .mapNotNull { line ->
-                runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull()
-            }
-            .firstOrNull { it["runId"] != null }
-            ?: throw AssertionError("the CLI printed no launch receipt: $output")
+        val receipt = output.lineSequence().mapNotNull { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
+            .firstOrNull { it["runId"] != null } ?: throw AssertionError("the CLI printed no launch receipt: $output")
         return receipt.getValue("runId").jsonPrimitive.content
     }
 
@@ -359,12 +355,7 @@ class OptionProviderStartupIntegrationTest {
 
     /** The argv of a durable invocation over this lane's store and control root. */
     private fun durableArguments(script: Path, params: List<String>, vararg extra: String): List<String> =
-        listOf(
-            "run",
-            "--db", db.toString(),
-            "--control-root", control.toString(),
-            "--format", "jsonl",
-        ) + params + extra + script.toString()
+        listOf("run", "--db", db.toString(), "--control-root", control.toString(), "--format", "jsonl") + params + extra + script.toString()
 
     /**
      * Runs the CLI in a child JVM of its own through the product's durable task port, with

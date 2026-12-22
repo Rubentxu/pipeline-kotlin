@@ -15,8 +15,10 @@ import dev.rubentxu.pipeline.v2.credentials.api.SecretPatternRegistry
 import dev.rubentxu.pipeline.v2.credentials.executor.SecretMaskingStrictness
 import dev.rubentxu.pipeline.v2.domain.CompiledPipeline
 import dev.rubentxu.pipeline.v2.domain.CorrelationId
+import dev.rubentxu.pipeline.v2.domain.DefinitionId
 import dev.rubentxu.pipeline.v2.domain.RunId
 import dev.rubentxu.pipeline.v2.domain.RunOutcome
+import dev.rubentxu.pipeline.v2.domain.step.RunParameterValues
 import dev.rubentxu.pipeline.v2.events.DomainEvent
 import dev.rubentxu.pipeline.v2.events.SagaTerminal
 import dev.rubentxu.pipeline.v2.events.durable.DurableStores
@@ -194,21 +196,7 @@ private fun runDurablePipelineOwned(
     // A REUSED run keeps the admission it was started with: its recorded values are
     // checked against the local rules only, and no provider is asked again, so a catalog
     // that changed since the run started cannot refuse the resume.
-    val runParameters = parametersOf(ownership, compiledPipeline)
-
-    // The recoverable reference is published HERE, once the admission has concluded.
-    // Persisting the values and admitting them are different facts: a fresh candidate
-    // records its inputs and takes its lease in [acquireDurableOwnership], but until the
-    // declaration has accepted those values its identity must not become the run a later
-    // `--resume` selects — a refusal, or a cut, in between would otherwise leave the
-    // next resume executing a run that was never admitted, under the local rules only.
-    // A script that produced no pipeline and no entry point never reached an admission,
-    // so it publishes nothing either. A reused run was published when it was admitted;
-    // publishing again would only rename the same fact.
-    if (!ownership.resumed && (compiledPipeline != null || scripted.entryPoint != null)) {
-        RunIdDirectory(controlDirRoot.resolve("last-run"))
-            .record(definition.definitionId, RunId(runId), ownership.correlationId)
-    }
+    val runParameters = admitAndPublish(ownership, controlDirRoot, definition.definitionId, compiledPipeline, scripted)
 
     // Build orchestrator with all durable dependencies
     // SAGA / durable run: the durable Saga obligations live in the SAME database as the journal and
@@ -687,6 +675,34 @@ internal fun <S> acquireDurableLease(
         }
     }
     return DurableLease(runOwner = runOwner, leaseEpoch = leaseEpoch)
+}
+
+/**
+ * Admit the parameters of [ownership]'s run and, for a fresh run, publish its
+ * recoverable reference once that admission has concluded.
+ *
+ * Persisting the values and admitting them are different facts: a fresh candidate
+ * records its inputs and takes its lease in [acquireDurableOwnership], but until the
+ * declaration has accepted those values its identity must not become the run a later
+ * `--resume` selects — a refusal, or a cut, in between would otherwise leave the next
+ * resume executing a run that was never admitted, under the local rules only. A
+ * script that produced no pipeline and no entry point never reached an admission, so
+ * it publishes nothing. A reused run was published when it was admitted; publishing
+ * again would only rename the same fact.
+ */
+private fun admitAndPublish(
+    ownership: DurableOwnership,
+    controlDirRoot: Path,
+    definitionId: DefinitionId,
+    compiledPipeline: CompiledPipeline?,
+    scripted: ScriptedFrontend,
+): RunParameterValues {
+    val runParameters = parametersOf(ownership, compiledPipeline)
+    if (!ownership.resumed && (compiledPipeline != null || scripted.entryPoint != null)) {
+        RunIdDirectory(controlDirRoot.resolve("last-run"))
+            .record(definitionId, RunId(ownership.runId), ownership.correlationId)
+    }
+    return runParameters
 }
 
 /**

@@ -389,7 +389,8 @@ class DurableResumeInputsIntegrationTest {
         assertFalse(refused.output.contains("deploying"), "the refused candidate executed a step: ${refused.output}")
         val resumed = run(script = script, extra = arrayOf("--resume"))
         assertEquals(0, resumed.exit, "the resume did not finish well: ${resumed.output}")
-        assertEquals(listOf(runId, "corr-original"), listOf(runIdOf(resumed.output), correlationOf(resumed.output)), "the resume executed the refused candidate instead of the admitted run")
+        assertEquals(listOf(runId, "corr-original"), listOf(runIdOf(resumed.output), correlationOf(resumed.output)),
+            "the resume executed the refused candidate instead of the admitted run")
     }
 
     /**
@@ -406,7 +407,8 @@ class DurableResumeInputsIntegrationTest {
         val first = run("deploy=true", script = script, extra = arrayOf("--correlation-id", "corr-original"))
         assertEquals(0, first.exit, "the first run did not finish well: ${first.output}")
         val runId = runIdOf(first.output)
-        val volatile = runCli(listOf("run", "--control-root", control.toString(), "--format", "jsonl", "--param", "deploy=true", "--param", "extra=x", script.toString()))
+        val volatile = runCli(listOf("run", "--control-root", control.toString(), "--format", "jsonl",
+            "--param", "deploy=true", "--param", "extra=x", script.toString()))
         assertEquals(2, volatile.exit, "the volatile run the declaration refuses was admitted: ${volatile.output}")
         val resumed = run(script = script, extra = arrayOf("--resume"))
         assertEquals(0, resumed.exit, "the resume did not finish well: ${resumed.output}")

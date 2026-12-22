@@ -196,6 +196,20 @@ private fun runDurablePipelineOwned(
     // that changed since the run started cannot refuse the resume.
     val runParameters = parametersOf(ownership, compiledPipeline)
 
+    // The recoverable reference is published HERE, once the admission has concluded.
+    // Persisting the values and admitting them are different facts: a fresh candidate
+    // records its inputs and takes its lease in [acquireDurableOwnership], but until the
+    // declaration has accepted those values its identity must not become the run a later
+    // `--resume` selects — a refusal, or a cut, in between would otherwise leave the
+    // next resume executing a run that was never admitted, under the local rules only.
+    // A script that produced no pipeline and no entry point never reached an admission,
+    // so it publishes nothing either. A reused run was published when it was admitted;
+    // publishing again would only rename the same fact.
+    if (!ownership.resumed && (compiledPipeline != null || scripted.entryPoint != null)) {
+        RunIdDirectory(controlDirRoot.resolve("last-run"))
+            .record(definition.definitionId, RunId(runId), ownership.correlationId)
+    }
+
     // Build orchestrator with all durable dependencies
     // SAGA / durable run: the durable Saga obligations live in the SAME database as the journal and
     // the event log, through the same connection factory. One authority for the run's durable
@@ -703,6 +717,8 @@ private data class DurableOwnership(
     val deliveredParameters: Map<String, String>,
     /** Whether the run was reused, so its values keep the admission they started with. */
     val resumed: Boolean,
+    /** The correlation the run answers to, published with its identity once it is admitted. */
+    val correlationId: CorrelationId,
 )
 
 /**
@@ -735,15 +751,18 @@ private fun acquireDurableOwnership(
     )
     val runId = identity.runId
     // THE VALUES THE RUN IS BUILT FROM belong to the run, not to the invocation that reaches
-    // it: a fresh run records the values of this invocation, then takes its lease, and only
-    // then publishes its identity — so a crash before the publication leaves a record and a
-    // lease no run points at, never a published run resumable without its values, and never
-    // a candidate that displaces the run that was resumable before it. A reused run is built
-    // from the values recorded for it — an invocation that delivers others, or whose record
-    // is absent or unreadable, is refused here, before the receipt is printed and before
-    // anything of the run is compiled or executed. The lease precedes the admission of a
-    // reused run, and for a fresh one it precedes the publication, whose minted identity
-    // nobody else can hold yet.
+    // it: a fresh run records the values of this invocation and takes its lease, but its
+    // identity is NOT published here — the caller publishes it only once the admission of
+    // those values against the declaration has concluded. Persisting the values and
+    // admitting them are different facts, so a refusal or a crash in between leaves a
+    // record and a lease no run points at: never a published run resumable without its
+    // values, and never a candidate that displaces the run that was resumable before it
+    // without having been admitted. A reused run is built from the values recorded for
+    // it — an invocation that delivers others, or whose record is absent or unreadable,
+    // is refused here, before the receipt is printed and before anything of the run is
+    // compiled or executed. The lease precedes the admission of a reused run, and for a
+    // fresh one it precedes the admission and the publication that follows it, whose
+    // minted identity nobody else can hold yet.
     val lease: DurableLease
     val deliveredParameters: Map<String, String>
     if (identity.reused) {
@@ -758,8 +777,8 @@ private fun acquireDurableOwnership(
         val invocation = RunParameters.delivered(config)
         RunInputsCarrier.record(controlDirRoot, runId, invocation)
         lease = acquireDurableLease(scope, runId, leaseStore)
-        RunIdDirectory(controlDirRoot.resolve("last-run"))
-            .record(identity.definitionId, RunId(runId), identity.correlationId)
+        // No publication here: the caller publishes the identity with
+        // [DurableOwnership.correlationId] once the admission has concluded.
         deliveredParameters = invocation
     }
     // The stashes the run was started with are placed while the run holds its lease and
@@ -785,6 +804,7 @@ private fun acquireDurableOwnership(
         lease = lease,
         deliveredParameters = deliveredParameters,
         resumed = identity.reused,
+        correlationId = identity.correlationId,
     )
 }
 

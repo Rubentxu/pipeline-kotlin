@@ -121,7 +121,6 @@ private fun runVolatilePipelineOwned(
         config = config,
         eventStore = eventStore,
         controlDirRoot = controlDirRoot,
-        definitionId = definition.definitionId,
         deliveredParameters = deliveredParameters,
     )
     val runId: String = identity.runId
@@ -156,6 +155,16 @@ private fun runVolatilePipelineOwned(
     // produced, and carried by the run so a step can read the effective value. The check
     // is HERE because this is the first moment the product knows what the script declares.
     val runParameters = RunParameters.effective(deliveredParameters, compiledPipeline)
+
+    // The recoverable reference is published HERE, once the admission has concluded —
+    // the same order the durable world keeps. Over a shared control root this identity
+    // is the one a later durable `--resume` selects, so a candidate the declaration
+    // refuses must not publish over the run that was admitted before it. A script that
+    // produced no pipeline never reached an admission, so it publishes nothing either.
+    if (compiledPipeline != null) {
+        RunIdDirectory(controlDirRoot.resolve("last-run"))
+            .record(definition.definitionId, RunId(runId), identity.correlationId)
+    }
 
     // The seams of this run, in the ONE order every run uses. The order is written down in
     // the contract (composeRunSeams) and not here, so that this branch and the durable one
@@ -356,7 +365,10 @@ private fun runVolatilePipelineOwned(
  * minimum data is persisted before the identity is published instead: the
  * values the run was started with are recorded under the fresh identity
  * first, so a control root shared with the durable world never holds a
- * published run that carries no recorded parameters.
+ * published run that carries no recorded parameters. The publication itself
+ * waits for the admission of those values, as it does in the durable world:
+ * the caller publishes the identity only once the declaration has accepted
+ * them, so a refused candidate never becomes the recoverable run.
  */
 private data class VolatileRunIdentity(
     val runId: String,
@@ -368,20 +380,19 @@ private fun establishVolatileIdentity(
     config: CliFlags,
     eventStore: dev.rubentxu.pipeline.v2.events.EventSink,
     controlDirRoot: Path,
-    definitionId: dev.rubentxu.pipeline.v2.domain.DefinitionId,
     deliveredParameters: Map<String, String>,
 ): VolatileRunIdentity {
-    val runIdDirectory = RunIdDirectory(controlDirRoot.resolve("last-run"))
     val fresh = UuidRunIdGenerator().next()
     // build the correlationId once here at
     // the CLI boundary so both the durable last-run record and the
     // in-memory RunCorrelated event share the same token.
     val correlationId: CorrelationId = config.correlationId?.let { CorrelationId(it) }
         ?: UuidCorrelationIdGenerator().next()
-    // The values first, the identity after: a crash between the two writes
-    // leaves a record no run points at, never a published run without them.
+    // The values first, the identity after admission: a crash between the
+    // writes leaves a record no run points at, never a published run without
+    // them, and the caller publishes the identity only once the declaration
+    // has admitted the values.
     RunInputsCarrier.record(controlDirRoot, fresh.value, deliveredParameters)
-    runIdDirectory.record(definitionId, fresh, correlationId)
     val runId: String = fresh.value
     // emit the RunCorrelated event on the
     // event sink so a consumer can join durable state to the

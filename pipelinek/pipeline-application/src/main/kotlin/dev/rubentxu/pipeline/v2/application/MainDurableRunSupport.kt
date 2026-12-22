@@ -8,12 +8,14 @@ import dev.rubentxu.pipeline.v2.domain.RunIdGenerator
  * - [selectDurableRun] routes a [DurableRunPolicy] to either a reused run
  *   or a freshly generated one. Selection GENERATES a fresh identity but does
  *   not publish it: the caller records the run's inputs, takes the run's
- *   lease, and only then publishes the identity with [RunIdDirectory.record],
- *   so a crash before the publication leaves an orphan record nobody points
- *   at and the previously published run stays the resumable one — never a
- *   candidate that displaces it without having been confirmed.
+ *   lease, and publishes the identity with [RunIdDirectory.record] only once
+ *   the declaration has admitted those inputs, so a refusal or a crash
+ *   before the publication leaves an orphan record nobody points at and the
+ *   previously published run stays the resumable one — never a candidate
+ *   that displaces it without having been admitted.
  * - [generateFreshRun] only mints the identity; publishing is the caller's
- *   last step, after [RunInputsCarrier.record] and after the lease.
+ *   last step, after [RunInputsCarrier.record], after the lease and after
+ *   the admission of the run's parameters.
  * Both helpers are stateless (no closures over Main.kt state), so they live
  * alongside the durable-run types ([DurableRunPolicy], [RunIdDirectory],
  * [StoredRunId], [DurableRunSelection], [RunIdGenerator]) in the same package.
@@ -55,10 +57,11 @@ internal fun selectDurableRun(
  * Mints a fresh run identity WITHOUT publishing it.
  *
  * Publishing is deliberately not done here: the caller records the run's inputs
- * under the minted identity and takes the run's lease, and publishes the
- * identity only after both. A crash before the publication then leaves a
- * record no run points at, and the previously published run —record
- * included— stays the resumable one.
+ * under the minted identity, takes the run's lease, and publishes the
+ * identity only after the admission of its parameters has concluded. A
+ * refusal or a crash before the publication then leaves a record no run
+ * points at, and the previously published run —record included— stays the
+ * resumable one.
  */
 internal fun generateFreshRun(
     runIdGenerator: RunIdGenerator,

@@ -16,6 +16,9 @@ import dev.rubentxu.pipeline.v2.dsl.RunInputs
 import dev.rubentxu.pipeline.v2.dsl.RunInputsRefusal
 import dev.rubentxu.pipeline.v2.sdk.runtime.durable.task.ProcessDurableTaskRuntime
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -177,6 +180,52 @@ class OptionProviderStartupIntegrationTest {
             resumed.exit,
             "the resume reevaluated a mutable catalog: ${resumed.output}",
         )
+    }
+
+    /**
+     * A stale `--rerun` publishes nothing, and the admitted run resumes unasked.
+     *
+     * The first run is admitted while the catalog offers `main`. A rerun started
+     * after `main` was withdrawn records its inputs but is refused as stale, so its
+     * identity never becomes the recoverable one. The resume that follows selects
+     * the admitted run, executes it without asking the provider — the admission it
+     * started with is the admission it keeps — and never executes the stale candidate.
+     */
+    @Test
+    fun `a stale rerun does not displace the admitted run, whose resume asks no provider`() {
+        val script = writeDynamicScript(CONTROLLED_PROVIDER)
+        val params = listOf("--param", "repo=acme/app", "--param", "branch=main")
+        val stale = RunInputsRefusal.TheOptionIsStale("branch").reason
+
+        val first = runCli(durableArguments(script, params), MODE_OFFER)
+        assertEquals(0, first.exit, "the first durable run did not finish well: ${first.output}")
+        val admittedRunId = runIdOf(first.output)
+
+        val refused = runCli(durableArguments(script, params, "--rerun"), MODE_WITHDRAWN)
+        assertEquals(2, refused.exit, "the stale rerun was admitted: ${refused.output}")
+        assertTrue(refused.output.contains(stale), "the stale refusal does not name the stale rule: ${refused.output}")
+        assertFalse(refused.output.contains(BODY_WORD), "the stale candidate executed a step: ${refused.output}")
+
+        Files.deleteIfExists(root.resolve("questions.count"))
+        val resumed = runCli(durableArguments(script, params, "--resume"), MODE_WITHDRAWN)
+        assertEquals(0, resumed.exit, "the resume executed the stale candidate or reevaluated the catalog: ${resumed.output}")
+        assertEquals(admittedRunId, runIdOf(resumed.output), "the resume did not select the admitted run")
+        assertEquals(
+            0,
+            linesOf(root.resolve("questions.count")),
+            "the resume asked the provider about a run admitted when it started",
+        )
+    }
+
+    /** The run id of the launch receipt the CLI printed. */
+    private fun runIdOf(output: String): String {
+        val receipt = output.lineSequence()
+            .mapNotNull { line ->
+                runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull()
+            }
+            .firstOrNull { it["runId"] != null }
+            ?: throw AssertionError("the CLI printed no launch receipt: $output")
+        return receipt.getValue("runId").jsonPrimitive.content
     }
 
     @Test

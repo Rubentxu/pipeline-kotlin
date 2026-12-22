@@ -23,7 +23,10 @@ import java.nio.file.Path
  * invocation's values are recorded under its run id BEFORE the run's identity is published,
  * and are the run's values: a crash before the publication leaves a record no run points
  * at, never a published run without its values, and the previously published run stays
- * the resumable one. When the run already exists, the recorded
+ * the resumable one. The publication waits until the declaration has admitted those
+ * values, because recording them and admitting them are different facts: a run that
+ * was recorded but refused —or cut before its admission concluded— must never become
+ * the run a resume selects. When the run already exists, the recorded
  * values govern, and an invocation that delivers different ones is refused BY NAME before
  * any compilation, receipt or step of that invocation happens.
  *

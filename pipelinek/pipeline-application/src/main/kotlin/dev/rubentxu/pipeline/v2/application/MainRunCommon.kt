@@ -38,7 +38,7 @@ import java.nio.file.Path
  * supplied event sink AND the [LaunchReceipt] JSON line on stdout.
  *
  * Called at the moment durable state is established (lease acquired for
- * the durable branch; RunIdDirectory record for the in-memory branch).
+ * the durable branch; inputs recorded for the in-memory branch).
  * The event is the durable witness of the correlation; the receipt is
  * the immediate stdout confirmation. Both are emitted in the same
  * order so a consumer reading the event log + stdout can join them

@@ -41,7 +41,7 @@ STUB = """#!/bin/bash
 case "$STUB_CASE" in
   fail_xml)
     mkdir -p target/surefire-reports
-    printf '<testsuite name="Sample"><testcase name="sample"><failure message="boom"/></testcase></testsuite>' > target/surefire-reports/TEST-Sample.xml
+    printf '<testsuite name="Sample" tests="1" failures="1" errors="0" skipped="0"><testcase name="sample"><failure message="boom"/></testcase></testsuite>' > target/surefire-reports/TEST-Sample.xml
     echo OK_Sample
     echo ERR_Sample >&2
     echo "[INFO] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0"
@@ -67,7 +67,7 @@ case "$STUB_CASE" in
     ;;
   pass_xml)
     mkdir -p target/surefire-reports
-    printf '<testsuite name="Sample"><testcase name="sample"/></testsuite>' > target/surefire-reports/TEST-Sample.xml
+    printf '<testsuite name="Sample" tests="1" failures="0" errors="0" skipped="0"><testcase name="sample"/></testsuite>' > target/surefire-reports/TEST-Sample.xml
     echo OK_Sample
     echo ERR_Sample >&2
     echo "[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0"
@@ -75,7 +75,7 @@ case "$STUB_CASE" in
     ;;
   skip_no_engine_xml)
     mkdir -p target/surefire-reports
-    printf '<testsuite name="Sample" skipped="1"><testcase name="sample"><skipped/></testcase></testsuite>' > target/surefire-reports/TEST-Sample.xml
+    printf '<testsuite name="Sample" tests="1" failures="0" errors="0" skipped="1"><testcase name="sample"><skipped/></testcase></testsuite>' > target/surefire-reports/TEST-Sample.xml
     echo "Could not find a valid Docker environment. Please check configuration."
     echo "[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 1"
     exit 0
@@ -83,6 +83,34 @@ case "$STUB_CASE" in
   skip_no_engine_no_xml)
     echo "Could not find a valid Docker environment. Please check configuration."
     echo "[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 1"
+    exit 0
+    ;;
+  skip_warning_xml)
+    mkdir -p target/surefire-reports
+    printf '<testsuite name="Sample" tests="1" failures="0" errors="0" skipped="1"><testcase name="sample"><skipped/></testcase></testsuite>' > target/surefire-reports/TEST-Sample.xml
+    echo "[WARNING] Tests run: 1, Failures: 0, Errors: 0, Skipped: 1"
+    exit 0
+    ;;
+  skip_warning_docker_xml)
+    mkdir -p target/surefire-reports
+    printf '<testsuite name="Sample" tests="1" failures="0" errors="0" skipped="1"><testcase name="sample"><skipped/></testcase></testsuite>' > target/surefire-reports/TEST-Sample.xml
+    echo "Could not find a valid Docker environment. Please check configuration."
+    echo "[WARNING] Tests run: 1, Failures: 0, Errors: 0, Skipped: 1"
+    exit 0
+    ;;
+  fail_docker_xml)
+    mkdir -p target/surefire-reports
+    printf '<testsuite name="Sample" tests="1" failures="1" errors="0" skipped="0"><testcase name="sample"><failure message="boom"/></testcase></testsuite>' > target/surefire-reports/TEST-Sample.xml
+    echo "Could not find a valid Docker environment. Please check configuration."
+    echo "[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0"
+    exit 1
+    ;;
+  skip_warning_no_xml)
+    echo "[WARNING] Tests run: 1, Failures: 0, Errors: 0, Skipped: 1"
+    exit 0
+    ;;
+  pass_no_xml)
+    echo "[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0"
     exit 0
     ;;
 esac
@@ -250,6 +278,31 @@ class PetclinicExampleLaw(unittest.TestCase):
         self.assertEqual(copied, [])
         self.assertIn("containers-suite=NOT_RUN containers-reason=no-container-engine", out)
         self.assertNotIn("JUnit copy failed", out)
+
+    def test_warning_omission_verdict_matches_the_canonical_recipe(self):
+        # PKH-926: a fully skipped suite logs its totals at WARNING; the Docker
+        # phrase never annuls a red attempt, and a green run with no XML fails.
+        cases = [
+            ("skip_warning_xml", "containers-suite=NOT_RUN containers-reason=the-suite-skipped-its-tests"),
+            ("skip_warning_docker_xml", "containers-suite=NOT_RUN containers-reason=no-container-engine"),
+            ("fail_docker_xml", "containers-suite=FAILED containers-reason=suite-failed"),
+            ("pass_no_xml", "containers-suite=FAILED containers-reason=no-xml-report"),
+            ("skip_warning_no_xml", "containers-suite=NOT_RUN containers-reason=the-suite-skipped-its-tests"),
+        ]
+        for case, verdict in cases:
+            with self.subTest(case=case):
+                code, out, _, _ = self.run_stage("containers", case)
+                self.assertEqual(code == 0, "NOT_RUN" in verdict)
+                self.assertIn(verdict, out)
+        code, out, copied, _ = self.run_stage("containers", "skip_warning_xml")
+        self.assertIn("containers-skipped=1", out)
+        self.assertEqual(copied, ["TEST-Sample.xml"])
+        _, out, _, _ = self.run_stage("containers", "pass_no_xml")
+        self.assertIn("containers-xml=no", out)
+        for suite in ("unit", "integration"):
+            with self.subTest(suite=suite):
+                code, _, _, _ = self.run_stage(suite, "skip_warning_xml")
+                self.assertNotEqual(code, 0)
 
 
 if __name__ == "__main__":

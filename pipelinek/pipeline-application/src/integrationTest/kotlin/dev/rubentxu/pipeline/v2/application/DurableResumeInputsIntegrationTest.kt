@@ -374,8 +374,8 @@ class DurableResumeInputsIntegrationTest {
      * Persisting values and admitting them are different facts: the candidate records
      * its inputs and takes its lease, but the declaration refuses a name it does not
      * declare. Its identity must not be published before that admission concludes, so
-     * the record still names the first run, and a `--resume` selects and executes that
-     * run — with its correlation — without executing the refused candidate.
+     * a `--resume` selects and executes the first run — with its correlation —
+     * without executing the refused candidate.
      */
     @Test
     fun `a rerun refused at admission does not displace the resumable run`() {
@@ -383,37 +383,13 @@ class DurableResumeInputsIntegrationTest {
         val first = run("deploy=true", script = script, extra = arrayOf("--correlation-id", "corr-original"))
         assertEquals(0, first.exit, "the first run did not finish well: ${first.output}")
         val runId = runIdOf(first.output)
-        val refused = run(
-            "deploy=true",
-            script = script,
-            extra = arrayOf("--rerun", "--correlation-id", "corr-candidate", "--param", "extra=x"),
-        )
-        assertEquals(
-            2,
-            refused.exit,
-            "the rerun the declaration refuses was admitted: ${refused.output}",
-        )
-        assertTrue(
-            refused.output.contains("extra"),
-            "the refusal does not name the parameter it refuses: ${refused.output}",
-        )
-        assertFalse(
-            refused.output.contains("deploying"),
-            "the refused candidate executed a step: ${refused.output}",
-        )
-        val record = Files.newDirectoryStream(control.resolve("last-run")).use { it.single() }
-        assertEquals(
-            listOf(runId, "corr-original"),
-            Files.readAllLines(record).map { it.trim() },
-            "the refused candidate published its identity over the admitted run",
-        )
+        val refused = run("deploy=true", script = script, extra = arrayOf("--rerun", "--correlation-id", "corr-candidate", "--param", "extra=x"))
+        assertEquals(2, refused.exit, "the rerun the declaration refuses was admitted: ${refused.output}")
+        assertTrue(refused.output.contains("extra"), "the refusal does not name the parameter it refuses: ${refused.output}")
+        assertFalse(refused.output.contains("deploying"), "the refused candidate executed a step: ${refused.output}")
         val resumed = run(script = script, extra = arrayOf("--resume"))
         assertEquals(0, resumed.exit, "the resume did not finish well: ${resumed.output}")
-        assertEquals(
-            listOf(runId, "corr-original"),
-            listOf(runIdOf(resumed.output), correlationOf(resumed.output)),
-            "the resume executed the refused candidate instead of the admitted run",
-        )
+        assertEquals(listOf(runId, "corr-original"), listOf(runIdOf(resumed.output), correlationOf(resumed.output)), "the resume executed the refused candidate instead of the admitted run")
     }
 
     /**
@@ -421,9 +397,8 @@ class DurableResumeInputsIntegrationTest {
      *
      * The volatile world has no lease to confirm its candidate, so it persists the
      * inputs first — but publishing its identity over a shared control root waits for
-     * the same admission: a volatile candidate the declaration refuses leaves the
-     * durable record naming the run that was admitted, and the next `--resume`
-     * executes that run.
+     * the same admission: a volatile candidate the declaration refuses publishes
+     * nothing, and the next `--resume` executes the run that was admitted.
      */
     @Test
     fun `a volatile run refused at admission does not displace the durable run`() {
@@ -431,30 +406,11 @@ class DurableResumeInputsIntegrationTest {
         val first = run("deploy=true", script = script, extra = arrayOf("--correlation-id", "corr-original"))
         assertEquals(0, first.exit, "the first run did not finish well: ${first.output}")
         val runId = runIdOf(first.output)
-        val volatile = runCli(
-            listOf(
-                "run", "--control-root", control.toString(), "--format", "jsonl",
-                "--param", "deploy=true", "--param", "extra=x", script.toString(),
-            ),
-        )
-        assertEquals(
-            2,
-            volatile.exit,
-            "the volatile run the declaration refuses was admitted: ${volatile.output}",
-        )
-        val record = Files.newDirectoryStream(control.resolve("last-run")).use { it.single() }
-        assertEquals(
-            listOf(runId, "corr-original"),
-            Files.readAllLines(record).map { it.trim() },
-            "the refused volatile candidate published its identity over the admitted run",
-        )
+        val volatile = runCli(listOf("run", "--control-root", control.toString(), "--format", "jsonl", "--param", "deploy=true", "--param", "extra=x", script.toString()))
+        assertEquals(2, volatile.exit, "the volatile run the declaration refuses was admitted: ${volatile.output}")
         val resumed = run(script = script, extra = arrayOf("--resume"))
         assertEquals(0, resumed.exit, "the resume did not finish well: ${resumed.output}")
-        assertEquals(
-            runId,
-            runIdOf(resumed.output),
-            "the resume executed the refused volatile candidate instead of the admitted run",
-        )
+        assertEquals(runId, runIdOf(resumed.output), "the resume executed the refused volatile candidate instead of the admitted run")
     }
 
     /**

@@ -210,11 +210,7 @@ class OptionProviderStartupIntegrationTest {
         val resumed = runCli(durableArguments(script, params, "--resume"), MODE_WITHDRAWN)
         assertEquals(0, resumed.exit, "the resume executed the stale candidate or reevaluated the catalog: ${resumed.output}")
         assertEquals(admittedRunId, runIdOf(resumed.output), "the resume did not select the admitted run")
-        assertEquals(
-            0,
-            linesOf(root.resolve("questions.count")),
-            "the resume asked the provider about a run admitted when it started",
-        )
+        assertEquals(0, linesOf(root.resolve("questions.count")), "the resume asked the provider about a run admitted when it started")
     }
 
     /** The run id of the launch receipt the CLI printed. */

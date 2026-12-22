@@ -432,6 +432,10 @@ DECLARED_EXECUTABLES = {
         "script census over scratch result directories and starts nothing of "
         "the product"
     ),
+    "scripts/test_verify_verdict.py": (
+        "the law of the gate verdict: it runs the gate script over scratch "
+        "repositories with a substituted build and starts nothing of the product"
+    ),
     "scripts/test_petclinic_example.py": (
         "the law of the worked-out example reports: it runs the declared "
         "stage fragments with a substituted build tool over scratch "

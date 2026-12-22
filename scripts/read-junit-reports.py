@@ -44,17 +44,20 @@ report, and the modification time is read in-process:
 
 It prints exactly one verdict line and exits zero only for the first shape:
 
-    OK <reports> <tests> <failed> <skipped> <rewritten> <module>
+    OK <reports> <declared> <executed> <failed> <skipped> <rewritten> <unknown> <module>
     NO_REPORT <module>     the lane wrote no report at all
     NOTHING_RAN <module>   the reports declare no executed test
     NO_COUNTERS <module>   a report parses and declares no usable counter
     UNREADABLE <module>    a report is present and cannot be read
 
-`failed` adds the failures and the errors the reports declare; `skipped` is
-counted apart, because a row that did not measure is not a row that failed.
-`rewritten` counts the reports whose moment is not older than SINCE: the ones
-this run wrote, against the ones it inherited from an earlier invocation over
-the same inputs. When several reports refuse, the first one in path order
+`declared` is the `tests` the reports declare; `executed` is declared minus
+`skipped`, because a skipped row was declared but did not run and must not be
+counted as executed. `failed` adds failures and errors (a subset of executed).
+SINCE is the lane start in nanoseconds: a report after it was rewritten by
+this run, before it was inherited, and exactly at it -- or inside the second
+(or millisecond) a coarser SINCE names, or with no SINCE at all -- its
+provenance is `unknown`, never guessed as rewritten on a temporal coincidence.
+When several reports refuse, the first one in path order
 decides between NO_COUNTERS and UNREADABLE, and every refusing report is
 named on the error stream with its reason, so no refusal is hidden behind
 another. A read failure is told apart from a missing report: the file is
@@ -135,6 +138,10 @@ def read_report_typed(
             )
         declared[name] = int(text)
 
+    if declared["skipped"] > declared["tests"]:
+        return None, 'the root declares more "skipped" than "tests"', UNDECLARED
+    if declared["failures"] + declared["errors"] > declared["tests"] - declared["skipped"]:
+        return None, 'the root declares more failed than executed tests', UNDECLARED
     return declared, None, None
 
 
@@ -159,14 +166,22 @@ def census(results_dir: str, since: int, module: str) -> int:
     except OSError:
         reports = []
 
-    total = 0
-    failed = 0
-    skipped = 0
-    rewritten = 0
+    # Provenance window [lo, hi): inside it the moment cannot tell whether
+    # this run wrote the report. Ns SINCE is a 1ns window; a legacy seconds
+    # (or ms) SINCE names a whole second (or ms); none names everything.
+    if since <= 0:
+        lo, hi = 0, sys.maxsize
+    elif since < 10**11:
+        lo, hi = since * 10**9, (since + 1) * 10**9
+    elif since < 10**15:
+        lo, hi = since * 10**6, (since + 1) * 10**6
+    else:
+        lo, hi = since, since + 1
+    declared_total = executed = failed = skipped = rewritten = unknown = 0
     refusal: str | None = None
     for report in reports:
         try:
-            moment = report.stat().st_mtime_ns // 1_000_000_000
+            moment = report.stat().st_mtime_ns
         except OSError as error:
             print(
                 f"read-junit-reports: {report}: the report cannot be read: {error}",
@@ -181,9 +196,12 @@ def census(results_dir: str, since: int, module: str) -> int:
             if refusal is None:
                 refusal = kind
             continue
-        if moment >= since:
+        if lo <= moment < hi:
+            unknown += 1
+        elif moment >= hi:
             rewritten += 1
-        total += declared["tests"]
+        declared_total += declared["tests"]
+        executed += declared["tests"] - declared["skipped"]
         failed += declared["failures"] + declared["errors"]
         skipped += declared["skipped"]
 
@@ -196,10 +214,10 @@ def census(results_dir: str, since: int, module: str) -> int:
     if not reports:
         print(f"NO_REPORT {module}")
         return 1
-    if total == 0:
+    if executed == 0:
         print(f"NOTHING_RAN {module}")
         return 1
-    print(f"OK {len(reports)} {total} {failed} {skipped} {rewritten} {module}")
+    print(f"OK {len(reports)} {declared_total} {executed} {failed} {skipped} {rewritten} {unknown} {module}")
     return 0
 
 

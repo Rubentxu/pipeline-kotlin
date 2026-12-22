@@ -254,10 +254,10 @@ stage1_wall_ms=0; stage2_wall_ms=0; stage3_wall_ms=0; stage4_wall_ms=0; stage5_w
 stage1_started_ms=0; stage2_started_ms=0; stage3_started_ms=0
 stage4_started_ms=0; stage5_started_ms=0
 
-unit_tests_ran=0; unit_reports=0; unit_executed=0; unit_failed=0; unit_skipped=0
-unit_rewritten=0; unit_read=0
-integration_tests_ran=0; integration_reports=0; integration_executed=0
-integration_failed=0; integration_skipped=0; integration_rewritten=0; integration_read=0
+unit_tests_ran=0; unit_reports=0; unit_declared=0; unit_executed=0; unit_failed=0; unit_skipped=0
+unit_rewritten=0; unit_unknown=0; unit_read=0
+integration_tests_ran=0; integration_reports=0; integration_declared=0; integration_executed=0
+integration_failed=0; integration_skipped=0; integration_rewritten=0; integration_unknown=0; integration_read=0
 # The modules a filter SELECTED OUT: they were asked, they hold no test that
 # the filter names, and they contributed nothing. They are counted apart from
 # the modules that were refused, because "nothing to run here" and "the run
@@ -290,6 +290,7 @@ fi
 # --- The helpers ---------------------------------------------------------------
 
 now_ms() { date +%s%3N; }
+now_ns() { date +%s%N; }
 
 log()  { printf '\n=== %s\n' "$*"; }
 elapsed() { printf '%s' "$(( $(date +%s) - $1 ))"; }
@@ -322,8 +323,8 @@ tests_field() {
     if [[ "$gate_failed_stage" == "3" && "$gate_not_measured" != "1" ]]; then
         printf 'tests=FAILED'
     elif [[ "$unit_tests_ran" == 1 ]]; then
-        printf 'tests=executed:%d failed:%d skipped:%d rewritten:%d read:%d' \
-            "$unit_executed" "$unit_failed" "$unit_skipped" "$unit_rewritten" "$unit_read"
+        printf 'tests=declared:%d executed:%d failed:%d skipped:%d rewritten:%d read:%d unknown:%d' \
+            "$unit_declared" "$unit_executed" "$unit_failed" "$unit_skipped" "$unit_rewritten" "$unit_read" "$unit_unknown"
     else
         printf 'tests=NOT_RUN'
     fi
@@ -333,9 +334,9 @@ integration_field() {
     if [[ "$gate_failed_stage" == "4" && "$gate_not_measured" != "1" ]]; then
         printf 'integration=FAILED'
     elif [[ "$integration_tests_ran" == 1 ]]; then
-        printf 'integration=executed:%d failed:%d skipped:%d rewritten:%d read:%d' \
-            "$integration_executed" "$integration_failed" "$integration_skipped" \
-            "$integration_rewritten" "$integration_read"
+        printf 'integration=declared:%d executed:%d failed:%d skipped:%d rewritten:%d read:%d unknown:%d' \
+            "$integration_declared" "$integration_executed" "$integration_failed" "$integration_skipped" \
+            "$integration_rewritten" "$integration_read" "$integration_unknown"
     else
         printf 'integration=NOT_RUN'
     fi
@@ -1015,7 +1016,7 @@ stage2_wall_ms=$(( $(now_ms) - stage2_started_ms ))
 # The census answers with a VERDICT, and the verdict names which of the
 # shapes it found:
 #
-#   OK <reports> <tests> <failed> <skipped> <rewritten> <module>
+#   OK <reports> <declared> <executed> <failed> <skipped> <rewritten> <unknown> <module>
 #   NO_REPORT    the lane wrote no report at all
 #   NO_COUNTERS  a report declares no counter, so the run cannot be counted
 #   UNREADABLE   a report is there and cannot be read
@@ -1102,7 +1103,7 @@ fi
 # instead of assumed.
 
 stage3_started_ms="$(now_ms)"
-stage3_started_s=$(( stage3_started_ms / 1000 ))
+stage3_started_ns="$(now_ns)"
 silent_modules=()
 undeclared_modules=()
 unreadable_modules=()
@@ -1156,7 +1157,7 @@ if want_stage 3; then
 
         for m in "${modules_with_unit_tests[@]}"; do
             module_selected "$(gradle_path_of "$m")" || continue
-            census_verdict="$(census_reports "$m" unit "$m/build/test-results/test" "$stage3_started_s")" || {
+            census_verdict="$(census_reports "$m" unit "$m/build/test-results/test" "$stage3_started_ns")" || {
                 # A filter that names no test in this module leaves NO report
                 # behind: the module was asked and it holds nothing the filter
                 # reaches. That is not a green over nothing — it is the filter
@@ -1176,13 +1177,15 @@ if want_stage 3; then
                 esac
                 continue
             }
-            read -r _ reports total failed skipped rewritten _ <<< "$census_verdict"
+            read -r _ reports declared executed failed skipped rewritten unknown _ <<< "$census_verdict"
             unit_reports=$((unit_reports + reports))
-            unit_executed=$((unit_executed + total))
+            unit_declared=$((unit_declared + declared))
+            unit_executed=$((unit_executed + executed))
             unit_failed=$((unit_failed + failed))
             unit_skipped=$((unit_skipped + skipped))
             unit_rewritten=$((unit_rewritten + rewritten))
-            unit_read=$((unit_read + reports - rewritten))
+            unit_unknown=$((unit_unknown + unknown))
+            unit_read=$((unit_read + reports - rewritten - unknown))
             if [[ "$skipped" -gt 0 ]]; then
                 unmeasured_unit_modules+=("$m")
             fi
@@ -1226,9 +1229,9 @@ if want_stage 3; then
         fi
 
         log "stage 3/5  the permanent unit tests"
-        printf '    %d reports, %d executed, %d failed, %d skipped, %d rewritten, %d read\n' \
-            "$unit_reports" "$unit_executed" "$unit_failed" "$unit_skipped" \
-            "$unit_rewritten" "$unit_read"
+        printf '    %d reports, %d declared, %d executed, %d failed, %d skipped, %d rewritten, %d read, %d unknown\n' \
+            "$unit_reports" "$unit_declared" "$unit_executed" "$unit_failed" "$unit_skipped" \
+            "$unit_rewritten" "$unit_read" "$unit_unknown"
         if [[ ${#selected_out_unit_modules[@]} -gt 0 ]]; then
             unit_selected_out=${#selected_out_unit_modules[@]}
             printf '    %d modules the filter selected out (they hold no test it names)\n' \
@@ -1272,7 +1275,7 @@ stage3_wall_ms=$(( $(now_ms) - stage3_started_ms ))
 # number that merges the two would hide which leg produced it.
 
 stage4_started_ms="$(now_ms)"
-stage4_started_s=$(( stage4_started_ms / 1000 ))
+stage4_started_ns="$(now_ns)"
 silent_integration_modules=()
 undeclared_integration_modules=()
 unreadable_integration_modules=()
@@ -1324,7 +1327,7 @@ if want_stage 4; then
 
         for m in "${modules_with_integration_tests[@]}"; do
             module_selected "$(gradle_path_of "$m")" || continue
-            census_verdict="$(census_reports "$m" integration "$m/build/test-results/integrationTest" "$stage4_started_s")" || {
+            census_verdict="$(census_reports "$m" integration "$m/build/test-results/integrationTest" "$stage4_started_ns")" || {
                 # The same reading as the unit lane: a filter that names no
                 # test in this module leaves no report behind, and that is the
                 # filter naming the modules it does not cover.
@@ -1340,13 +1343,15 @@ if want_stage 4; then
                 esac
                 continue
             }
-            read -r _ reports total failed skipped rewritten _ <<< "$census_verdict"
+            read -r _ reports declared executed failed skipped rewritten unknown _ <<< "$census_verdict"
             integration_reports=$((integration_reports + reports))
-            integration_executed=$((integration_executed + total))
+            integration_declared=$((integration_declared + declared))
+            integration_executed=$((integration_executed + executed))
             integration_failed=$((integration_failed + failed))
             integration_skipped=$((integration_skipped + skipped))
             integration_rewritten=$((integration_rewritten + rewritten))
-            integration_read=$((integration_read + reports - rewritten))
+            integration_unknown=$((integration_unknown + unknown))
+            integration_read=$((integration_read + reports - rewritten - unknown))
             if [[ "$skipped" -gt 0 ]]; then
                 unmeasured_integration_modules+=("$m")
             fi
@@ -1389,9 +1394,9 @@ if want_stage 4; then
         fi
 
         log "stage 4/5  the integration tests"
-        printf '    %d reports, %d executed, %d failed, %d skipped, %d rewritten, %d read\n' \
-            "$integration_reports" "$integration_executed" "$integration_failed" \
-            "$integration_skipped" "$integration_rewritten" "$integration_read"
+        printf '    %d reports, %d declared, %d executed, %d failed, %d skipped, %d rewritten, %d read, %d unknown\n' \
+            "$integration_reports" "$integration_declared" "$integration_executed" "$integration_failed" \
+            "$integration_skipped" "$integration_rewritten" "$integration_read" "$integration_unknown"
         if [[ ${#selected_out_integration_modules[@]} -gt 0 ]]; then
             integration_selected_out=${#selected_out_integration_modules[@]}
             printf '    %d modules the filter selected out (they hold no test it names)\n' \
@@ -1593,12 +1598,12 @@ by_diff_task_lane() {
 }
 
 run_by_diff_reads() {
-    local reads_started_s run gradle_args=("-Ppipelinek.excludeBootChecks") task
-    local directory lane results verdict reports total failed skipped rewritten
-    local executed=0 broken=0 unmeasured=0
+    local reads_started_ns run gradle_args=("-Ppipelinek.excludeBootChecks") task
+    local directory lane results verdict reports declared run_executed failed skipped rewritten unknown
+    local executed=0 declared_total=0 broken=0 unmeasured=0 unknown_total=0
     [[ ${#by_diff_runs[@]} -gt 0 ]] || return 0
 
-    reads_started_s="$(date +%s)"
+    reads_started_ns="$(now_ns)"
     stage3_started_ms="$(now_ms)"
     for run in "${by_diff_runs[@]}"; do
         # Word splitting is the point: a run is a task and its --tests pairs.
@@ -1615,15 +1620,15 @@ run_by_diff_reads() {
         read -r directory lane results < <(by_diff_task_lane "$task") || {
             fail "stage 3: by-diff names a task this gate has no census for ($task)"
         }
-        verdict="$(census_reports "$directory" "$lane" "$directory/$results" "$reads_started_s")" || {
+        verdict="$(census_reports "$directory" "$lane" "$directory/$results" "$reads_started_ns")" || {
             printf '    %s\n' "$verdict" >&2
             fail "stage 3: a by-diff read produced no countable report ($task)"
         }
-        read -r _ reports total failed skipped rewritten _ <<< "$verdict"
-        executed=$((executed + total)); broken=$((broken + failed)); unmeasured=$((unmeasured + skipped))
+        read -r _ reports declared run_executed failed skipped rewritten unknown _ <<< "$verdict"
+        executed=$((executed + run_executed)); declared_total=$((declared_total + declared)); broken=$((broken + failed)); unmeasured=$((unmeasured + skipped)); unknown_total=$((unknown_total + unknown))
         by_diff_reports=$((by_diff_reports + reports)); by_diff_rewritten=$((by_diff_rewritten + rewritten))
     done
-    by_diff_executed=$executed
+    by_diff_executed=$executed; by_diff_declared=$declared_total; by_diff_unknown=$unknown_total
     by_diff_failed=$broken
     by_diff_skipped=$unmeasured
     stage3_wall_ms=$(( $(now_ms) - stage3_started_ms ))
@@ -1639,7 +1644,7 @@ run_by_diff_reads() {
     fi
 }
 
-by_diff_reports=0; by_diff_rewritten=0; by_diff_executed=0; by_diff_failed=0; by_diff_skipped=0
+by_diff_reports=0; by_diff_rewritten=0; by_diff_declared=0; by_diff_executed=0; by_diff_failed=0; by_diff_skipped=0; by_diff_unknown=0
 
 if [[ "$by_diff_reduced" == 1 ]]; then
     run_by_diff_reads
@@ -1648,9 +1653,9 @@ if [[ "$by_diff_reduced" == 1 ]]; then
         "$(identity_fields)" "$by_diff_base" \
         "$(printf '%s\n' "${by_diff_classes[@]}" | LC_ALL=C sort -u | paste -sd,)" "$by_diff_paths" \
         "$( [[ ${#by_diff_runs[@]} -gt 0 ]] \
-            && printf 'executed:%d failed:%d skipped:%d rewritten:%d read:%d' \
-                "$by_diff_executed" "$by_diff_failed" "$by_diff_skipped" \
-                "$by_diff_rewritten" "$((by_diff_reports - by_diff_rewritten))" \
+            && printf 'declared:%d executed:%d failed:%d skipped:%d rewritten:%d read:%d unknown:%d' \
+                "$by_diff_declared" "$by_diff_executed" "$by_diff_failed" "$by_diff_skipped" \
+                "$by_diff_rewritten" "$((by_diff_reports - by_diff_rewritten - by_diff_unknown))" "$by_diff_unknown" \
             || printf 'none' )" \
         "$(( stage1_wall_ms / 1000 ))" "$(( stage3_wall_ms / 1000 ))"
     printf 'NOT MEASURED by this run, on purpose (the complete gate is due for main, a candidate and a release):\n'

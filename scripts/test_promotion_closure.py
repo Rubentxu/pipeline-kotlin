@@ -73,7 +73,8 @@ class FakePortal(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Handler)
         self.bundle_root = bundle_root
         self.posts = []
-        self.status_plan = [(200, b'{"deploymentState": "PUBLISHED"}')]
+        self.status_plan = [(200, json.dumps(
+            {"deploymentId": DEPLOYMENT_ID, "deploymentState": "PUBLISHED"}).encode())]
         self.status_calls = 0
         self.lock = threading.Lock()
 
@@ -127,7 +128,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def status_body(status):
-    return json.dumps({"deploymentState": status}).encode()
+    return json.dumps({"deploymentId": DEPLOYMENT_ID, "deploymentState": status}).encode()
 
 
 FAKE_COLD_CONSUMER = """#!/usr/bin/env bash

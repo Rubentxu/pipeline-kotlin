@@ -46,6 +46,11 @@
 # response naming another deployment than the one queried all leave the
 # receipt UNCERTAIN and pending reconciliation, with no second upload —
 # identical bytes under another deployment are still another deployment.
+# A status response naming no identifier verifies nothing either: queried
+# by identifier and answered without one, whatever it states — published
+# or failed — is pending unattributed, the receipt stays SUBMITTED
+# (resumable, never closed, never reposted) until a response echoing the
+# queried identifier resolves it.
 #
 # WHAT IT DOES NOT DO
 #
@@ -604,9 +609,10 @@ PY
 }
 
 # status_identity_matches: $1 = status body file, $2 = the identifier that
-# was queried. Succeeds when the response names no identifier (the query by
-# identifier is then the binding) or names exactly the queried one; fails
-# when it names another deployment, or several distinct ones.
+# was queried. Exit 0 when the response names exactly that identifier and
+# nothing else distinct; 1 when it names another deployment, or several
+# distinct ones; 2 when it names none (or cannot be read), so nothing it
+# states can be attributed to the queried deployment.
 status_identity_matches() {
     RCP_BODY="$1" RCP_WANT="$2" python3 - <<'PY'
 import json, os, sys
@@ -614,7 +620,7 @@ try:
     with open(os.environ["RCP_BODY"], encoding="utf-8") as fh:
         doc = json.load(fh)
 except (OSError, ValueError):
-    sys.exit(0)
+    sys.exit(2)
 entries = [doc] if isinstance(doc, dict) else []
 if isinstance(doc, list):
     entries = [entry for entry in doc if isinstance(entry, dict)]
@@ -625,7 +631,7 @@ for entry in entries:
         if isinstance(value, str) and value:
             found.setdefault(value.lower(), value)
 if not found:
-    sys.exit(0)
+    sys.exit(2)
 want = os.environ.get("RCP_WANT", "").lower()
 sys.exit(0 if list(found) == [want] else 1)
 PY
@@ -771,7 +777,11 @@ fi
 # mean a consumer can resolve them, so the wait continues past it. A status
 # that names another deployment — or several — is not this deployment's
 # status at all, however published its bytes look: the receipt stays
-# UNCERTAIN pending reconciliation and nothing is uploaded again. A 404
+# UNCERTAIN pending reconciliation and nothing is uploaded again. A status
+# that names no identifier at all states nothing attributable either —
+# published or failed, it is pending unattributed until a response echoing
+# the queried identifier resolves it: the receipt stays SUBMITTED,
+# resumable, never closed and never reposted. A 404
 # here is the Portal saying it has not indexed the deployment yet — a state
 # to keep asking about, bounded by the timeout, never a success and never a
 # reason to upload again. Only a refusal of the credentials themselves (401,
@@ -790,10 +800,13 @@ if [[ "$SKIP_POLL" != "1" ]]; then
         esac
         poll_code="$(portal_query POST "$status_query_url" "$status_body")"
         if [[ "$poll_code" == "200" ]]; then
-            if ! status_identity_matches "$status_body" "$DEPLOYMENT_ID"; then
+            identity_rc=0
+            status_identity_matches "$status_body" "$DEPLOYMENT_ID" || identity_rc=$?
+            if [[ "$identity_rc" -eq 1 ]]; then
                 uncertain_exit "the Portal status response names a different deployment than the one queried, or names several, so the queried deployment's state cannot be trusted; nothing was uploaded again and the receipt stays pending reconciliation"
             fi
-            portal_status="$(portal_status_of "$status_body")"
+            portal_status="no-echo"
+            [[ "$identity_rc" -eq 2 ]] || portal_status="$(portal_status_of "$status_body")"
             case "$portal_status" in
                 PUBLISHED)
                     write_receipt "PUBLISHED" "$DEPLOYMENT_ID" "the Portal reports PUBLISHED"
@@ -806,8 +819,13 @@ if [[ "$SKIP_POLL" != "1" ]]; then
                     ;;
                 *)
                     if [[ "$portal_status" != "$last_portal_status" ]]; then
-                        write_receipt "SUBMITTED" "$DEPLOYMENT_ID" "the Portal reports ${portal_status:-an unreadable status}"
-                        printf 'portal status:     %s (not yet published; waiting)\n' "${portal_status:-unknown}"
+                        if [[ "$portal_status" == "no-echo" ]]; then
+                            write_receipt "SUBMITTED" "$DEPLOYMENT_ID" "the Portal status response names no deployment identifier, so nothing it states can be attributed to the queried deployment; pending until a response echoing the queried identifier resolves it, and nothing is uploaded again"
+                            printf 'portal status:     response names no deployment id; pending unattributed (not published, nothing uploaded again)\n'
+                        else
+                            write_receipt "SUBMITTED" "$DEPLOYMENT_ID" "the Portal reports ${portal_status:-an unreadable status}"
+                            printf 'portal status:     %s (not yet published; waiting)\n' "${portal_status:-unknown}"
+                        fi
                         last_portal_status="$portal_status"
                     fi
                     ;;

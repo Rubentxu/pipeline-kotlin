@@ -51,7 +51,8 @@ class FakePortal(ThreadingHTTPServer):
         self.bundle_root = bundle_root
         self.posts = []
         self.upload_response = (201, DEPLOYMENT_ID.encode())
-        self.status_plan = [(200, b'{"deploymentState": "PUBLISHED"}')]
+        self.status_plan = [(200, json.dumps(
+            {"deploymentId": DEPLOYMENT_ID, "deploymentState": "PUBLISHED"}).encode())]
         self.status_calls = 0
         self.deployments_body = b"[]"
         self.lock = threading.Lock()
@@ -122,8 +123,11 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, body, "text/plain")
 
 
-def status_body(status):
-    return json.dumps({"deploymentState": status}).encode()
+def status_body(status, deployment_id=DEPLOYMENT_ID):
+    doc = {"deploymentState": status}
+    if deployment_id:
+        doc["deploymentId"] = deployment_id
+    return json.dumps(doc).encode()
 
 
 class CentralPublishTest(unittest.TestCase):
@@ -318,6 +322,38 @@ class CentralPublishTest(unittest.TestCase):
         self.assertNotEqual(again.returncode, 0)
         self.assertEqual(len(self.portal.posts), 1)
         self.assertEqual(self.read_receipt()["status"], "UNCERTAIN")
+
+    def test_status_without_echo_stays_pending_and_never_reposts(self):
+        self.portal.set_status_plan([(200, b'{"deploymentState": "PUBLISHED"}')])
+        result = self.run_script(timeout_seconds=3)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(self.portal.posts), 1)
+        receipt = self.read_receipt()
+        self.assertEqual(receipt["status"], "SUBMITTED")
+        self.assertEqual(receipt["deploymentId"], DEPLOYMENT_ID)
+        self.portal.set_status_plan([(200, status_body("PUBLISHED"))])
+        again = self.run_script()
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertEqual(len(self.portal.posts), 1)
+        self.assertEqual(self.read_receipt()["status"], "PUBLISHED_VERIFIED")
+
+    def test_status_naming_two_deployments_is_uncertain_and_never_reposts(self):
+        self.portal.set_status_plan([(200, json.dumps({
+            "deploymentId": DEPLOYMENT_ID, "id": OTHER_DEPLOYMENT_ID,
+            "deploymentState": "PUBLISHED"}).encode())])
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(self.portal.posts), 1)
+        self.assertEqual(self.read_receipt()["status"], "UNCERTAIN")
+
+    def test_download_disagreeing_with_manifest_is_not_verified(self):
+        doc = json.loads(self.manifest.read_text())
+        doc["artifacts"][1]["sha256"] = "0" * 64
+        self.manifest.write_text(json.dumps(doc) + "\n")
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(self.portal.posts), 1)
+        self.assertEqual(self.read_receipt()["status"], "PUBLISHED_UNVERIFIED")
 
     def test_two_same_name_deployments_are_ambiguous_and_never_repost(self):
         self.portal.upload_response = (201, b"")

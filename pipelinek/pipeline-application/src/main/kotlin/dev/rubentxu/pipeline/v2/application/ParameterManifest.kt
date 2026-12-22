@@ -1,18 +1,29 @@
 package dev.rubentxu.pipeline.v2.application
 
+import dev.rubentxu.pipeline.v2.domain.FormWidget
+import dev.rubentxu.pipeline.v2.domain.ParameterCondition
+import dev.rubentxu.pipeline.v2.domain.ParameterOperand
+import dev.rubentxu.pipeline.v2.domain.ParameterOperator
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.service.ParameterContractCodec
 import dev.rubentxu.pipeline.v2.service.ServiceCodec
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.serializer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
+
+/** The text [field] carries, or null when it carries no text. */
+private fun JsonObject.text(field: String): String? =
+    (this[field] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
 /**
  * The manifest an operator approves for a script: the declaration of its parameters, bound to
@@ -21,7 +32,8 @@ import java.util.HexFormat
  * ## What a manifest is
  *
  * A JSON document that sits next to the script, as `<script>.parameters.json`, with exactly
- * five fields:
+ * five fields, and optionally a sixth, `form`, that presents the declaration as a guided
+ * form:
  *
  * ```json
  * {
@@ -40,7 +52,10 @@ import java.util.HexFormat
  *
  * Because a field this build does not know is a field whose meaning nobody approved: a manifest
  * that carried one is refused as unreadable, and not read with the field ignored. The same holds
- * for every parameter of the contract.
+ * for every parameter of the contract. The one agreed extension is the presentation: judged
+ * under closed keys of its own, it stands beside the contract and never inside it, so the
+ * digest that names the executable declaration is the same with it and without it, and a change
+ * to the declaration is detected by that digest either way.
  *
  * ## Why the engine names ITSELF in it
  *
@@ -65,14 +80,25 @@ internal object ParameterManifest {
     /** The largest manifest this build reads: a declaration is a form, not a file of data. */
     const val MAX_BYTES: Long = 1L shl 20
 
-    /** The manifest of [contract], approved for the script whose bytes have [scriptSha256]. */
-    fun encode(scriptSha256: String, contract: List<ParameterSpec>, engineVersion: String): String {
+    /**
+     * The manifest of [contract], approved for the script whose bytes have [scriptSha256].
+     *
+     * [form] is the guided presentation of the same declaration, or null for the flat
+     * manifest: it is written beside the contract and is never part of its digest.
+     */
+    fun encode(
+        scriptSha256: String,
+        contract: List<ParameterSpec>,
+        engineVersion: String,
+        form: JsonObject? = null,
+    ): String {
         val document = buildJsonObject {
             put(FIELD_SCHEMA, JsonPrimitive(SCHEMA))
             put(FIELD_SCRIPT, JsonPrimitive(scriptSha256))
             put(FIELD_CONTRACT, ServiceCodec.encodeParameterContract(contract))
             put(FIELD_CONTRACT_DIGEST, JsonPrimitive(ServiceCodec.parameterContractDigest(contract)))
             put(FIELD_ENGINE_VERSION, JsonPrimitive(engineVersion))
+            form?.let { put(FIELD_FORM, it) }
         }
         return PRETTY.encodeToString(JsonObject.serializer(), document)
     }
@@ -94,10 +120,10 @@ internal object ParameterManifest {
         }
         val fields = document as? JsonObject
             ?: return ParameterManifestReading.Unreadable("the manifest is not a JSON object")
-        if (fields.keys != FIELDS) {
+        if (fields.keys != FIELDS && fields.keys != FIELDS_FORM) {
             return ParameterManifestReading.Unreadable(
                 "the manifest carries the fields ${fields.keys.sorted()}, and a manifest carries " +
-                    "exactly ${FIELDS.sorted()}",
+                    "exactly ${FIELDS.sorted()} and optionally '$FIELD_FORM'",
             )
         }
         val schema = fields.text(FIELD_SCHEMA)
@@ -130,8 +156,16 @@ internal object ParameterManifest {
                     "'format', and no field this build does not know",
             )
         }
+        val form = when (val element = fields[FIELD_FORM]) {
+            null -> null
+            is JsonObject -> when (val refusal = FormPresentationJudgment.refusalOf(element, contract.map { it.name }.toSet())) {
+                null -> element
+                else -> return ParameterManifestReading.Unreadable(refusal)
+            }
+            else -> return ParameterManifestReading.Unreadable("'$FIELD_FORM' is not a presentation document")
+        }
         return ParameterManifestReading.Read(
-            ApprovedParameterManifest(scriptSha256, contract, contractSha256, engineVersion),
+            ApprovedParameterManifest(scriptSha256, contract, contractSha256, engineVersion, form),
         )
     }
 
@@ -155,9 +189,6 @@ internal object ParameterManifest {
         return HexFormat.of().formatHex(digest.digest())
     }
 
-    private fun JsonObject.text(field: String): String? =
-        (this[field] as? JsonPrimitive)?.takeIf { it.isString }?.content
-
     private fun JsonObject.digest(field: String): String? =
         text(field)?.takeIf { DIGEST.matches(it) }
 
@@ -166,23 +197,197 @@ internal object ParameterManifest {
     private const val FIELD_CONTRACT: String = "contract"
     private const val FIELD_CONTRACT_DIGEST: String = "contractSha256"
     private const val FIELD_ENGINE_VERSION: String = "engineVersion"
+    const val FIELD_FORM: String = "form"
     private const val BLOCK_BYTES: Int = 8192
 
     private val FIELDS: Set<String> =
         setOf(FIELD_SCHEMA, FIELD_SCRIPT, FIELD_CONTRACT, FIELD_CONTRACT_DIGEST, FIELD_ENGINE_VERSION)
+    private val FIELDS_FORM: Set<String> = FIELDS + FIELD_FORM
     private val DIGEST: Regex = Regex("[0-9a-f]{64}")
     private val PRETTY: Json = Json { prettyPrint = true }
 }
 
 /**
+ * The judgment of the guided presentation a manifest carries beside its contract.
+ */
+internal object FormPresentationJudgment {
+
+    /**
+     * Why the presentation [form] cannot place the contract's parameters, or null when it can.
+     *
+     * The design is judged against exactly what a reader of the presentation judges: the one
+     * UI schema version this build reads, closed keys at the form, page, group and field
+     * levels, every list present, page and group identities claimed once, every placed field
+     * declared by the contract, claimed once and asking for a widget this build draws, and
+     * every condition readable with its ordering literals base-ten integers. Each refusal
+     * names the field, key or schema at fault.
+     */
+    fun refusalOf(form: JsonObject, declared: Set<String>): String? {
+        unknownKeyOf(form.keys, FORM_KEYS, ParameterManifest.FIELD_FORM)?.let { return it }
+        val schema = form.text("schema") ?: return "the presentation form's 'schema' is not a text"
+        if (schema != FORM_UI_SCHEMA) {
+            return "the presentation form is of the schema '$schema', and this build reads '$FORM_UI_SCHEMA'"
+        }
+        val claimed = HashSet<String>()
+        val groupIds = HashSet<String>()
+        val pages = requiredListOf(form, "pages", ParameterManifest.FIELD_FORM)
+        val pageList = pages.first ?: return pages.second
+        val pageIds = HashSet<String>()
+        for ((index, entry) in pageList.withIndex()) {
+            val where = "${ParameterManifest.FIELD_FORM}.pages[$index]"
+            val page = entry as? JsonObject ?: return "the presentation page at $where is not an object"
+            unknownKeyOf(page.keys, FORM_PAGE_KEYS, where)?.let { return it }
+            val id = page.text("id")?.takeIf { it.isNotBlank() }
+                ?: return "the presentation page at $where names no id"
+            if (!pageIds.add(id)) return "two pages of the presentation carry the id '$id'"
+            titleRefusalOf(page, where)?.let { return it }
+            val pageGroups = requiredListOf(page, "groups", where)
+            val pageGroupList = pageGroups.first ?: return pageGroups.second
+            groupsRefusalOf(pageGroupList, "$where.groups", declared, claimed, groupIds)?.let { return it }
+            val pageFields = requiredListOf(page, "fields", where)
+            val pageFieldList = pageFields.first ?: return pageFields.second
+            fieldsRefusalOf(pageFieldList, "$where.fields", declared, claimed)?.let { return it }
+        }
+        val topGroups = requiredListOf(form, "groups", ParameterManifest.FIELD_FORM)
+        val topGroupList = topGroups.first ?: return topGroups.second
+        groupsRefusalOf(topGroupList, "${ParameterManifest.FIELD_FORM}.groups", declared, claimed, groupIds)?.let { return it }
+        val topFields = requiredListOf(form, "fields", ParameterManifest.FIELD_FORM)
+        val topFieldList = topFields.first ?: return topFields.second
+        return fieldsRefusalOf(topFieldList, "${ParameterManifest.FIELD_FORM}.fields", declared, claimed)
+    }
+
+    private fun fieldsRefusalOf(
+        list: JsonArray,
+        where: String,
+        declared: Set<String>,
+        claimed: MutableSet<String>,
+    ): String? {
+        for ((index, entry) in list.withIndex()) {
+            val at = "$where[$index]"
+            val field = entry as? JsonObject ?: return "the presentation field at $at is not an object"
+            unknownKeyOf(field.keys, FORM_FIELD_KEYS, at)?.let { return it }
+            val name = field.text("name")?.takeIf { it.isNotBlank() }
+                ?: return "the field at $at names no parameter"
+            if (name !in declared) {
+                return "the presentation places the parameter '$name' at $at, which the contract does not declare"
+            }
+            if (!claimed.add(name)) return "the presentation claims the parameter '$name' twice, at $at"
+            val widget = field.text("widget") ?: return "the field '$name' at $at asks for no widget"
+            if (widget !in FORM_WIDGETS) {
+                return "the field '$name' asks for the widget '$widget', which this build does not draw"
+            }
+            if (field.containsKey("label") && field.text("label") == null) {
+                return "the field '$name' at $at.label is not a text"
+            }
+            if (field.containsKey("required") && (field["required"] as? JsonPrimitive)?.booleanOrNull == null) {
+                return "the field '$name' at $at.required is not a flag"
+            }
+            for (key in listOf("requiredWhen", "visibleWhen")) {
+                if (field.containsKey(key)) conditionRefusalOf(field[key], "$at.$key", name)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    private fun groupsRefusalOf(
+        list: JsonArray,
+        where: String,
+        declared: Set<String>,
+        claimed: MutableSet<String>,
+        groupIds: MutableSet<String>,
+    ): String? {
+        for ((index, entry) in list.withIndex()) {
+            val at = "$where[$index]"
+            val group = entry as? JsonObject ?: return "the presentation group at $at is not an object"
+            unknownKeyOf(group.keys, FORM_GROUP_KEYS, at)?.let { return it }
+            val id = group.text("id")?.takeIf { it.isNotBlank() }
+                ?: return "the presentation group at $at names no id"
+            if (!groupIds.add(id)) return "two groups of the presentation carry the id '$id'"
+            titleRefusalOf(group, at)?.let { return it }
+            val groupFields = requiredListOf(group, "fields", at)
+            val groupFieldList = groupFields.first ?: return groupFields.second
+            fieldsRefusalOf(groupFieldList, "$at.fields", declared, claimed)?.let { return it }
+        }
+        return null
+    }
+
+    private fun conditionRefusalOf(element: JsonElement?, where: String, fieldName: String): String? {
+        val condition = try {
+            element?.let { Json.decodeFromJsonElement(serializer<ParameterCondition>(), it) }
+        } catch (_: SerializationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } ?: return "the field '$fieldName' at $where carries a condition this build does not read"
+        return orderingRefusalOf(condition, where, fieldName)
+    }
+
+    private fun orderingRefusalOf(condition: ParameterCondition, where: String, fieldName: String): String? =
+        when (condition) {
+            is ParameterCondition.Comparison -> {
+                if (condition.operator !in FORM_ORDERING_OPERATORS) {
+                    null
+                } else {
+                    listOf(condition.left, condition.right)
+                        .filterIsInstance<ParameterOperand.Literal>()
+                        .firstOrNull { it.value.toLongOrNull() == null }
+                        ?.let { "the field '$fieldName' at $where orders the literal '${it.value}', which is not a base-ten integer" }
+                }
+            }
+            is ParameterCondition.Not -> orderingRefusalOf(condition.condition, where, fieldName)
+            is ParameterCondition.All ->
+                condition.conditions.firstNotNullOfOrNull { orderingRefusalOf(it, where, fieldName) }
+            is ParameterCondition.Any ->
+                condition.conditions.firstNotNullOfOrNull { orderingRefusalOf(it, where, fieldName) }
+        }
+
+    private fun unknownKeyOf(keys: Set<String>, allowed: Set<String>, where: String): String? =
+        keys.firstOrNull { it !in allowed }?.let { "the presentation at $where carries the unknown key '$it'" }
+
+    private fun requiredListOf(
+        container: JsonObject,
+        key: String,
+        where: String,
+    ): Pair<JsonArray?, String?> {
+        val element = container[key] ?: return null to "the presentation at $where carries no '$key' list"
+        val list = element as? JsonArray ?: return null to "the $where.$key list is not a list"
+        return list to null
+    }
+
+    private fun titleRefusalOf(container: JsonObject, where: String): String? {
+        if (!container.containsKey("title") || container.text("title") != null) return null
+        return "the presentation at $where.title is not a text"
+    }
+
+    /** The one presentation schema version this build reads. */
+    private const val FORM_UI_SCHEMA: String = "pipelinek.form-ui/1"
+
+    private val FORM_KEYS: Set<String> = setOf("schema", "pages", "groups", "fields")
+    private val FORM_PAGE_KEYS: Set<String> = setOf("id", "title", "groups", "fields")
+    private val FORM_GROUP_KEYS: Set<String> = setOf("id", "title", "fields")
+    private val FORM_FIELD_KEYS: Set<String> =
+        setOf("name", "label", "widget", "required", "requiredWhen", "visibleWhen")
+    private val FORM_WIDGETS: Set<String> = FormWidget.entries.mapTo(HashSet()) { it.name.lowercase() }
+    private val FORM_ORDERING_OPERATORS: Set<ParameterOperator> = setOf(
+        ParameterOperator.LESS_THAN,
+        ParameterOperator.LESS_OR_EQUAL,
+        ParameterOperator.GREATER_THAN,
+        ParameterOperator.GREATER_OR_EQUAL,
+    )
+}
+
+/**
  * A manifest as it was read: the digest of its script, its declaration, the digest it names
- * that declaration with, and the version of the engine that wrote it.
+ * that declaration with, the version of the engine that wrote it, and the guided presentation
+ * it carries beside the declaration, or null when it carries none. The presentation is never
+ * part of the digest.
  */
 internal data class ApprovedParameterManifest(
     val scriptSha256: String,
     val contract: List<ParameterSpec>,
     val contractSha256: String,
     val engineVersion: String,
+    val form: JsonObject? = null,
 )
 
 /** What the reading of a manifest found. */

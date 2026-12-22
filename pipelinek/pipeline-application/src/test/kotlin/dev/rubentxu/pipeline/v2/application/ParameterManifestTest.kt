@@ -4,6 +4,7 @@ import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.service.ServiceCodec
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
@@ -191,6 +193,29 @@ class ParameterManifestTest {
     }
 
     @Test
+    fun `the guided cases are read as the flat contract or refused naming the fault`() {
+        val contract = listOf(ParameterSpec("SERVICE", "string"), ParameterSpec("REGION", "string"))
+        val flat = assertInstanceOf(
+            ParameterManifestReading.Read::class.java,
+            ParameterManifest.read(ParameterManifest.encode(SCRIPT_SHA, contract, ENGINE_VERSION)),
+        )
+        val guided = assertInstanceOf(
+            ParameterManifestReading.Read::class.java,
+            ParameterManifest.read(guidedManifest(contract, "text", "pipelinek.form-ui/1", "REGION")),
+        )
+        assertEquals(contract, guided.manifest.contract, "the guided manifest carries the flat declaration")
+        assertEquals(
+            flat.manifest.contractSha256,
+            guided.manifest.contractSha256,
+            "the presentation never enters the digest that names the executable declaration",
+        )
+        assertEquals(2, (guided.manifest.form?.get("pages") as JsonArray).size, "the two pages are read")
+        assertRefusedNaming(guidedManifest(contract, "text", "pipelinek.form-ui/1", "UNKNOWN"), "UNKNOWN")
+        assertRefusedNaming(guidedManifest(contract, "text", "pipelinek.form-ui/9", "REGION"), "pipelinek.form-ui/9")
+        assertRefusedNaming(guidedManifest(contract, "invalid", "pipelinek.form-ui/1", "REGION"), "SERVICE")
+    }
+
+    @Test
     fun `the digest of a script is the SHA-256 of its bytes`(@TempDir root: Path) {
         val script = root.resolve("empty.pipeline.kts")
         Files.write(script, ByteArray(0))
@@ -207,6 +232,21 @@ class ParameterManifestTest {
             ParameterManifest.read(text),
             "$what was read as a manifest: $text",
         )
+    }
+
+    private fun assertRefusedNaming(text: String, fault: String) {
+        val refused = assertInstanceOf(ParameterManifestReading.Unreadable::class.java, ParameterManifest.read(text))
+        assertTrue(fault in refused.detail, "the refusal does not name '$fault': ${refused.detail}")
+    }
+
+    /** The flat manifest of [contract] carrying a two-page presentation beside it. */
+    private fun guidedManifest(contract: List<ParameterSpec>, widget: String, schema: String, second: String): String {
+        val form = "{\"schema\":\"$schema\",\"pages\":[" +
+            "{\"id\":\"one\",\"groups\":[],\"fields\":[{\"name\":\"SERVICE\",\"label\":\"Service\",\"widget\":\"$widget\"}]}," +
+            "{\"id\":\"two\",\"groups\":[],\"fields\":[{\"name\":\"$second\",\"label\":\"Region\",\"widget\":\"text\"}]}]," +
+            "\"groups\":[],\"fields\":[]}"
+        val document = documentOf(ParameterManifest.encode(SCRIPT_SHA, contract, ENGINE_VERSION))
+        return JsonObject(document + ("form" to Json.parseToJsonElement(form))).toString()
     }
 
     private fun documentOf(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject

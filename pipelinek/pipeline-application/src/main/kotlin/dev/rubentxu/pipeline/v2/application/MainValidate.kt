@@ -5,6 +5,7 @@ import dev.rubentxu.pipeline.v2.credentials.api.RedactingEventSink
 import dev.rubentxu.pipeline.v2.credentials.api.SecretPatternRegistry
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.dsl.DslRuntimeConfigScope
+import dev.rubentxu.pipeline.v2.dsl.FormDescription
 import dev.rubentxu.pipeline.v2.dsl.ParameterDescription
 import dev.rubentxu.pipeline.v2.dsl.RunInputs
 import dev.rubentxu.pipeline.v2.dsl.RunInputsRefusal
@@ -119,13 +120,14 @@ internal fun validateScript(
     // Only a validation that succeeded whole prints it, so a manifest is never the account of
     // a script that failed: a failure falls through to the diagnostics below, as without the
     // option.
-    val declared = if (scriptSha256 != null && compileResult.isSuccess && compileResult.hasNoErrors()) {
-        pipelineSpecOf(compileResult)?.parameters
+    val spec = if (scriptSha256 != null && compileResult.isSuccess && compileResult.hasNoErrors()) {
+        pipelineSpecOf(compileResult)
     } else {
         null
     }
-    if (scriptSha256 != null && declared != null) {
-        return printParameterManifest(scriptPath, scriptSha256, declared, out, err)
+    if (scriptSha256 != null && spec != null) {
+        val form = FormDescription.uiSchemaOf(spec.parameters, spec.form)
+        return printParameterManifest(scriptPath, scriptSha256, spec.parameters, form, out, err)
     }
     val events = store.eventsFor(validateRunId).toList()
     writeEventDocument(
@@ -197,6 +199,9 @@ internal fun validateScript(
  * Prints the manifest of [declaration] for the script whose bytes had [scriptSha256] before it
  * was compiled, or refuses to.
  *
+ * The guided presentation the script declares, when it declares one, is written beside the
+ * declaration as its `form`: it presents the same parameters and never changes their digest.
+ *
  * Refused when the declaration is one a run refuses, judged by [RunInputs.declarationRefusal]:
  * a manifest is what the service describes the script with, and a description whose every
  * submission is refused is no description. Refused too when the script's bytes are not the
@@ -208,6 +213,7 @@ private fun printParameterManifest(
     scriptPath: Path,
     scriptSha256: String,
     declaration: List<ParameterSpec>,
+    form: JsonObject?,
     out: PrintStream,
     err: PrintStream,
 ): CliExit {
@@ -226,7 +232,7 @@ private fun printParameterManifest(
                 refused.message,
         )
     }
-    out.println(ParameterManifest.encode(scriptSha256, declaration, engineVersion))
+    out.println(ParameterManifest.encode(scriptSha256, declaration, engineVersion, form))
     return CliExit.SUCCESS
 }
 

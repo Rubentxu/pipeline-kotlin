@@ -4,6 +4,8 @@ import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.service.ServiceCodec
 import dev.rubentxu.pipeline.v2.service.ServiceRefusal
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.BeforeEach
@@ -57,6 +59,23 @@ class ApprovedManifestDescriberTest {
 
         assertEquals(CONTRACT, described.contract)
         assertEquals(ServiceCodec.parameterContractDigest(CONTRACT), described.contractSha256)
+    }
+
+    @Test
+    fun `a guided manifest is described with the flat declaration`() {
+        approvedGuided(GUIDED_FORM)
+
+        val described = assertInstanceOf(ServiceParameterDescribing.Described::class.java, describe(SCRIPT))
+
+        assertEquals(CONTRACT, described.contract)
+        assertEquals(ServiceCodec.parameterContractDigest(CONTRACT), described.contractSha256)
+    }
+
+    @Test
+    fun `a guided manifest of a schema this build does not read is refused`() {
+        approvedGuided(GUIDED_FORM.replace("form-ui/1", "form-ui/9"))
+
+        assertRefusedWith("the-manifest-is-not-readable", describe(SCRIPT))
     }
 
     @Test
@@ -143,6 +162,15 @@ class ApprovedManifestDescriberTest {
     private fun describe(script: String): ServiceParameterDescribing =
         ApprovedManifestDescriber(ServiceStartAdmission(scripts, null)).describe(script)
 
+    /** Writes the script and its guided manifest: the flat declaration beside its presentation. */
+    private fun approvedGuided(form: String) {
+        val script = Files.writeString(scripts.resolve(SCRIPT), BODY)
+        val text = ParameterManifest.encode(
+            ParameterManifest.digestOf(script), CONTRACT, ENGINE_VERSION, Json.parseToJsonElement(form).jsonObject,
+        )
+        Files.writeString(scripts.resolve(SCRIPT + ParameterManifest.SUFFIX), text)
+    }
+
     /** Writes [body] as [name] and the manifest an operator would approve for it, with [contract]. */
     private fun approved(name: String, body: String, contract: List<ParameterSpec>) {
         val script = Files.writeString(scripts.resolve(name), body)
@@ -162,6 +190,10 @@ class ApprovedManifestDescriberTest {
         const val SCRIPT: String = "deploy.pipeline.kts"
         const val ENGINE_VERSION: String = "0.109.0"
         const val BODY: String = "pipeline { }\n"
+        const val GUIDED_FORM: String = "{\"schema\":\"pipelinek.form-ui/1\",\"pages\":[" +
+            "{\"id\":\"one\",\"groups\":[],\"fields\":[{\"name\":\"target\",\"label\":\"Target\",\"widget\":\"text\"}]}," +
+            "{\"id\":\"two\",\"groups\":[],\"fields\":[{\"name\":\"region\",\"label\":\"Region\",\"widget\":\"select\"}]}]," +
+            "\"groups\":[],\"fields\":[]}"
 
         val CONTRACT: List<ParameterSpec> = listOf(
             ParameterSpec("target", "string"),

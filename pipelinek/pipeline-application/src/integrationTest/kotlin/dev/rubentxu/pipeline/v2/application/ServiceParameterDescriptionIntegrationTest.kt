@@ -130,6 +130,42 @@ class ServiceParameterDescriptionIntegrationTest {
     }
 
     @Test
+    fun `a guided script is described from the manifest the CLI writes, and the described declaration starts the run`() {
+        Files.writeString(scripts.resolve(GUIDED), guided(marker))
+        approve(GUIDED)
+        val written = assertInstanceOf(
+            ParameterManifestReading.Read::class.java,
+            ParameterManifest.read(Files.readString(scripts.resolve(GUIDED + ParameterManifest.SUFFIX))),
+        )
+        assertEquals(2, (written.manifest.form?.get("pages") as JsonArray).size, "the CLI wrote the two pages")
+        val service = serve()
+        try {
+            val described = assertInstanceOf(
+                ServiceParameterDescription::class.java,
+                assertInstanceOf(ServiceAnswer.Answered::class.java, client().describeParameters(GUIDED)).value,
+            )
+            assertEquals(DECLARED, described.contract, "the guided manifest describes the flat declaration")
+            val answer = client().startRun(
+                script = GUIDED,
+                idempotencyKey = "key-of-the-guided-run",
+                parameters = mapOf("dryRun" to "false"),
+                parameterContract = described.contract,
+            )
+            val started = assertInstanceOf(
+                ServiceRunStart::class.java,
+                assertInstanceOf(ServiceAnswer.Answered::class.java, answer, "the start was refused: $answer").value,
+            )
+            assertInstanceOf(
+                TerminalObservation.Succeeded::class.java,
+                awaitTerminal(started.runId),
+                "the values collected page by page reached the first step",
+            )
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
     fun `describing a script runs none of its code`() {
         approve(SCRIPT)
         assertTrue(Files.exists(marker), "validate evaluates the script, so its top level wrote the marker")
@@ -271,6 +307,7 @@ class ServiceParameterDescriptionIntegrationTest {
     private companion object {
         const val TOKEN: String = "token-of-the-starter"
         const val SCRIPT: String = "described.pipeline.kts"
+        const val GUIDED: String = "guided.pipeline.kts"
         const val TERMINAL_DEADLINE_MILLIS: Long = 180_000L
 
         /**
@@ -284,6 +321,29 @@ class ServiceParameterDescriptionIntegrationTest {
                 "        string(\"target\", default = \"staging\")\n" +
                 "        boolean(\"dryRun\")\n" +
                 "        choice(\"region\", listOf(\"eu\", \"us\"), default = \"eu\")\n" +
+                "    }\n" +
+                "    stages {\n" +
+                "        stage(\"eager\") {\n" +
+                "            sh(\"echo the-body-ran\")\n" +
+                "        }\n" +
+                "    }\n" +
+                "}\n"
+
+        /** The same declaration as [declaring], presented over two pages, so the values are offered page by page. */
+        fun guided(marker: Path): String =
+            "java.io.File(\"$marker\").writeText(\"ran\")\n" +
+                "pipeline {\n" +
+                "    parameters {\n" +
+                "        string(\"target\", default = \"staging\")\n" +
+                "        boolean(\"dryRun\")\n" +
+                "        choice(\"region\", listOf(\"eu\", \"us\"), default = \"eu\")\n" +
+                "    }\n" +
+                "    form {\n" +
+                "        page(\"one\") { field(\"target\", label = \"Target\") }\n" +
+                "        page(\"two\") {\n" +
+                "            field(\"dryRun\")\n" +
+                "            field(\"region\")\n" +
+                "        }\n" +
                 "    }\n" +
                 "    stages {\n" +
                 "        stage(\"eager\") {\n" +

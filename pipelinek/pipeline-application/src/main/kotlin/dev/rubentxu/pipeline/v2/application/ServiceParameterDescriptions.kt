@@ -47,8 +47,10 @@ internal sealed interface ServiceParameterDescribing {
  *    describing is never a way to probe the machine outside the root.
  * 2. Its manifest, `<script>.parameters.json`, is admitted by the same rule:
  *    `the-script-has-no-approved-manifest` otherwise.
- * 3. The manifest is at most [ParameterManifest.MAX_BYTES] and of this build's closed shape:
- *    `the-manifest-is-not-readable` otherwise.
+ * 3. The manifest is at most [ParameterManifest.MAX_BYTES] and of this build's closed shape,
+ *    with the one agreed `form` extension judged under its own closed keys beside the
+ *    contract: `the-manifest-is-not-readable` otherwise. The presentation never enters the
+ *    digest, so a guided manifest describes the same executable declaration as the flat one.
  * 4. Its contract is the one its digest names: `the-manifest-contract-does-not-match-its-digest`
  *    otherwise, which is a manifest edited by hand after it was written.
  * 5. Its declaration is one a start accepts, judged by [RunInputs.declarationRefusal]: the reason

@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.UncheckedIOException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -56,6 +58,13 @@ class RunIdDirectoryTest {
             Files.isRegularFile(root.resolve("9f1c2e5a0b3d4f6a8c1e2d4b6f8a0c12")),
             "the record must be named after the definition, verbatim",
         )
+
+        // A registry directory occupied by a file refuses with the exception the
+        // KDoc documents, the refusal of the filesystem kept as its cause.
+        val thrown = assertThrows(UncheckedIOException::class.java) {
+            RunIdDirectory(Files.createFile(tempDir.resolve("occupied"))).record(DefinitionId("sample"), RunId("run-01"))
+        }
+        assertTrue(thrown.cause is FileAlreadyExistsException, "the filesystem refusal is kept as the cause: <${thrown.cause}>")
     }
 
     @Test

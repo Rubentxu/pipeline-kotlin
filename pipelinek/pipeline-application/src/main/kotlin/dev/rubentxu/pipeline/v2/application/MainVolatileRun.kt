@@ -112,17 +112,19 @@ private fun runVolatilePipelineOwned(
     )
     val definition = readDefinitionSource(scriptPath)
     val controlDirRoot = resolveVolatileControlRoot(config)
+    // The PARAMETERS the run was given, read ONCE and BEFORE the compilation and before the
+    // identity is published: the script builds its plan from these values while it is
+    // evaluated, this same map is what the run validates against the declaration the
+    // compilation produces, and it is what the published identity records beside itself.
+    val deliveredParameters = RunParameters.delivered(config)
     val identity = establishVolatileIdentity(
         config = config,
         eventStore = eventStore,
         controlDirRoot = controlDirRoot,
         definitionId = definition.definitionId,
+        deliveredParameters = deliveredParameters,
     )
     val runId: String = identity.runId
-    // The PARAMETERS the run was given, read ONCE and BEFORE the compilation: the script builds
-    // its plan from these values while it is evaluated, and this same map is what the run
-    // validates against the declaration the compilation produces.
-    val deliveredParameters = RunParameters.delivered(config)
     val compilation = compileScriptForRun(
         eventStore = eventStore,
         runId = runId,
@@ -350,7 +352,11 @@ private fun runVolatilePipelineOwned(
  *
  * The owner here is SYNTHETIC — a CLI pid plus a uuid — because a volatile run
  * has no lease: there is no takeover to fence against, and one writer owns the
- * run for as long as the process lives.
+ * run for as long as the process lives. With no lease to confirm it, the
+ * minimum data is persisted before the identity is published instead: the
+ * values the run was started with are recorded under the fresh identity
+ * first, so a control root shared with the durable world never holds a
+ * published run that carries no recorded parameters.
  */
 private data class VolatileRunIdentity(
     val runId: String,
@@ -363,6 +369,7 @@ private fun establishVolatileIdentity(
     eventStore: dev.rubentxu.pipeline.v2.events.EventSink,
     controlDirRoot: Path,
     definitionId: dev.rubentxu.pipeline.v2.domain.DefinitionId,
+    deliveredParameters: Map<String, String>,
 ): VolatileRunIdentity {
     val runIdDirectory = RunIdDirectory(controlDirRoot.resolve("last-run"))
     val fresh = UuidRunIdGenerator().next()
@@ -371,6 +378,9 @@ private fun establishVolatileIdentity(
     // in-memory RunCorrelated event share the same token.
     val correlationId: CorrelationId = config.correlationId?.let { CorrelationId(it) }
         ?: UuidCorrelationIdGenerator().next()
+    // The values first, the identity after: a crash between the two writes
+    // leaves a record no run points at, never a published run without them.
+    RunInputsCarrier.record(controlDirRoot, fresh.value, deliveredParameters)
     runIdDirectory.record(definitionId, fresh, correlationId)
     val runId: String = fresh.value
     // emit the RunCorrelated event on the

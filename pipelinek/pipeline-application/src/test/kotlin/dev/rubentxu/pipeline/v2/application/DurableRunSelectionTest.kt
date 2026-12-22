@@ -47,6 +47,16 @@ class DurableRunSelectionTest {
             "the resume did not keep the correlation the run was recorded with",
         )
         assertFalse(reused.legacyRecord, "a two-line record is not a legacy record")
+
+        // A fresh candidate cut after writing its inputs, before its identity was
+        // confirmed and published, leaves an orphan record nobody points at: the
+        // selection still answers with this run and its stored correlation. (Cut
+        // before the writing, nothing of the candidate exists at all, and the
+        // selection above is already that state.)
+        RunInputsCarrier.record(root, "run-fresh", mapOf("branch" to "twice"))
+        val again = selectDurableRun(DurableRunPolicy.ResumePriorRun, directory, definitionId, freshGenerator, CorrelationId("fresh"))
+        assertEquals(RunId("run-01"), again.runId, "an interrupted candidate displaced the resumable run")
+        assertEquals(CorrelationId("stored"), (again as DurableRunSelection.Reused).correlationId, "the resumable run lost its correlation")
     }
 
     @Test

@@ -348,6 +348,43 @@ class DurableResumeInputsIntegrationTest {
         )
     }
 
+    /**
+     * A `--rerun` cut before its lease is taken does not displace the resumable run.
+     *
+     * The lease directory is occupied by a file, so the fresh candidate records its
+     * inputs but cannot confirm its ownership, and its identity must not be published.
+     * Once the occupation is lifted, a `--resume` still selects the run recorded first,
+     * with the correlation it was started with: the interrupted candidate is withdrawn.
+     */
+    @Test
+    fun `a rerun cut before its lease does not displace the resumable run`() {
+        val script = writeScript()
+        val first = run("deploy=true", script = script, extra = arrayOf("--correlation-id", "corr-original"))
+        val runId = runIdOf(first.output)
+        Files.move(control.resolve("leases"), root.resolve("leases-saved")).also { Files.createFile(control.resolve("leases")) }
+        run(script = script, extra = arrayOf("--rerun", "--correlation-id", "corr-candidate"))
+        root.resolve("leases-saved").also { Files.delete(control.resolve("leases")) }.let { Files.move(it, control.resolve("leases")) }
+        val resumed = run(script = script, extra = arrayOf("--resume"))
+        assertEquals(listOf(runId, "corr-original"), listOf(runIdOf(resumed.output), correlationOf(resumed.output)), "displaced by interrupted candidate")
+    }
+
+    /**
+     * A volatile run over a shared control root persists its inputs beside its identity.
+     *
+     * Without a database nothing survives the process by design, but a control root the
+     * operator names explicitly is the same root a durable run keeps its registry in: a
+     * volatile run that published its identity there without its inputs would leave the
+     * next durable selection pointing at a run that carries no recorded parameters.
+     */
+    @Test
+    fun `a volatile run over a shared control root persists its inputs beside its identity`() {
+        val script = writeScript()
+        val volatile = runCli(listOf("run", "--control-root", control.toString(), "--format", "jsonl", "--param", "deploy=true", script.toString()))
+        val published = Files.readAllLines(Files.newDirectoryStream(control.resolve("last-run")).use { it.single() }).first().trim()
+        assertEquals(mapOf("deploy" to "true"), RunInputsReader.readRecorded(RunInputsCarrier.pathOf(control, published)),
+            "the published run carries no record of its values: ${volatile.output}")
+    }
+
     /** The script: a boolean parameter gates whether the plan declares a second stage. */
     private fun writeScript(): Path {
         val script = root.resolve("deploy-gate.pipeline.kts")

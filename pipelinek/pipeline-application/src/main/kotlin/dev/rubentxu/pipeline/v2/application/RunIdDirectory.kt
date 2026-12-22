@@ -3,6 +3,8 @@ package dev.rubentxu.pipeline.v2.application
 import dev.rubentxu.pipeline.v2.domain.CorrelationId
 import dev.rubentxu.pipeline.v2.domain.DefinitionId
 import dev.rubentxu.pipeline.v2.domain.RunId
+import java.io.IOException
+import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -73,19 +75,28 @@ class RunIdDirectory(private val root: Path) {
         // The name is decided BEFORE the directory is created: an identity that cannot
         // name the record leaves no durable location behind, not even an empty one.
         val target = root.resolve(fileNameFor(definitionId))
-        Files.createDirectories(root)
-        val temp = Files.createTempFile(root, ".${target.fileName}.", ".tmp")
+        var temp: Path? = null
         try {
+            Files.createDirectories(root)
+            val created = Files.createTempFile(root, ".${target.fileName}.", ".tmp")
+            temp = created
             val payload = buildString {
                 appendLine(runId.value)
                 if (correlationId != null) {
                     appendLine(correlationId.value)
                 }
             }
-            Files.writeString(temp, payload)
-            Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            Files.writeString(created, payload)
+            Files.move(created, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (failure: IOException) {
+            // The refusal of the filesystem is the cause, never the answer: what
+            // the caller catches is the exception this contract documents. The
+            // temporary is removed on the way out, and a cleanup failure does
+            // not mask the refusal that brought us here.
+            temp?.let { runCatching { Files.deleteIfExists(it) } }
+            throw UncheckedIOException("the durable run record $target could not be written", failure)
         } catch (t: Throwable) {
-            Files.deleteIfExists(temp)
+            temp?.let { runCatching { Files.deleteIfExists(it) } }
             throw t
         }
     }

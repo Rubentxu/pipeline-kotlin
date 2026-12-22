@@ -735,14 +735,15 @@ private fun acquireDurableOwnership(
     )
     val runId = identity.runId
     // THE VALUES THE RUN IS BUILT FROM belong to the run, not to the invocation that reaches
-    // it: a fresh run records the values of this invocation BEFORE its identity is published,
-    // so a crash between the two writes leaves a record no run points at instead of a
-    // published run resumable without its values; a reused run is built from the values
-    // recorded for it — an invocation that delivers others, or whose record is absent or
-    // unreadable, is refused here, before the receipt is printed and before anything of
-    // the run is compiled or executed. The lease still precedes the admission of a reused
-    // run and follows the first writes of a fresh one, whose minted identity nobody else
-    // can hold yet.
+    // it: a fresh run records the values of this invocation, then takes its lease, and only
+    // then publishes its identity — so a crash before the publication leaves a record and a
+    // lease no run points at, never a published run resumable without its values, and never
+    // a candidate that displaces the run that was resumable before it. A reused run is built
+    // from the values recorded for it — an invocation that delivers others, or whose record
+    // is absent or unreadable, is refused here, before the receipt is printed and before
+    // anything of the run is compiled or executed. The lease precedes the admission of a
+    // reused run, and for a fresh one it precedes the publication, whose minted identity
+    // nobody else can hold yet.
     val lease: DurableLease
     val deliveredParameters: Map<String, String>
     if (identity.reused) {
@@ -756,9 +757,9 @@ private fun acquireDurableOwnership(
     } else {
         val invocation = RunParameters.delivered(config)
         RunInputsCarrier.record(controlDirRoot, runId, invocation)
+        lease = acquireDurableLease(scope, runId, leaseStore)
         RunIdDirectory(controlDirRoot.resolve("last-run"))
             .record(identity.definitionId, RunId(runId), identity.correlationId)
-        lease = acquireDurableLease(scope, runId, leaseStore)
         deliveredParameters = invocation
     }
     // The stashes the run was started with are placed while the run holds its lease and

@@ -40,14 +40,14 @@ pipeline {
                 #!/bin/sh
                 # The counts of a surefire log: the tests, the failures, the errors and the skipped.
                 # The totals line is the one without a time: the line of every class carries one.
-                # A build that failed logs that totals line at error level, so both prefixes count.
+                # A failed build logs it at error level and a fully skipped suite at warning level, so all three prefixes count.
                 log="$1"
-                line=${'$'}(grep -E '^\[(INFO|ERROR)\] Tests run: [0-9]+, Failures: [0-9]+, Errors: [0-9]+, Skipped: [0-9]+${'$'}' "${'$'}log" | tail -1)
+                line=${'$'}(grep -E '^\[(INFO|WARNING|ERROR)\] Tests run: [0-9]+, Failures: [0-9]+, Errors: [0-9]+, Skipped: [0-9]+${'$'}' "${'$'}log" | tail -1)
                 if [ -z "${'$'}line" ]; then
                   echo "the log says nothing about the tests" >&2
                   exit 1
                 fi
-                echo "${'$'}line" | sed -E 's/^\[(INFO|ERROR)\] Tests run: ([0-9]+), Failures: ([0-9]+), Errors: ([0-9]+), Skipped: ([0-9]+)$/\2 \3 \4 \5/'
+                echo "${'$'}line" | sed -E 's/^\[(INFO|WARNING|ERROR)\] Tests run: ([0-9]+), Failures: ([0-9]+), Errors: ([0-9]+), Skipped: ([0-9]+)$/\2 \3 \4 \5/'
                 HELPER
                 chmod +x "${'$'}LAB_DIR/summary.sh"
             """.trimIndent())
@@ -120,7 +120,7 @@ pipeline {
                 if [ "${'$'}copy_failed" -ne 0 ]; then
                   exit 1
                 fi
-                if [ "${'$'}2" != "0" ] || [ "${'$'}3" != "0" ]; then
+                if [ "${'$'}2" != "0" ] || [ "${'$'}3" != "0" ] || [ "${'$'}4" = "${'$'}1" ]; then
                   echo "the unit suite failed" >&2
                   exit 1
                 fi
@@ -182,7 +182,7 @@ pipeline {
                 if [ "${'$'}copy_failed" -ne 0 ]; then
                   exit 1
                 fi
-                if [ "${'$'}2" != "0" ] || [ "${'$'}3" != "0" ]; then
+                if [ "${'$'}2" != "0" ] || [ "${'$'}3" != "0" ] || [ "${'$'}4" = "${'$'}1" ]; then
                   echo "the integration suite failed" >&2
                   exit 1
                 fi
@@ -239,28 +239,64 @@ pipeline {
                 if [ "${'$'}copy_failed" -ne 0 ]; then
                   echo "JUnit copy failed" >&2
                 fi
+                # The verdict follows the canonical recipe: the Docker phrase never outranks a red attempt, and without XML only an accredited omission may skip. Maven status, report presence and verdict are echoed apart.
+                xml_present=no
+                xml_tests=0; xml_failures=0; xml_errors=0; xml_skipped=0
+                for report in "${'$'}LAB_DIR/reports/containers"/TEST-*.xml; do
+                  [ -f "${'$'}report" ] || continue
+                  xml_present=yes
+                  for attr in tests failures errors skipped; do
+                    value=${'$'}(sed -nE "s/.*<testsuite[^>]* ${'$'}attr=\"([0-9]+)\".*/\1/p" "${'$'}report" | head -1)
+                    case "${'$'}attr" in
+                      tests) xml_tests=${'$'}((xml_tests + ${'$'}{value:-0})) ;;
+                      failures) xml_failures=${'$'}((xml_failures + ${'$'}{value:-0})) ;;
+                      errors) xml_errors=${'$'}((xml_errors + ${'$'}{value:-0})) ;;
+                      skipped) xml_skipped=${'$'}((xml_skipped + ${'$'}{value:-0})) ;;
+                    esac
+                  done
+                done
+                docker_absent=no
+                grep -q "Could not find a valid Docker environment" "${'$'}maven_log" && docker_absent=yes
+                summary_line=${'$'}(grep -E '^\[(INFO|WARNING|ERROR)\] Tests run: ' "${'$'}maven_log" | tail -1)
+                suite=FAILED
+                reason=no-xml-report
+                verdict=0
                 if [ "${'$'}maven_status" -ne 0 ]; then
-                  exit "${'$'}maven_status"
-                fi
-                if [ "${'$'}summary_status" -ne 0 ]; then
-                  exit "${'$'}summary_status"
-                fi
-                if [ "${'$'}copy_failed" -ne 0 ]; then
-                  exit 1
-                fi
-                if [ "${'$'}2" != "0" ] || [ "${'$'}3" != "0" ]; then
-                  echo "the suite of the containers failed" >&2
-                  exit 1
-                fi
-                if [ "${'$'}4" = "${'$'}1" ] && [ "${'$'}1" != "0" ]; then
-                  if grep -q "Could not find a valid Docker environment" "${'$'}maven_log"; then
-                    reason=no-container-engine
+                  if [ -z "${'$'}summary_line" ]; then reason=no-summary-in-log; else reason=suite-failed; fi
+                  verdict=${'$'}maven_status
+                elif [ "${'$'}copy_failed" -ne 0 ]; then
+                  reason=copy-failed
+                  verdict=1
+                elif [ "${'$'}xml_present" = yes ]; then
+                  echo containers-tests=${'$'}xml_tests containers-failures=${'$'}xml_failures containers-errors=${'$'}xml_errors containers-skipped=${'$'}xml_skipped
+                  if [ "${'$'}xml_failures" != "0" ] || [ "${'$'}xml_errors" != "0" ]; then
+                    reason=suite-failed; verdict=1
+                  elif [ "${'$'}xml_tests" = "0" ]; then
+                    reason=no-tests-in-report; verdict=1
+                  elif [ "${'$'}xml_skipped" = "${'$'}xml_tests" ]; then
+                    suite=NOT_RUN
+                    if [ "${'$'}docker_absent" = yes ]; then reason=no-container-engine; else reason=the-suite-skipped-its-tests; fi
                   else
-                    reason=the-suite-skipped-its-tests
+                    suite=RAN; reason=none
                   fi
-                  echo containers-suite=NOT_RUN containers-reason=${'$'}reason
+                elif [ "${'$'}docker_absent" = yes ]; then
+                  suite=NOT_RUN; reason=no-container-engine
+                elif [ "${'$'}summary_status" -eq 0 ]; then
+                  if [ "${'$'}2" != "0" ] || [ "${'$'}3" != "0" ] || [ "${'$'}1" = "0" ]; then
+                    reason=suite-failed; verdict=1
+                  elif [ "${'$'}4" = "${'$'}1" ]; then
+                    suite=NOT_RUN; reason=the-suite-skipped-its-tests
+                  else
+                    reason=no-xml-report; verdict=1
+                  fi
                 else
-                  echo containers-suite=RAN containers-reason=none
+                  verdict=${'$'}summary_status
+                  if [ -z "${'$'}summary_line" ]; then reason=no-summary-in-log; fi
+                fi
+                echo containers-maven-status=${'$'}maven_status containers-xml=${'$'}xml_present containers-suite=${'$'}suite containers-reason=${'$'}reason
+                if [ "${'$'}verdict" -ne 0 ]; then
+                  echo "the suite of the containers failed" >&2
+                  exit "${'$'}verdict"
                 fi
             """.trimIndent())
         }

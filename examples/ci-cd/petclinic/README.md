@@ -33,12 +33,14 @@ nothing behind.
 |---|---|
 | `prepare` | `source-commit=<sha>`: el commit exacto que se construyó |
 | `quality` / `unit` / `integration` | `unit-tests=` etc. con fallos, errores y omitidos de cada suite |
-| `containers` | `containers-suite=NOT_RUN containers-reason=<motivo>` cuando el worker no tiene motor |
+| `containers` | `containers-maven-status=` / `containers-xml=` / `containers-suite=` con su motivo: el aviso de Docker nunca anula un rojo y, sin XML, solo una omisión acreditada puede ser `NOT_RUN` |
 | `package` | `verify` completo: la cobertura que sale es la de los tests que corrieron, y el SBOM CycloneDX |
 | `coverage` | `coverage=<porcentaje> threshold=<piso>`; bajo el piso termina la corrida |
 | `artifacts` | JaCoCo, SBOM e informes JUnit archivados, cada uno con su digest en la consola |
 | `publish` | `published-digest=sha256:...`: la imagen, nombrada por su digest |
 | `manifests` / `deliver` | staging efímero por digest, `health` y `vets` responden, y el staging queda vacío |
+
+Un resumen de suite omitida llega en nivel `WARNING` y también cuenta; una corrida en verde sin XML falla (`no-xml-report`): sin evidencia no hay verde.
 
 ### Cómo se ejecuta
 
@@ -174,12 +176,14 @@ levanta y se retira en cada corrida, así que una repetición no encuentra nada 
 |---|---|
 | `prepare` | `source-commit=<sha>`: the exact commit that was built |
 | `quality` / `unit` / `integration` | `unit-tests=` etc., with each suite's failures, errors and skips |
-| `containers` | `containers-suite=NOT_RUN containers-reason=<reason>` when the worker has no engine |
+| `containers` | `containers-maven-status=` / `containers-xml=` / `containers-suite=` with its reason: the Docker phrase never annuls a red run and, without XML, only an accredited omission may be `NOT_RUN` |
 | `package` | the full `verify`: the coverage that comes out is the coverage of the tests that ran, and the CycloneDX SBOM |
 | `coverage` | `coverage=<percent> threshold=<floor>`; under the floor the run ends |
 | `artifacts` | JaCoCo, SBOM and JUnit reports archived, each one's digest on the console |
 | `publish` | `published-digest=sha256:...`: the image, named by its digest |
 | `manifests` / `deliver` | an ephemeral staging raised by digest, `health` and `vets` answering, and the staging left empty |
+
+A skipped suite's totals line arrives at `WARNING` level and counts too; a green run with no XML fails (`no-xml-report`): no green without evidence.
 
 ### How to run it
 

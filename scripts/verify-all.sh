@@ -831,6 +831,10 @@ if want_stage 1; then
     # report whose name holds a space or a character outside ASCII.
     stage1_guards+=("the census of the JUnit reports|scripts/test_read_junit_reports.py|junit-census.out|stage 1: the JUnit census law")
 
+    # --- The verdict refuses the tests the reports declare failed ----------
+    # A build that succeeds over reports declaring failures is not a green.
+    stage1_guards+=("the verdict refuses failed tests|scripts/test_verify_verdict.py|verdict.out|stage 1: the verdict failed-tests law")
+
     # --- A failing suite of the worked-out example keeps its reports ---------
     # Each test stage runs under an interpreter that exits on the first error,
     # so the stage captures the build status, copies whatever reports the
@@ -1250,6 +1254,9 @@ if want_stage 3; then
         # The rows are named below, because a reader who is told that a row did
         # not measure has to know which one to pay again, and the reader pays
         # it with the lane of its module and a FREE machine.
+        if [[ "$unit_failed" -gt 0 ]]; then
+            fail "stage 3: unit reports declare $unit_failed failed tests"
+        fi
         if [[ "$unit_skipped" -gt 0 ]]; then
             printf '    the unit lane declares rows that did NOT measure (skipped:%d).\n' \
                 "$unit_skipped" >&2
@@ -1407,6 +1414,9 @@ if want_stage 4; then
         # The same law as the unit lane, on the same shape: the COUNT of the
         # rows the reports declare as skipped, and the rows named for the
         # reader who has to repay them.
+        if [[ "$integration_failed" -gt 0 ]]; then
+            fail "stage 4: integration reports declare $integration_failed failed tests"
+        fi
         if [[ "$integration_skipped" -gt 0 ]]; then
             printf '    the integration lane declares rows that did NOT measure\n' >&2
             printf '    (skipped:%d). A row that did not measure is an absence and not\n' \

@@ -44,7 +44,7 @@ class MiseToolProviderTest {
     private val arguments: Path get() = temp.resolve("installer-args.log")
     private val installerEnvironment: Path get() = temp.resolve("installer-env.log")
 
-    private enum class InstallerMode { INSTALLS, FAILING, SLEEPING, NOISY, ESCAPING }
+    private enum class InstallerMode { INSTALLS, FAILING, SLEEPING, NOISY, ESCAPING, ABSOLUTE_SHIM }
 
     private fun writeInstaller(
         mode: InstallerMode = InstallerMode.INSTALLS,
@@ -57,6 +57,12 @@ class MiseToolProviderTest {
             InstallerMode.SLEEPING -> "sleep 10\n"
             InstallerMode.NOISY -> "yes x | head -c 5000\n" + produceProbe()
             InstallerMode.ESCAPING -> produceProbe() + "ln -s /etc/hostname \"\$target/escape\"\n"
+            // What `mise install-into` leaves behind: a dispatch shim naming the payload by
+            // its absolute staging path, which stops resolving inside the tree once the
+            // payload is moved into place under the installation root.
+            InstallerMode.ABSOLUTE_SHIM -> produceProbe() +
+                "mkdir -p \"\$target/.mise-bins\"\n" +
+                "ln -s \"\$target/bin/probe\" \"\$target/.mise-bins/probe\"\n"
         }
         val script = temp.resolve("fixture-installer.sh")
         Files.writeString(
@@ -343,6 +349,34 @@ class MiseToolProviderTest {
 
         assertInstanceOf<ToolRefusal.NotRelocatable>(refused(provider(script)))
         assertFalse(Files.exists(toolsRoot.resolve("probe")))
+    }
+
+    @Test
+    fun `an absolute shim inside the payload is relativized and the tree installs whole`() {
+        // The payload is verified at its staging path and then moved into place; an absolute
+        // shim left as the installer wrote it would name the staging path from its new root
+        // and fail verification there. Relativized before verification, the same tree
+        // installs, verifies at its final root, and is reused without installing again.
+        val script = writeInstaller(InstallerMode.ABSOLUTE_SHIM)
+
+        val acquired = acquired(provider(script))
+
+        val installation = toolsRoot.resolve("probe").resolve("1")
+        val shim = installation.resolve(".mise-bins").resolve("probe")
+        assertTrue(Files.isSymbolicLink(shim), "the installed tree carries no shim link at $shim")
+        val target = Files.readSymbolicLink(shim)
+        assertFalse(target.isAbsolute, "the installed shim still names an absolute staging path: $target")
+        assertTrue(Files.isExecutable(shim), "the installed shim does not resolve inside the tree")
+        val manifest = Files.readString(installation.resolve("manifest.json"))
+        assertFalse(
+            manifest.contains(".staging-"),
+            "the installed manifest still names the staging payload:\n$manifest",
+        )
+        acquired.handle.close()
+
+        val reused = acquired(provider(script))
+        assertEquals(1, installCount(), "the installer must not run for content already verified")
+        reused.handle.close()
     }
 
     @Test

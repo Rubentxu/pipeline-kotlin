@@ -340,6 +340,17 @@ internal class MiseToolProvider(
         payload: Path,
     ): ToolAcquisition {
         if (cancelled()) return ToolAcquisition.Refused(ToolRefusal.InstallationCancelled(requirement))
+        // `mise install-into` leaves its dispatch shims (`.mise-bins/<tool>`) as absolute
+        // symlinks naming this staging payload. The payload is moved into place below, where
+        // those targets would stand outside the installation root and the produced tree
+        // could neither be verified nor carried whole. Rewrite every absolute symlink whose
+        // target lies inside the payload as a relative one while the payload still stands
+        // where the installer put it; the manifest then carries a relocatable target text.
+        try {
+            relativizeContainedSymlinks(payload)
+        } catch (error: IOException) {
+            return refusal(requirement, "the produced tree could not be made relocatable: ${error.message}")
+        }
         val manifest = when (val produced = verifyProduced(requirement, recipe, locked, payload)) {
             is Produced.Refused -> return ToolAcquisition.Refused(produced.reason)
             is Produced.Ready -> produced.manifest
@@ -437,6 +448,29 @@ internal class MiseToolProvider(
     private sealed interface Produced {
         data class Ready(val manifest: ToolManifest) : Produced
         data class Refused(val reason: ToolRefusal) : Produced
+    }
+
+    /**
+     * Rewrites every absolute symlink inside [payload] whose target lies inside [payload]
+     * as the relative path from the link's own directory, which keeps naming the same file
+     * after the payload is moved into place. Links naming content outside the payload are
+     * left standing for verification to refuse by name.
+     */
+    private fun relativizeContainedSymlinks(payload: Path) {
+        val root = payload.toAbsolutePath().normalize()
+        Files.walk(root).use { stream ->
+            stream.filter { Files.isSymbolicLink(it) }.forEach { link ->
+                val target = Files.readSymbolicLink(link)
+                if (target.isAbsolute) {
+                    val resolved = target.normalize()
+                    if (resolved.startsWith(root)) {
+                        val relative = link.parent.toAbsolutePath().normalize().relativize(resolved)
+                        Files.delete(link)
+                        Files.createSymbolicLink(link, relative)
+                    }
+                }
+            }
+        }
     }
 
     private fun verifyProduced(

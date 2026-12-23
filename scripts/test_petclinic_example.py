@@ -113,6 +113,24 @@ case "$STUB_CASE" in
     echo "[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0"
     exit 0
     ;;
+  fail_multiline_docker)
+    mkdir -p target/surefire-reports
+    printf '<testsuite name="Sample" tests="1"\n failures="1" errors="0" skipped="0"><testcase name="sample"><failure message="boom"/></testcase></testsuite>' > target/surefire-reports/TEST-Sample.xml
+    echo "Could not find a valid Docker environment. Please check configuration."
+    echo "[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0"
+    exit 0
+    ;;
+  fail_red_summary_docker_no_xml)
+    echo "Could not find a valid Docker environment. Please check configuration."
+    echo "[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0"
+    exit 0
+    ;;
+  unparseable_xml)
+    mkdir -p target/surefire-reports
+    printf '<testsuite name="Sample" tests=' > target/surefire-reports/TEST-Sample.xml
+    echo "[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0"
+    exit 0
+    ;;
 esac
 echo "unknown stub case" >&2
 exit 2
@@ -288,6 +306,9 @@ class PetclinicExampleLaw(unittest.TestCase):
             ("fail_docker_xml", "containers-suite=FAILED containers-reason=suite-failed"),
             ("pass_no_xml", "containers-suite=FAILED containers-reason=no-xml-report"),
             ("skip_warning_no_xml", "containers-suite=NOT_RUN containers-reason=the-suite-skipped-its-tests"),
+            ("fail_multiline_docker", "containers-suite=FAILED containers-reason=suite-failed"),
+            ("fail_red_summary_docker_no_xml", "containers-suite=FAILED containers-reason=suite-failed"),
+            ("unparseable_xml", "containers-suite=FAILED containers-reason=unparseable-xml-report"),
         ]
         for case, verdict in cases:
             with self.subTest(case=case):
@@ -298,7 +319,13 @@ class PetclinicExampleLaw(unittest.TestCase):
         self.assertIn("containers-skipped=1", out)
         self.assertEqual(copied, ["TEST-Sample.xml"])
         _, out, _, _ = self.run_stage("containers", "pass_no_xml")
-        self.assertIn("containers-xml=no", out)
+        self.assertIn("containers-xml=no containers-xml-valid=yes", out)
+        _, out, _, _ = self.run_stage("containers", "fail_multiline_docker")
+        self.assertIn("containers-xml-valid=yes", out)
+        self.assertIn("containers-failures=1", out)
+        _, out, _, _ = self.run_stage("containers", "unparseable_xml")
+        self.assertIn("containers-xml-valid=no", out)
+        self.assertIn("unparseable surefire report", out)
         for suite in ("unit", "integration"):
             with self.subTest(suite=suite):
                 code, _, _, _ = self.run_stage(suite, "skip_warning_xml")

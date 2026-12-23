@@ -1,5 +1,6 @@
-// GENERATED-DIVERGENTE from pipelinek-fabric-examples/pipelines/petclinic-maven.pipeline.kts at 104bf00 — do not edit the body by hand; regenerate with tools/petclinic-source.py sync (body pinned divergente in tools/petclinic-source.pin.json)
+// GENERATED-DIVERGENTE from pipelinek-fabric-examples/pipelines/petclinic-maven.pipeline.kts at c1a431f — do not edit the body by hand; regenerate with tools/petclinic-source.py sync (body pinned divergente in tools/petclinic-source.pin.json)
 // A real Maven project is built, tested, published and raised in an ephemeral staging.
+// Minimum engine: PipelineK main after the 0.109.0 release, built from source (0.109.0 train; this tree's main is the compatible version); the published 0.109.0 runtime does not compile this script (required/range/paramValue).
 pipeline {
     // The parameters the pipeline declares it accepts: the name, the type and, for the two numbers, the range.
     parameters {
@@ -239,21 +240,35 @@ pipeline {
                 if [ "${'$'}copy_failed" -ne 0 ]; then
                   echo "JUnit copy failed" >&2
                 fi
-                # The verdict follows the canonical recipe: the Docker phrase never outranks a red attempt, and without XML only an accredited omission may skip. Maven status, report presence and verdict are echoed apart.
-                xml_present=no
+                # Verdict table PKH-942, the canonical recipe's single 6-row table (first match wins):
+                # 1 Maven != 0 FAILED suite-failed (no-summary-in-log if none); 2 XML unreadable FAILED
+                # unparseable-xml-report; 3 valid XML: red or 0 tests FAILED, all skipped NOT_RUN, else RAN;
+                # 4 no XML + summary: red or 0 tests FAILED, all skipped NOT_RUN, else FAILED no-xml-report;
+                # 5 no XML/no summary + Docker phrase NOT_RUN no-container-engine; 6 else FAILED
+                # no-summary-in-log. XML is read by structure (python3): breaks/order/quotes never decide.
+                xml_present=no; xml_valid=yes
                 xml_tests=0; xml_failures=0; xml_errors=0; xml_skipped=0
                 for report in "${'$'}LAB_DIR/reports/containers"/TEST-*.xml; do
                   [ -f "${'$'}report" ] || continue
                   xml_present=yes
-                  for attr in tests failures errors skipped; do
-                    value=${'$'}(sed -nE "s/.*<testsuite[^>]* ${'$'}attr=\"([0-9]+)\".*/\1/p" "${'$'}report" | head -1)
-                    case "${'$'}attr" in
-                      tests) xml_tests=${'$'}((xml_tests + ${'$'}{value:-0})) ;;
-                      failures) xml_failures=${'$'}((xml_failures + ${'$'}{value:-0})) ;;
-                      errors) xml_errors=${'$'}((xml_errors + ${'$'}{value:-0})) ;;
-                      skipped) xml_skipped=${'$'}((xml_skipped + ${'$'}{value:-0})) ;;
-                    esac
-                  done
+                  if counts=${'$'}(python3 - "${'$'}report" <<'PY'
+                import sys
+                from xml.etree import ElementTree as ET
+                try:
+                    root = ET.parse(sys.argv[1]).getroot()
+                    if root.tag.rsplit('}', 1)[-1] != 'testsuite':
+                        raise ValueError('root is not testsuite: ' + root.tag)
+                    counts = [int(root.attrib.get(name, '0') or '0') for name in ('tests', 'failures', 'errors', 'skipped')]
+                except Exception as exc:
+                    print('unparseable surefire report ' + sys.argv[1] + ': ' + str(exc), file=sys.stderr)
+                    sys.exit(1)
+                print(*counts)
+                PY
+                  ); then
+                    set -- ${'$'}counts
+                    xml_tests=${'$'}((xml_tests + ${'$'}1)); xml_failures=${'$'}((xml_failures + ${'$'}2))
+                    xml_errors=${'$'}((xml_errors + ${'$'}3)); xml_skipped=${'$'}((xml_skipped + ${'$'}4))
+                  else xml_valid=no; fi
                 done
                 docker_absent=no
                 grep -q "Could not find a valid Docker environment" "${'$'}maven_log" && docker_absent=yes
@@ -267,6 +282,9 @@ pipeline {
                 elif [ "${'$'}copy_failed" -ne 0 ]; then
                   reason=copy-failed
                   verdict=1
+                elif [ "${'$'}xml_present" = yes ] && [ "${'$'}xml_valid" = no ]; then
+                  reason=unparseable-xml-report
+                  verdict=1
                 elif [ "${'$'}xml_present" = yes ]; then
                   echo containers-tests=${'$'}xml_tests containers-failures=${'$'}xml_failures containers-errors=${'$'}xml_errors containers-skipped=${'$'}xml_skipped
                   if [ "${'$'}xml_failures" != "0" ] || [ "${'$'}xml_errors" != "0" ]; then
@@ -279,21 +297,22 @@ pipeline {
                   else
                     suite=RAN; reason=none
                   fi
-                elif [ "${'$'}docker_absent" = yes ]; then
-                  suite=NOT_RUN; reason=no-container-engine
                 elif [ "${'$'}summary_status" -eq 0 ]; then
                   if [ "${'$'}2" != "0" ] || [ "${'$'}3" != "0" ] || [ "${'$'}1" = "0" ]; then
                     reason=suite-failed; verdict=1
                   elif [ "${'$'}4" = "${'$'}1" ]; then
                     suite=NOT_RUN; reason=the-suite-skipped-its-tests
+                    if [ "${'$'}docker_absent" = yes ]; then reason=no-container-engine; fi
                   else
                     reason=no-xml-report; verdict=1
                   fi
+                elif [ "${'$'}docker_absent" = yes ]; then
+                  suite=NOT_RUN; reason=no-container-engine
                 else
                   verdict=${'$'}summary_status
                   if [ -z "${'$'}summary_line" ]; then reason=no-summary-in-log; fi
                 fi
-                echo containers-maven-status=${'$'}maven_status containers-xml=${'$'}xml_present containers-suite=${'$'}suite containers-reason=${'$'}reason
+                echo containers-maven-status=${'$'}maven_status containers-xml=${'$'}xml_present containers-xml-valid=${'$'}xml_valid containers-suite=${'$'}suite containers-reason=${'$'}reason
                 if [ "${'$'}verdict" -ne 0 ]; then
                   echo "the suite of the containers failed" >&2
                   exit "${'$'}verdict"

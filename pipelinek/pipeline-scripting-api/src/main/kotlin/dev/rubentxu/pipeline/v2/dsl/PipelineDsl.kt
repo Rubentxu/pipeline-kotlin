@@ -1327,7 +1327,7 @@ class PostStepsScope : StepEmitter<PostStepsScope> {
      * @param archiveName the logical name the archive is published with, when declared.
      * @param maxReportBytes the hard cap on the size of a report the parser will read.
      * @param failOnFailure when true, the step fails AFTER publishing when the captured
-     *   reports declare failures or errors, or declare no test at all (PKH-973). In a
+     *   reports declare failures or errors, or declare no test at all. In a
      *   post condition the publication still precedes the verdict; whether that verdict
      *   replaces an earlier step failure is the engine's post law, not this emitter's.
      */

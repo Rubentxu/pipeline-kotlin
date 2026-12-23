@@ -51,7 +51,7 @@ import java.util.Locale
  *    receipts the capture answered for.
  *  - `expectedGroup`: a label for the report group, carried into the output only when
  *    declared. It never forces a build policy: no Jenkins-style threshold is implied here.
- *  - `failOnFailure` (default false, PKH-973): when true, the publication renders its
+ *  - `failOnFailure` (default false): when true, the publication renders its
  *    verdict AFTER every matched report has been captured and parsed from the capture —
  *    the bytes are published first, so a red aggregate (any failure or error) or a set
  *    that declares no test at all fails the step with its receipts carried in the
@@ -151,7 +151,7 @@ data class AbsentOptionalReportsOutput(
  *
  * [reports] is empty for every refusal that happens before a parse could answer —
  * absent, invalid, over a ceiling, a capture the port cannot vouch for. It carries the
- * published receipts only for the `failOnFailure` verdict (PKH-973), where the bytes
+ * published receipts only for the `failOnFailure` verdict, where the bytes
  * WERE captured and parsed and the failure is about what they declare: the publication
  * precedes the verdict, so the evidence travels with the failure instead of being lost
  * behind it. A payload written before the field existed decodes with no reports.
@@ -188,7 +188,7 @@ object CorePublishJUnitReportsWireCodec : StepCodec<PublishJUnitReportsInput> {
             "\"required\":${value.required}",
             "\"maxReportBytes\":${value.maxReportBytes}",
         )
-        // Additive and declared-only (PKH-973): the standing payload keeps its bytes,
+        // Additive and declared-only: the standing payload keeps its bytes,
         // and a payload that predates the field decodes to the standing default.
         if (value.failOnFailure) {
             fields.add("\"failOnFailure\":true")
@@ -339,7 +339,7 @@ object CorePublishJUnitReportsWireCodec : StepCodec<PublishJUnitReportsInput> {
  *     declares about it. Absent, invalid and non-matching stay three different verdicts:
  *     an invalid report is a USER failure about captured bytes, and a capture the port
  *     cannot answer for is an ENGINE failure, never a publication.
- *  8. when the author declared `failOnFailure` (PKH-973), the verdict over the published
+ *  8. when the author declared `failOnFailure`, the verdict over the published
  *     set renders after the publication above: a red aggregate, or a set declaring no
  *     test, fails the step carrying its receipts — the XML is published before the
  *     FAILURE is rendered, and several report files need no aggregation file and no
@@ -406,7 +406,7 @@ object CorePublishJUnitReportsStep {
                     append("{\"kind\":\"$OUTPUT_KIND\",\"status\":\"FAILED\"")
                     append(",\"failureKind\":${CorePublishJUnitReportsWireCodec.jsonString(value.failureKind.name)}")
                     append(",\"message\":${CorePublishJUnitReportsWireCodec.jsonString(value.message)}")
-                    // Declared-only (PKH-973): a refusal that published nothing keeps
+                    // Declared-only: a refusal that published nothing keeps
                     // its standing bytes; the verdict-after-publication carries receipts.
                     if (value.reports.isNotEmpty()) {
                         append(",\"reports\":[")
@@ -464,7 +464,7 @@ object CorePublishJUnitReportsStep {
                         },
                     ),
                     message = prim("message").orEmpty(),
-                    // A payload written before PKH-973 carries no reports; decoding it
+                    // A legacy payload carries no reports; decoding it
                     // must not fail, and must not invent any either.
                     reports = (obj["reports"] as? kotlinx.serialization.json.JsonArray)
                         ?.map { element ->
@@ -751,7 +751,7 @@ object CorePublishJUnitReportsStep {
                 skipped = summary.skipped,
             )
         }
-        // The declared verdict (PKH-973) renders LAST, over the published set: every
+        // The declared verdict renders LAST, over the published set: every
         // byte above is already captured and parsed, so failing here publishes first
         // and judges second — a red suite is FAILURE with its XML already secured, and
         // a set that declares no test is refused as the absence of evidence it is.
@@ -769,7 +769,7 @@ object CorePublishJUnitReportsStep {
     }
 
     /**
-     * The `failOnFailure` verdict (PKH-973) over an already-published set: the failure
+     * The `failOnFailure` verdict over an already-published set: the failure
      * when the aggregate declares failures or errors, or declares no test at all, and
      * null when the published evidence is green. The receipts travel with the failure,
      * so the verdict never hides the bytes it judges.

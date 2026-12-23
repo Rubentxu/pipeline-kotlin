@@ -363,7 +363,7 @@ class CorePublishJUnitReportsStepTest {
         assertEquals(1, ops.inputs.size)
     }
 
-    // ---- PKH-973: the native Maven verdict — publication first, verdict after, no shell counting ----
+    // ---- the native Maven verdict: publication first, verdict after, no shell counting ----
 
     @Test
     fun `failOnFailure publishes every report first and only then fails on the red aggregate`() {
@@ -1413,7 +1413,7 @@ class CorePublishJUnitReportsStepTest {
 
     @Test
     fun `a red verdict travels with its receipts — and a legacy failure decodes with none`() {
-        // PKH-973: the verdict-after-publication failure is still the FAILED form, now
+        // The verdict-after-publication failure is still the FAILED form, now
         // carrying the receipts it published. A payload written before the field existed
         // declares no receipts, never invented ones — the old consumers keep reading.
         val codec = CorePublishJUnitReportsStep.definition.contract.outputCodec
@@ -1459,7 +1459,7 @@ class CorePublishJUnitReportsStepTest {
 
     @Test
     fun `with the real capture port a red set is archived before the verdict fails it`() {
-        // AC PKH-973 #1 at the real seam: the bytes are in the retention store and the
+        // At the real seam: the bytes are in the retention store and the
         // ArtifactArchived event already told the truth when the verdict lands — a red
         // suite is published first and FAILURE second, never the other way round.
         Files.createDirectories(workspace.resolve("target/surefire-reports"))

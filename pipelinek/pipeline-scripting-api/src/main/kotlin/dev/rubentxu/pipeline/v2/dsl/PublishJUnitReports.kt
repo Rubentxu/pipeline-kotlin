@@ -49,7 +49,7 @@ object JUnitPublicationPayload {
      * @param archiveName the logical name the archive is published with; null archives unnamed.
      * @param maxReportBytes the hard cap on the size of a report the parser will read.
      * @param failOnFailure when true, the step fails AFTER publishing when the captured
-     *   reports declare failures or errors, or declare no test at all (PKH-973); the field
+     *   reports declare failures or errors, or declare no test at all; the field
      *   travels only when declared, so the standing payload keeps its bytes.
      * @return the encoded input, in the canonical form of the step's codec.
      * @throws IllegalArgumentException when the declaration breaks the input law the runtime
@@ -85,7 +85,7 @@ object JUnitPublicationPayload {
             "\"required\":$required",
             "\"maxReportBytes\":$maxReportBytes",
         )
-        // Declared-only, in the runtime codec's position (PKH-973): the standing
+        // Declared-only, in the runtime codec's position: the standing
         // payload keeps its bytes and a silent declaration invents no verdict.
         if (failOnFailure) {
             fields.add("\"failOnFailure\":true")
@@ -138,7 +138,7 @@ object JUnitPublicationPayload {
  * @param archiveName the logical name the archive is published with, when declared.
  * @param maxReportBytes the hard cap on the size of a report the parser will read.
  * @param failOnFailure when true, the step fails AFTER publishing when the captured
- *   reports declare failures or errors, or declare no test at all (PKH-973) — the
+ *   reports declare failures or errors, or declare no test at all — the
  *   native multi-report verdict, with the published receipts carried in the failure.
  * @throws IllegalArgumentException when the declaration breaks the input law: a blank pattern,
  *   format, version or media type, a negative [expectedCount], or a non-positive [maxReportBytes].
@@ -180,7 +180,7 @@ fun StageScope.publishJUnitReports(
  * @param archiveName the logical name the archive is published with, when declared.
  * @param maxReportBytes the hard cap on the size of a report the parser will read.
  * @param failOnFailure when true, the step fails AFTER publishing when the captured
- *   reports declare failures or errors, or declare no test at all (PKH-973).
+ *   reports declare failures or errors, or declare no test at all.
  * @throws IllegalArgumentException when the declaration breaks the input law the stage-level
  *   form holds: a blank pattern, format, version or media type, a negative [expectedCount],
  *   or a non-positive [maxReportBytes].

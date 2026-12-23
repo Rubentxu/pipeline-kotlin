@@ -208,7 +208,7 @@ class PublishJUnitReportsDslTest {
 
     @Test
     fun `failOnFailure travels only when declared — the standing payload keeps its bytes`() {
-        // PKH-973: the opt-in verdict is additive. A declaration that does not ask for
+        // The opt-in verdict is additive. A declaration that does not ask for
         // it encodes exactly as it encoded before, so existing scripts are untouched.
         val declared = JUnitPublicationPayload.encode(artifacts = "r/*.xml", failOnFailure = true)
         assertTrue(

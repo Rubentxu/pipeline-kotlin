@@ -779,6 +779,17 @@ if want_stage 1; then
     # authority.
     stage1_guards+=("the shape of the catalogue of examples|scripts/check-catalogue-shape.py|catalogue-shape.out|stage 1: the catalogue-shape guard")
 
+    # --- The provenance of the harness-paired catalogue bodies ---------------
+    # The shape guard says what a catalogue directory holds; it cannot say
+    # whether the body inside is still the body the harness generated. The
+    # consumer pin in scripts/catalogue-provenance.pin.json names every
+    # harness-paired body with its canonical commit and hash and the one
+    # difference generation may make, and this guard fails by name when a
+    # body drifts from that pin. A sibling harness clone that is not there
+    # leaves the canonical half skipped, never green, while the derived
+    # half is still measured against the pin.
+    stage1_guards+=("the provenance of the harness-paired catalogue bodies|scripts/check-catalogue-provenance.py|catalogue-provenance.out|stage 1: the catalogue-provenance guard")
+
     # --- The table of equivalences with Jenkins --------------------------------
     # The catalogue publishes, for every entry, the step of Jenkins it
     # corresponds to and the divergence it has with it, and those facts are

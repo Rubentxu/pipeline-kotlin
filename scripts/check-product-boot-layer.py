@@ -198,6 +198,10 @@ DECLARED_EXECUTABLES = {
         "a guard of the gate: it reads the catalogue of examples and starts "
         "nothing"
     ),
+    "scripts/check-catalogue-provenance.py": (
+        "a guard of the gate: it reads the catalogue of examples against "
+        "its consumer pin and starts nothing"
+    ),
     "scripts/check-comment-provenance.py": (
         "a guard of the gate: it reads the tree and starts nothing"
     ),

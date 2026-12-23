@@ -7,6 +7,8 @@ import dev.rubentxu.pipeline.v2.application.observation.ObservationRecord
 import dev.rubentxu.pipeline.v2.output.OutputChannel
 import dev.rubentxu.pipeline.v2.output.OutputFrame
 import dev.rubentxu.pipeline.v2.output.OutputPage
+import dev.rubentxu.pipeline.v2.output.OutputRefusal
+import dev.rubentxu.pipeline.v2.runtime.durable.OutputPlaneProvider
 import dev.rubentxu.pipeline.v2.output.OutputStreamAddress
 import java.io.PrintStream
 import java.nio.charset.StandardCharsets
@@ -140,6 +142,51 @@ object ConsolePresentation {
                         err.println(FrameOrdinalToken.encode(page.lastOrdinal))
                     }
                     CliExit.SUCCESS.code
+                }
+            }
+        }
+    }
+
+    /**
+     * Emit one whole operation in observation order, TEXT only.
+     *
+     * Frames are walked in ordinal order and streamed as they are read, so the
+     * bytes reach stdout in the sequence the kernel interleaved the channels —
+     * the sequence a terminal showed. No continuation token is printed: the
+     * walk runs to exhaustion, so there is nothing left to resume.
+     */
+    fun emitWholeOperationByOrdinal(
+        root: java.nio.file.Path,
+        runId: String,
+        opId: String,
+        out: PrintStream,
+        err: PrintStream,
+    ): Int {
+        // An operation with no declared stream is absent, not empty: answering
+        // success with no bytes would tell a silent step and a missing step apart
+        // by nothing. The refusal names the first channel, like the byte path.
+        val store = OutputPlaneProvider.storeForReading(root)
+        val ordered = OutputPlaneProvider.streamsOf(runId, opId).all
+        if (ordered.none { store.committedExtent(it.stream) != null }) {
+            err.println(ConsoleReadService.renderRefusal(OutputRefusal.UnknownStream(ordered.first().stream)))
+            return CliExit.PIPELINE_FAILED.code
+        }
+        val reader = ConsoleFramePlane.frameReader(root)
+        var afterOrdinal = -1L
+        var pages = 0
+        while (true) {
+            // Capped: a frame index that never ends would loop here forever against a live run.
+            check(++pages < 1_000_000) { "the ordinal walk did not terminate after $pages pages" }
+            when (val result = ConsoleFramePlane.readFramePage(reader, runId, opId, afterOrdinal, ConsoleReadService.DEFAULT_FRAME_LIMIT)) {
+                is ObservationOutputRead.Refused -> {
+                    err.println(ConsoleReadService.renderRefusal(result.reason))
+                    return CliExit.PIPELINE_FAILED.code
+                }
+                is ObservationOutputRead.Page -> {
+                    for (record in result.page.records) out.write(record.bytes)
+                    out.flush()
+                    if (!result.page.moreFrames) return CliExit.SUCCESS.code
+                    afterOrdinal = result.page.lastOrdinal
                 }
             }
         }

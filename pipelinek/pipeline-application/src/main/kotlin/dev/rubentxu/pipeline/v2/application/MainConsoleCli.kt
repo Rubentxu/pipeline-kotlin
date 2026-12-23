@@ -159,13 +159,33 @@ object MainConsoleCli {
                             err,
                             selection,
                         )
-                    is ConsoleReadRequest.Paged,
+                    is ConsoleReadRequest.Paged -> emitPaged(request, root, out, err)
                     is ConsoleReadRequest.Range ->
                         ConsolePresentation.emit(execute(request, root), request, out, err)
                 }
             }
         }
     }
+
+    /**
+     * Emit a byte-budgeted text read.
+     *
+     * The default invocation (no cursor, no explicit budget) asks for the console
+     * a terminal showed, so it projects by **observation order**: every frame of
+     * the operation, in ordinal order, streamed to stdout. An explicit budget or
+     * a resume cursor asks for the byte-addressed projection instead, whose
+     * cursor names one stream and whose merged order is the fixed channel order
+     * [ConsoleReadService.read] documents; that addressing is unchanged here.
+     */
+    private fun emitPaged(request: ConsoleReadRequest.Paged, root: Path, out: PrintStream, err: PrintStream): Int =
+        if (request.format == ConsoleFormat.TEXT &&
+            request.after == null &&
+            request.maxBytes == ConsoleReadService.DEFAULT_PAGE_BYTES
+        ) {
+            ConsolePresentation.emitWholeOperationByOrdinal(root, request.runId, request.opId, out, err)
+        } else {
+            ConsolePresentation.emit(execute(request, root), request, out, err)
+        }
 
     private fun execute(request: ConsoleReadRequest, root: Path): ConsoleReadService.Result =
         when (request) {

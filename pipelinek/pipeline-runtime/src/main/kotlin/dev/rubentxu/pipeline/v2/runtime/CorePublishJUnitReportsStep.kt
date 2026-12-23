@@ -51,6 +51,13 @@ import java.util.Locale
  *    receipts the capture answered for.
  *  - `expectedGroup`: a label for the report group, carried into the output only when
  *    declared. It never forces a build policy: no Jenkins-style threshold is implied here.
+ *  - `failOnFailure` (default false, PKH-973): when true, the publication renders its
+ *    verdict AFTER every matched report has been captured and parsed from the capture —
+ *    the bytes are published first, so a red aggregate (any failure or error) or a set
+ *    that declares no test at all fails the step with its receipts carried in the
+ *    failure output. This is the native Maven verdict (several Surefire files, no shell
+ *    counting, no aggregation file): absent stays absent and invalid stays invalid;
+ *    only a published-but-red set is newly a failure, and only when declared.
  *
  * Backward compatibility: this is a NEW key. `core.archiveArtifacts` and every existing step
  * keep their bytes and their semantics untouched; this step only CONSUMES the capture port
@@ -66,6 +73,7 @@ data class PublishJUnitReportsInput(
     val expectedGroup: String? = null,
     val archiveName: String? = null,
     val maxReportBytes: Long = DEFAULT_MAX_REPORT_BYTES,
+    val failOnFailure: Boolean = false,
 ) {
     init {
         require(artifacts.isNotBlank()) { "core.junit.publishReports requires a non-blank artifacts pattern" }
@@ -138,10 +146,20 @@ data class AbsentOptionalReportsOutput(
     override val outcome: StepOutcome get() = StepOutcome.Success
 }
 
-/** Typed failure of the publication, carrying the kind the law of the case declares. */
+/**
+ * Typed failure of the publication, carrying the kind the law of the case declares.
+ *
+ * [reports] is empty for every refusal that happens before a parse could answer —
+ * absent, invalid, over a ceiling, a capture the port cannot vouch for. It carries the
+ * published receipts only for the `failOnFailure` verdict (PKH-973), where the bytes
+ * WERE captured and parsed and the failure is about what they declare: the publication
+ * precedes the verdict, so the evidence travels with the failure instead of being lost
+ * behind it. A payload written before the field existed decodes with no reports.
+ */
 data class PublishJUnitReportsFailureOutput(
     val failureKind: FailureKind,
     val message: String,
+    val reports: List<PublishedReport> = emptyList(),
 ) : TypedStepOutput {
     override val outcome: StepOutcome get() = StepOutcome.Failure(PipelineFailure(failureKind, message))
 }
@@ -170,6 +188,11 @@ object CorePublishJUnitReportsWireCodec : StepCodec<PublishJUnitReportsInput> {
             "\"required\":${value.required}",
             "\"maxReportBytes\":${value.maxReportBytes}",
         )
+        // Additive and declared-only (PKH-973): the standing payload keeps its bytes,
+        // and a payload that predates the field decodes to the standing default.
+        if (value.failOnFailure) {
+            fields.add("\"failOnFailure\":true")
+        }
         value.archiveName?.let { fields.add("\"archiveName\":${jsonString(it)}") }
         value.expectedGroup?.let { fields.add("\"expectedGroup\":${jsonString(it)}") }
         value.expectedCount?.let { fields.add("\"expectedCount\":$it") }
@@ -194,6 +217,7 @@ object CorePublishJUnitReportsWireCodec : StepCodec<PublishJUnitReportsInput> {
             expectedGroup = text("expectedGroup"),
             archiveName = text("archiveName"),
             maxReportBytes = text("maxReportBytes")?.toLongOrNull() ?: PublishJUnitReportsInput.DEFAULT_MAX_REPORT_BYTES,
+            failOnFailure = text("failOnFailure")?.toBooleanStrictOrNull() ?: false,
         )
     }
 
@@ -255,6 +279,14 @@ object CorePublishJUnitReportsWireCodec : StepCodec<PublishJUnitReportsInput> {
                 required = false,
                 description = "the hard cap on the size of a report the parser will read",
             ),
+            StepArgument(
+                name = "failOnFailure",
+                type = StepArgumentType.BOOLEAN,
+                required = false,
+                description = "whether the publication fails AFTER publishing when the captured reports " +
+                    "declare failures or errors, or declare no test at all (default false; the failure " +
+                    "carries the published receipts)",
+            ),
         ),
     ).jsonSchema("core.junit.publishReports")
 
@@ -307,6 +339,12 @@ object CorePublishJUnitReportsWireCodec : StepCodec<PublishJUnitReportsInput> {
  *     declares about it. Absent, invalid and non-matching stay three different verdicts:
  *     an invalid report is a USER failure about captured bytes, and a capture the port
  *     cannot answer for is an ENGINE failure, never a publication.
+ *  8. when the author declared `failOnFailure` (PKH-973), the verdict over the published
+ *     set renders after the publication above: a red aggregate, or a set declaring no
+ *     test, fails the step carrying its receipts — the XML is published before the
+ *     FAILURE is rendered, and several report files need no aggregation file and no
+ *     shell counting to be judged. Without the declaration the publication never
+ *     judges, exactly as before.
  *
  * Capability discipline: the handler consumes EXECUTION_LOCATION (the report root) and the
  * archive port only. It never touches the event sink — `ArtifactArchived` is emitted by the
@@ -354,15 +392,7 @@ object CorePublishJUnitReportsStep {
                         append("]")
                     }
                     append(",\"reports\":[")
-                    append(
-                        value.receipts.joinToString(",") {
-                            "{\"relPath\":${CorePublishJUnitReportsWireCodec.jsonString(it.relPath)}," +
-                                "\"sha256\":${CorePublishJUnitReportsWireCodec.jsonString(it.sha256)}," +
-                                "\"sizeBytes\":${it.sizeBytes}," +
-                                "\"tests\":${it.tests},\"failures\":${it.failures}," +
-                                "\"errors\":${it.errors},\"skipped\":${it.skipped}}"
-                        },
-                    )
+                    append(value.receipts.joinToString(",") { reportJson(it) })
                     append("]}")
                 },
             )
@@ -372,9 +402,19 @@ object CorePublishJUnitReportsStep {
                     ",\"group\":${value.group?.let { CorePublishJUnitReportsWireCodec.jsonString(it) } ?: "null"}}",
             )
             is PublishJUnitReportsFailureOutput -> EncodedStepValue(
-                "{\"kind\":\"$OUTPUT_KIND\",\"status\":\"FAILED\"" +
-                    ",\"failureKind\":${CorePublishJUnitReportsWireCodec.jsonString(value.failureKind.name)}" +
-                    ",\"message\":${CorePublishJUnitReportsWireCodec.jsonString(value.message)}}",
+                buildString {
+                    append("{\"kind\":\"$OUTPUT_KIND\",\"status\":\"FAILED\"")
+                    append(",\"failureKind\":${CorePublishJUnitReportsWireCodec.jsonString(value.failureKind.name)}")
+                    append(",\"message\":${CorePublishJUnitReportsWireCodec.jsonString(value.message)}")
+                    // Declared-only (PKH-973): a refusal that published nothing keeps
+                    // its standing bytes; the verdict-after-publication carries receipts.
+                    if (value.reports.isNotEmpty()) {
+                        append(",\"reports\":[")
+                        append(value.reports.joinToString(",") { reportJson(it) })
+                        append("]")
+                    }
+                    append("}")
+                },
             )
             else -> throw IllegalArgumentException(
                 "core.junit.publishReports output codec cannot encode ${value::class.simpleName}",
@@ -424,12 +464,35 @@ object CorePublishJUnitReportsStep {
                         },
                     ),
                     message = prim("message").orEmpty(),
+                    // A payload written before PKH-973 carries no reports; decoding it
+                    // must not fail, and must not invent any either.
+                    reports = (obj["reports"] as? kotlinx.serialization.json.JsonArray)
+                        ?.map { element ->
+                            val report = element as kotlinx.serialization.json.JsonObject
+                            PublishedReport(
+                                relPath = requiredText(obj = report, name = "relPath"),
+                                sha256 = requiredText(obj = report, name = "sha256"),
+                                sizeBytes = requiredText(obj = report, name = "sizeBytes").toLong(),
+                                tests = requiredText(obj = report, name = "tests").toInt(),
+                                failures = requiredText(obj = report, name = "failures").toInt(),
+                                errors = requiredText(obj = report, name = "errors").toInt(),
+                                skipped = requiredText(obj = report, name = "skipped").toInt(),
+                            )
+                        }.orEmpty(),
                 )
                 else -> throw IllegalArgumentException(
                     "core.junit.publishReports output status must be PUBLISHED, ABSENT or FAILED",
                 )
             }
         }
+
+        /** The one wire form of a published report, shared by PUBLISHED and by the FAILED verdict form. */
+        private fun reportJson(report: PublishedReport): String =
+            "{\"relPath\":${CorePublishJUnitReportsWireCodec.jsonString(report.relPath)}," +
+                "\"sha256\":${CorePublishJUnitReportsWireCodec.jsonString(report.sha256)}," +
+                "\"sizeBytes\":${report.sizeBytes}," +
+                "\"tests\":${report.tests},\"failures\":${report.failures}," +
+                "\"errors\":${report.errors},\"skipped\":${report.skipped}}"
 
         private fun textIn(obj: kotlinx.serialization.json.JsonObject, name: String): String? =
             (obj[name] as? kotlinx.serialization.json.JsonPrimitive)?.content
@@ -688,6 +751,14 @@ object CorePublishJUnitReportsStep {
                 skipped = summary.skipped,
             )
         }
+        // The declared verdict (PKH-973) renders LAST, over the published set: every
+        // byte above is already captured and parsed, so failing here publishes first
+        // and judges second — a red suite is FAILURE with its XML already secured, and
+        // a set that declares no test is refused as the absence of evidence it is.
+        // Absent and invalid never reach this point; they keep their own verdicts.
+        if (input.failOnFailure) {
+            failOnFailureVerdict(input, reports)?.let { return it }
+        }
         // The declared residue travels with the publication instead of being dropped:
         // the capture stayed valid, and these are the paths that still need reconciling.
         return PublishedReportsOutput(
@@ -695,6 +766,48 @@ object CorePublishJUnitReportsStep {
             receipts = reports,
             pendingCleanup = result.pendingCleanup.map { it.toString() },
         )
+    }
+
+    /**
+     * The `failOnFailure` verdict (PKH-973) over an already-published set: the failure
+     * when the aggregate declares failures or errors, or declares no test at all, and
+     * null when the published evidence is green. The receipts travel with the failure,
+     * so the verdict never hides the bytes it judges.
+     */
+    private fun failOnFailureVerdict(
+        input: PublishJUnitReportsInput,
+        reports: List<PublishedReport>,
+    ): PublishJUnitReportsFailureOutput? {
+        // Long sums: per-report counters are Ints the parser bounded, and the set
+        // is ceiling-bounded, so the aggregate fits with room to spare.
+        var totalTests = 0L
+        var totalFailures = 0L
+        var totalErrors = 0L
+        for (report in reports) {
+            totalTests += report.tests.toLong()
+            totalFailures += report.failures.toLong()
+            totalErrors += report.errors.toLong()
+        }
+        val failedTests = totalFailures + totalErrors
+        if (failedTests > 0L) {
+            return PublishJUnitReportsFailureOutput(
+                failureKind = FailureKind.USER,
+                message = "core.junit.publishReports: the published reports for '${input.artifacts}' declare " +
+                    "$failedTests failed test(s) ($totalFailures failures + $totalErrors errors out of " +
+                    "$totalTests tests in ${reports.size} report(s)); the reports are published with this verdict",
+                reports = reports,
+            )
+        }
+        if (totalTests == 0L) {
+            return PublishJUnitReportsFailureOutput(
+                failureKind = FailureKind.USER,
+                message = "core.junit.publishReports: the published reports for '${input.artifacts}' declare " +
+                    "no test (0 tests in ${reports.size} report(s)); no evidence is no green — the reports " +
+                    "are published with this verdict",
+                reports = reports,
+            )
+        }
+        return null
     }
 
     val definition: StepDefinition<PublishJUnitReportsInput, TypedStepOutput> =

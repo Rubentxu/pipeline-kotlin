@@ -205,4 +205,53 @@ class PublishJUnitReportsDslTest {
 
         assertEquals(stage.steps(), body.steps())
     }
+
+    @Test
+    fun `failOnFailure travels only when declared — the standing payload keeps its bytes`() {
+        // PKH-973: the opt-in verdict is additive. A declaration that does not ask for
+        // it encodes exactly as it encoded before, so existing scripts are untouched.
+        val declared = JUnitPublicationPayload.encode(artifacts = "r/*.xml", failOnFailure = true)
+        assertTrue(
+            declared.value.contains("\"failOnFailure\":true"),
+            "the declared verdict must travel in the payload, got: ${declared.value}",
+        )
+
+        val standing = JUnitPublicationPayload.encode(artifacts = "r/*.xml")
+        assertNull(Regex("\"failOnFailure\"").find(standing.value), "no verdict is invented for a silent declaration")
+    }
+
+    @Test
+    fun `failOnFailure is the same declaration at stage level, in a body and in post always`() {
+        val stage = StageScope("verdict")
+        stage.publishJUnitReports(artifacts = "target/surefire-reports/TEST-*.xml", failOnFailure = true)
+
+        val spec = pipeline {
+            stages {
+                stage("unit") {
+                    sh("run-tests")
+                    post {
+                        always {
+                            publishJUnitReports(
+                                artifacts = "target/surefire-reports/TEST-*.xml",
+                                required = false,
+                                failOnFailure = true,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val stageDeclared = assertInstanceOf(StepSpec.RegistryStepSpec::class.java, stage.steps().single())
+        assertTrue(stageDeclared.encodedInput.value.contains("\"failOnFailure\":true"), stageDeclared.encodedInput.value)
+        val postDeclared = assertInstanceOf(
+            StepSpec.RegistryStepSpec::class.java,
+            spec.stages.single().post.conditions.getValue(PostCondition.ALWAYS).single(),
+        )
+        assertTrue(
+            postDeclared.encodedInput.value.contains("\"failOnFailure\":true") &&
+                postDeclared.encodedInput.value.contains("\"required\":false"),
+            postDeclared.encodedInput.value,
+        )
+    }
 }

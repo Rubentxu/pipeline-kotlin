@@ -87,6 +87,22 @@ class CorePublishJUnitReportsStepTest {
         </testsuites>
     """.trimIndent()
 
+    /** A fully green Surefire report: every declared total is present and every case passes. */
+    private val greenXml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <testsuite name="dev.rubentxu.GreenSpec" tests="2" failures="0" errors="0" skipped="0" time="1.0">
+          <testcase name="one" classname="GreenSpec" time="0.5"/>
+          <testcase name="two" classname="GreenSpec" time="0.5"/>
+        </testsuite>
+    """.trimIndent()
+
+    /** A valid report that declares no test at all: evidence of an empty run, not of a passing one. */
+    private val zeroXml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <testsuite name="dev.rubentxu.ZeroSpec" tests="0" failures="0" errors="0" skipped="0" time="0.0">
+        </testsuite>
+    """.trimIndent()
+
     /** A valid report whose totals differ from [surefireXml]: what the workspace holds AFTER the capture. */
     private val rewrittenXml = """
         <?xml version="1.0" encoding="UTF-8"?>
@@ -345,6 +361,165 @@ class CorePublishJUnitReportsStepTest {
 
         assertInstanceOf(PublishedReportsOutput::class.java, output)
         assertEquals(1, ops.inputs.size)
+    }
+
+    // ---- PKH-973: the native Maven verdict — publication first, verdict after, no shell counting ----
+
+    @Test
+    fun `failOnFailure publishes every report first and only then fails on the red aggregate`() {
+        // The red report is the SECOND file on purpose: a verdict read from the first
+        // report alone would call this set green. The capture precedes the verdict, so
+        // the failure carries the receipts of the bytes already secured.
+        Files.createDirectories(workspace.resolve("r"))
+        Files.writeString(workspace.resolve("r/a.xml"), greenXml)
+        Files.writeString(workspace.resolve("r/b.xml"), surefireXml) // failures="1"
+        val ops = successOps("r/a.xml", "r/b.xml")
+
+        val output = execute(
+            PublishJUnitReportsInput(artifacts = "r/*.xml", failOnFailure = true),
+            ops,
+        )
+
+        val failed = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, output)
+        assertEquals(FailureKind.USER, failed.failureKind)
+        assertEquals(1, ops.inputs.size, "the capture happened before the verdict")
+        assertEquals(2, failed.reports.size, "every published report travels with the failure")
+        val byPath = failed.reports.associateBy { it.relPath }
+        assertEquals(0, byPath.getValue("r/a.xml").failures)
+        assertEquals(1, byPath.getValue("r/b.xml").failures)
+        assertEquals(
+            Sha256.ofFile(workspace.resolve("r/b.xml")),
+            byPath.getValue("r/b.xml").sha256,
+            "the receipt names the captured bytes by their digest",
+        )
+        assertTrue(failed.message.contains("1"), failed.message)
+    }
+
+    @Test
+    fun `failOnFailure accepts a fully green set of several reports`() {
+        Files.createDirectories(workspace.resolve("r"))
+        Files.writeString(workspace.resolve("r/a.xml"), greenXml)
+        Files.writeString(workspace.resolve("r/b.xml"), vitestXml)
+        val ops = successOps("r/a.xml", "r/b.xml")
+
+        val output = execute(
+            PublishJUnitReportsInput(artifacts = "r/*.xml", failOnFailure = true),
+            ops,
+        )
+
+        val published = assertInstanceOf(PublishedReportsOutput::class.java, output)
+        assertEquals(2, published.receipts.size)
+        assertEquals(4, published.receipts.sumOf { it.tests })
+    }
+
+    @Test
+    fun `failOnFailure refuses a set that declares no test — no evidence is no green`() {
+        Files.createDirectories(workspace.resolve("r"))
+        Files.writeString(workspace.resolve("r/zero.xml"), zeroXml)
+        val ops = successOps("r/zero.xml")
+
+        val output = execute(
+            PublishJUnitReportsInput(artifacts = "r/*.xml", failOnFailure = true),
+            ops,
+        )
+
+        val failed = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, output)
+        assertEquals(FailureKind.USER, failed.failureKind)
+        assertTrue(failed.message.contains("no test"), failed.message)
+        assertEquals(1, failed.reports.size, "the empty evidence is still published, never hidden")
+        assertEquals(0, failed.reports.single().tests)
+    }
+
+    @Test
+    fun `without failOnFailure a set that declares no test still publishes — the rule is opt-in`() {
+        Files.createDirectories(workspace.resolve("r"))
+        Files.writeString(workspace.resolve("r/zero.xml"), zeroXml)
+        val ops = successOps("r/zero.xml")
+
+        val output = execute(PublishJUnitReportsInput(artifacts = "r/*.xml"), ops)
+
+        val published = assertInstanceOf(PublishedReportsOutput::class.java, output)
+        assertEquals(0, published.receipts.single().tests)
+    }
+
+    @Test
+    fun `failOnFailure keeps absent apart from red — optional absent stays absent, required absent still fails`() {
+        Files.createDirectories(workspace.resolve("empty-dir"))
+
+        val optional = execute(
+            PublishJUnitReportsInput(
+                artifacts = "empty-dir/**/*.xml",
+                required = false,
+                failOnFailure = true,
+            ),
+            successOps(),
+        )
+        assertInstanceOf(AbsentOptionalReportsOutput::class.java, optional, "absent is not a red report")
+
+        val required = execute(
+            PublishJUnitReportsInput(
+                artifacts = "empty-dir/**/*.xml",
+                required = true,
+                failOnFailure = true,
+            ),
+            successOps(),
+        )
+        val failed = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, required)
+        assertEquals(FailureKind.SCRIPT, failed.failureKind)
+        assertTrue(failed.reports.isEmpty(), "nothing was published, so no receipt is invented")
+    }
+
+    @Test
+    fun `failOnFailure keeps invalid apart from red — an unreadable report is refused, not counted`() {
+        Files.createDirectories(workspace.resolve("r"))
+        Files.writeString(workspace.resolve("r/broken.xml"), "<testsuite tests=\"abc\"")
+        val ops = successOps("r/broken.xml")
+
+        val output = execute(
+            PublishJUnitReportsInput(artifacts = "r/*.xml", failOnFailure = true),
+            ops,
+        )
+
+        val failed = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, output)
+        assertEquals(FailureKind.USER, failed.failureKind)
+        assertTrue(failed.message.contains("not valid"), failed.message)
+        assertTrue(failed.reports.isEmpty(), "a report never parsed carries no published totals")
+    }
+
+    @Test
+    fun `equivalent reports under two suites keep two identities — a legit matrix is not collapsed`() {
+        // The same bytes staged as unit and as integration are two publications of one
+        // matrix leg each: same digest, different path, counted twice by the aggregate.
+        // Republished unchanged, the receipts are byte-for-byte the same identity.
+        Files.createDirectories(workspace.resolve("unit"))
+        Files.createDirectories(workspace.resolve("integration"))
+        Files.writeString(workspace.resolve("unit/TEST-Same.xml"), greenXml)
+        Files.writeString(workspace.resolve("integration/TEST-Same.xml"), greenXml)
+
+        val first = assertInstanceOf(
+            PublishedReportsOutput::class.java,
+            execute(
+                PublishJUnitReportsInput(artifacts = "**/TEST-*.xml", failOnFailure = true),
+                successOps("unit/TEST-Same.xml", "integration/TEST-Same.xml"),
+            ),
+        )
+        assertEquals(2, first.receipts.size)
+        assertEquals(
+            first.receipts[0].sha256,
+            first.receipts[1].sha256,
+            "equivalent bytes carry one digest identity",
+        )
+        assertNotEquals(first.receipts[0].relPath, first.receipts[1].relPath)
+        assertEquals(4, first.receipts.sumOf { it.tests }, "both legs count; nothing is collapsed")
+
+        val republished = assertInstanceOf(
+            PublishedReportsOutput::class.java,
+            execute(
+                PublishJUnitReportsInput(artifacts = "**/TEST-*.xml", failOnFailure = true),
+                successOps("unit/TEST-Same.xml", "integration/TEST-Same.xml"),
+            ),
+        )
+        assertEquals(first.receipts, republished.receipts, "the same bytes republish under the same identity")
     }
 
     @Test
@@ -1234,6 +1409,89 @@ class CorePublishJUnitReportsStepTest {
 
         val failed = PublishJUnitReportsFailureOutput(FailureKind.USER, "no es válido \"junit-xml\"")
         assertEquals(failed, codec.decode(codec.encode(failed)))
+    }
+
+    @Test
+    fun `a red verdict travels with its receipts — and a legacy failure decodes with none`() {
+        // PKH-973: the verdict-after-publication failure is still the FAILED form, now
+        // carrying the receipts it published. A payload written before the field existed
+        // declares no receipts, never invented ones — the old consumers keep reading.
+        val codec = CorePublishJUnitReportsStep.definition.contract.outputCodec
+        val red = PublishJUnitReportsFailureOutput(
+            failureKind = FailureKind.USER,
+            message = "the published reports declare 1 failed test(s)",
+            reports = listOf(
+                PublishedReport(
+                    relPath = "r/b.xml", sha256 = "abc123", sizeBytes = 512L,
+                    tests = 3, failures = 1, errors = 0, skipped = 1,
+                ),
+            ),
+        )
+        assertEquals(red, codec.decode(codec.encode(red)))
+
+        val legacy = assertInstanceOf(
+            PublishJUnitReportsFailureOutput::class.java,
+            codec.decode(
+                EncodedStepValue(
+                    """{"kind":"junitPublish","status":"FAILED","failureKind":"USER","message":"boom"}""",
+                ),
+            ),
+        )
+        assertEquals(FailureKind.USER, legacy.failureKind)
+        assertTrue(legacy.reports.isEmpty())
+    }
+
+    @Test
+    fun `failOnFailure rides the wire only when declared — legacy payloads decode to the standing default`() {
+        val declared = CorePublishJUnitReportsWireCodec.decode(
+            JUnitPublicationPayload.encode(artifacts = "r/*.xml", failOnFailure = true),
+        )
+        assertTrue(declared.failOnFailure)
+
+        val standing = JUnitPublicationPayload.encode(artifacts = "r/*.xml")
+        assertNull(Regex("\"failOnFailure\"").find(standing.value), "the default declaration keeps its standing bytes")
+        assertEquals(false, CorePublishJUnitReportsWireCodec.decode(standing).failOnFailure)
+
+        val legacy = """{"kind":"junitPublish","artifacts":"r/*.xml","reportFormat":"junit-xml",""" +
+            """"formatVersion":"1","mediaType":"application/xml","required":true,"maxReportBytes":10485760}"""
+        assertEquals(false, CorePublishJUnitReportsWireCodec.decode(EncodedStepValue(legacy)).failOnFailure)
+    }
+
+    @Test
+    fun `with the real capture port a red set is archived before the verdict fails it`() {
+        // AC PKH-973 #1 at the real seam: the bytes are in the retention store and the
+        // ArtifactArchived event already told the truth when the verdict lands — a red
+        // suite is published first and FAILURE second, never the other way round.
+        Files.createDirectories(workspace.resolve("target/surefire-reports"))
+        Files.createDirectories(controlRoot)
+        Files.writeString(workspace.resolve("target/surefire-reports/TEST-Green.xml"), greenXml)
+        Files.writeString(workspace.resolve("target/surefire-reports/TEST-Red.xml"), surefireXml)
+        val sink = RecordingSink()
+        val adapter = ArchiveArtifactsOperationsAdapter(
+            runIdString = "run-1",
+            stageIdentity = StageIdentity(name = "unit", index = 0),
+            controlDirRoot = controlRoot,
+            eventSink = sink,
+            executionLocation = ExecutionLocation(
+                workspace = WorkspaceLease.Managed(workspace),
+                cwd = workspace,
+            ),
+        )
+
+        val output = execute(
+            PublishJUnitReportsInput(
+                artifacts = "target/surefire-reports/TEST-*.xml",
+                failOnFailure = true,
+            ),
+            adapter,
+        )
+
+        val failed = assertInstanceOf(PublishJUnitReportsFailureOutput::class.java, output)
+        assertEquals(FailureKind.USER, failed.failureKind)
+        assertEquals(2, failed.reports.size)
+        assertEquals(1, sink.appended.filterIsInstance<ArtifactArchived>().size, "the capture preceded the verdict")
+        val retention = controlRoot.resolve("artefacts/run-1/unit/_blobs")
+        assertTrue(Files.list(retention).use { it.findAny().isPresent }, "the red report's bytes stay published")
     }
 
     @Test

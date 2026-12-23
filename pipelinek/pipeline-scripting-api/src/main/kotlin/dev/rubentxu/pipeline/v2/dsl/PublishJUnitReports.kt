@@ -48,6 +48,9 @@ object JUnitPublicationPayload {
      * @param expectedGroup the report group this publication belongs to; null declares no group.
      * @param archiveName the logical name the archive is published with; null archives unnamed.
      * @param maxReportBytes the hard cap on the size of a report the parser will read.
+     * @param failOnFailure when true, the step fails AFTER publishing when the captured
+     *   reports declare failures or errors, or declare no test at all (PKH-973); the field
+     *   travels only when declared, so the standing payload keeps its bytes.
      * @return the encoded input, in the canonical form of the step's codec.
      * @throws IllegalArgumentException when the declaration breaks the input law the runtime
      *   decoder holds: a blank pattern, format, version or media type, a negative
@@ -63,6 +66,7 @@ object JUnitPublicationPayload {
         expectedGroup: String? = null,
         archiveName: String? = null,
         maxReportBytes: Long = DEFAULT_MAX_REPORT_BYTES,
+        failOnFailure: Boolean = false,
     ): EncodedStepValue {
         require(artifacts.isNotBlank()) { "publishJUnitReports requires a non-blank artifacts pattern" }
         require(reportFormat.isNotBlank()) { "publishJUnitReports requires a declared reportFormat" }
@@ -81,6 +85,11 @@ object JUnitPublicationPayload {
             "\"required\":$required",
             "\"maxReportBytes\":$maxReportBytes",
         )
+        // Declared-only, in the runtime codec's position (PKH-973): the standing
+        // payload keeps its bytes and a silent declaration invents no verdict.
+        if (failOnFailure) {
+            fields.add("\"failOnFailure\":true")
+        }
         archiveName?.let { fields.add("\"archiveName\":${jsonString(it)}") }
         expectedGroup?.let { fields.add("\"expectedGroup\":${jsonString(it)}") }
         expectedCount?.let { fields.add("\"expectedCount\":$it") }
@@ -128,6 +137,9 @@ object JUnitPublicationPayload {
  * @param expectedGroup the report group label, when declared.
  * @param archiveName the logical name the archive is published with, when declared.
  * @param maxReportBytes the hard cap on the size of a report the parser will read.
+ * @param failOnFailure when true, the step fails AFTER publishing when the captured
+ *   reports declare failures or errors, or declare no test at all (PKH-973) — the
+ *   native multi-report verdict, with the published receipts carried in the failure.
  * @throws IllegalArgumentException when the declaration breaks the input law: a blank pattern,
  *   format, version or media type, a negative [expectedCount], or a non-positive [maxReportBytes].
  */
@@ -141,10 +153,11 @@ fun StageScope.publishJUnitReports(
     expectedGroup: String? = null,
     archiveName: String? = null,
     maxReportBytes: Long = JUnitPublicationPayload.DEFAULT_MAX_REPORT_BYTES,
+    failOnFailure: Boolean = false,
 ) {
     declareJUnitPublication(
         artifacts, reportFormat, formatVersion, mediaType,
-        required, expectedCount, expectedGroup, archiveName, maxReportBytes,
+        required, expectedCount, expectedGroup, archiveName, maxReportBytes, failOnFailure,
     )
 }
 
@@ -166,6 +179,8 @@ fun StageScope.publishJUnitReports(
  * @param expectedGroup the report group label, when declared.
  * @param archiveName the logical name the archive is published with, when declared.
  * @param maxReportBytes the hard cap on the size of a report the parser will read.
+ * @param failOnFailure when true, the step fails AFTER publishing when the captured
+ *   reports declare failures or errors, or declare no test at all (PKH-973).
  * @throws IllegalArgumentException when the declaration breaks the input law the stage-level
  *   form holds: a blank pattern, format, version or media type, a negative [expectedCount],
  *   or a non-positive [maxReportBytes].
@@ -181,10 +196,11 @@ fun StepBodyScope.publishJUnitReports(
     expectedGroup: String? = null,
     archiveName: String? = null,
     maxReportBytes: Long = JUnitPublicationPayload.DEFAULT_MAX_REPORT_BYTES,
+    failOnFailure: Boolean = false,
 ) {
     declareJUnitPublication(
         artifacts, reportFormat, formatVersion, mediaType,
-        required, expectedCount, expectedGroup, archiveName, maxReportBytes,
+        required, expectedCount, expectedGroup, archiveName, maxReportBytes, failOnFailure,
     )
 }
 
@@ -199,12 +215,13 @@ private fun StepEmitter<*>.declareJUnitPublication(
     expectedGroup: String?,
     archiveName: String?,
     maxReportBytes: Long,
+    failOnFailure: Boolean,
 ) {
     registryStep(
         stepKey = JUnitPublicationPayload.STEP_KEY,
         encodedInput = JUnitPublicationPayload.encode(
             artifacts, reportFormat, formatVersion, mediaType,
-            required, expectedCount, expectedGroup, archiveName, maxReportBytes,
+            required, expectedCount, expectedGroup, archiveName, maxReportBytes, failOnFailure,
         ),
     )
 }

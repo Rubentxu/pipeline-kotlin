@@ -1326,6 +1326,10 @@ class PostStepsScope : StepEmitter<PostStepsScope> {
      * @param expectedGroup the report group label, when declared.
      * @param archiveName the logical name the archive is published with, when declared.
      * @param maxReportBytes the hard cap on the size of a report the parser will read.
+     * @param failOnFailure when true, the step fails AFTER publishing when the captured
+     *   reports declare failures or errors, or declare no test at all (PKH-973). In a
+     *   post condition the publication still precedes the verdict; whether that verdict
+     *   replaces an earlier step failure is the engine's post law, not this emitter's.
      */
     fun publishJUnitReports(
         artifacts: String,
@@ -1337,6 +1341,7 @@ class PostStepsScope : StepEmitter<PostStepsScope> {
         expectedGroup: String? = null,
         archiveName: String? = null,
         maxReportBytes: Long = JUnitPublicationPayload.DEFAULT_MAX_REPORT_BYTES,
+        failOnFailure: Boolean = false,
     ) {
         sequence.declare(
             StepSpec.RegistryStepSpec(
@@ -1344,7 +1349,7 @@ class PostStepsScope : StepEmitter<PostStepsScope> {
                 schemaVersion = "dsl-v1",
                 encodedInput = JUnitPublicationPayload.encode(
                     artifacts, reportFormat, formatVersion, mediaType,
-                    required, expectedCount, expectedGroup, archiveName, maxReportBytes,
+                    required, expectedCount, expectedGroup, archiveName, maxReportBytes, failOnFailure,
                 ),
             ),
         )

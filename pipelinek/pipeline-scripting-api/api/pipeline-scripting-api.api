@@ -91,8 +91,8 @@ public final class dev/rubentxu/pipeline/v2/dsl/JUnitPublicationPayload {
 	public static final field JUNIT_XML Ljava/lang/String;
 	public static final field JUNIT_XML_MEDIA_TYPE Ljava/lang/String;
 	public static final field JUNIT_XML_VERSION Ljava/lang/String;
-	public final fun encode-PHdklfY (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;J)Ljava/lang/String;
-	public static synthetic fun encode-PHdklfY$default (Ldev/rubentxu/pipeline/v2/dsl/JUnitPublicationPayload;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Ljava/lang/String;
+	public final fun encode-IQFltv0 (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JZ)Ljava/lang/String;
+	public static synthetic fun encode-IQFltv0$default (Ldev/rubentxu/pipeline/v2/dsl/JUnitPublicationPayload;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JZILjava/lang/Object;)Ljava/lang/String;
 	public final fun getSTEP_KEY-GfyuE-w ()Ljava/lang/String;
 }
 
@@ -358,8 +358,8 @@ public final class dev/rubentxu/pipeline/v2/dsl/PostStepsScope : dev/rubentxu/pi
 	public final fun error (Ljava/lang/String;Ljava/lang/String;)V
 	public static synthetic fun error$default (Ldev/rubentxu/pipeline/v2/dsl/PostStepsScope;Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/FailureKind;ILjava/lang/Object;)V
 	public final fun getSteps ()Ljava/util/List;
-	public final fun publishJUnitReports (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;J)V
-	public static synthetic fun publishJUnitReports$default (Ldev/rubentxu/pipeline/v2/dsl/PostStepsScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)V
+	public final fun publishJUnitReports (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JZ)V
+	public static synthetic fun publishJUnitReports$default (Ldev/rubentxu/pipeline/v2/dsl/PostStepsScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JZILjava/lang/Object;)V
 	public fun registryBlock-TmLEHys (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
 	public fun registryStep-l-U9F2w (Ljava/lang/String;Ljava/lang/String;)V
 	public final fun sh (Ljava/lang/String;)V
@@ -367,10 +367,10 @@ public final class dev/rubentxu/pipeline/v2/dsl/PostStepsScope : dev/rubentxu/pi
 }
 
 public final class dev/rubentxu/pipeline/v2/dsl/PublishJUnitReportsKt {
-	public static final fun publishJUnitReports (Ldev/rubentxu/pipeline/v2/dsl/StageScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;J)V
-	public static final fun publishJUnitReports (Ldev/rubentxu/pipeline/v2/dsl/StepBodyScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;J)V
-	public static synthetic fun publishJUnitReports$default (Ldev/rubentxu/pipeline/v2/dsl/StageScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)V
-	public static synthetic fun publishJUnitReports$default (Ldev/rubentxu/pipeline/v2/dsl/StepBodyScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)V
+	public static final fun publishJUnitReports (Ldev/rubentxu/pipeline/v2/dsl/StageScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JZ)V
+	public static final fun publishJUnitReports (Ldev/rubentxu/pipeline/v2/dsl/StepBodyScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JZ)V
+	public static synthetic fun publishJUnitReports$default (Ldev/rubentxu/pipeline/v2/dsl/StageScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JZILjava/lang/Object;)V
+	public static synthetic fun publishJUnitReports$default (Ldev/rubentxu/pipeline/v2/dsl/StepBodyScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JZILjava/lang/Object;)V
 }
 
 public final class dev/rubentxu/pipeline/v2/dsl/RunInputs {

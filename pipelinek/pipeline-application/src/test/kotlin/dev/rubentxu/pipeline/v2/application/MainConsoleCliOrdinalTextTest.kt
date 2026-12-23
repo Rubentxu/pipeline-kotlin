@@ -33,9 +33,11 @@ import java.nio.file.Path
  * ## What this does not detect
  *
  * The per-frame and follow paths (already in observation order), and the
- * byte-addressed projection an explicit `--max-bytes`/`--after-cursor` asks
- * for: a byte cursor names one stream, and that addressing keeps its
- * documented channel order. The neighbouring case below pins that boundary.
+ * byte-addressed projection an explicit budget apart from the default, or a
+ * resume cursor, asks for: a byte cursor names one stream, and that
+ * addressing keeps its documented channel order. The neighbouring cases
+ * below pin that boundary, and the one where the explicit budget is the
+ * default itself.
  */
 class MainConsoleCliOrdinalTextTest {
 
@@ -107,6 +109,20 @@ class MainConsoleCliOrdinalTextTest {
         assertEquals(0, run.exit, "stderr: ${run.stderr}")
         assertEquals("O1\nO", run.stdout)
         assertTrue(run.stderr.contains("out-cursor-v1:"), "stderr: ${run.stderr}")
+    }
+
+    @Test
+    fun `an explicit budget equal to the default keeps the observed first page`() {
+        writeInterleaved()
+
+        val byDefault = console()
+        val explicit = console("--max-bytes", ConsoleReadService.DEFAULT_PAGE_BYTES.toString())
+
+        assertEquals(0, byDefault.exit, "stderr: ${byDefault.stderr}")
+        assertEquals(0, explicit.exit, "stderr: ${explicit.stderr}")
+        assertEquals(byDefault.stdout, explicit.stdout)
+        assertEquals("O1\nE1\nO2\nE2\n", explicit.stdout)
+        assertTrue(explicit.stderr.isEmpty(), "stderr: ${explicit.stderr}")
     }
 
     @Test

@@ -331,8 +331,12 @@ class CliVerbOptionContractTest {
             ),
         ).admitted()
 
-        val omittedPaged = requireNotNull(omitted as? ConsoleReadRequest.Paged) { "omitted budget did not admit a paged read: $omitted" }
-        val explicitPaged = requireNotNull(explicitDefault as? ConsoleReadRequest.Paged) { "explicit default budget did not admit a paged read: $explicitDefault" }
+        val omittedPaged = requireNotNull(omitted as? ConsoleReadRequest.Paged) {
+            "omitted budget did not admit a paged read: $omitted"
+        }
+        val explicitPaged = requireNotNull(explicitDefault as? ConsoleReadRequest.Paged) {
+            "explicit default budget did not admit a paged read: $explicitDefault"
+        }
         assertEquals(ConsoleReadService.DEFAULT_PAGE_BYTES, omittedPaged.maxBytes)
         assertEquals(omittedPaged.maxBytes, explicitPaged.maxBytes)
         assertFalse(omittedPaged.explicitBudget, "an omitted --max-bytes was recorded as asked for")

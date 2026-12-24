@@ -28,6 +28,7 @@ dependencies {
     api(project(":pipeline-events"))
     implementation(project(":pipeline-scripting-api"))
 
+    testImplementation(libs.kotlin.reflect)
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
 }

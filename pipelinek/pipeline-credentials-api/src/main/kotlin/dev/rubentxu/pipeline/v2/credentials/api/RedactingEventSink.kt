@@ -26,12 +26,14 @@ import dev.rubentxu.pipeline.v2.events.LockAcquireFailed
 import dev.rubentxu.pipeline.v2.events.LockRequested
 import dev.rubentxu.pipeline.v2.events.LockSkipped
 import dev.rubentxu.pipeline.v2.events.MilestoneAborted
+import dev.rubentxu.pipeline.v2.events.PluginEventEmitted
 import dev.rubentxu.pipeline.v2.events.RunFinished
 import dev.rubentxu.pipeline.v2.events.SagaTerminal
 import dev.rubentxu.pipeline.v2.events.StageMarkedUnstable
 import dev.rubentxu.pipeline.v2.events.StageSkipped
 import dev.rubentxu.pipeline.v2.events.StashFailed
 import dev.rubentxu.pipeline.v2.events.StepFailed
+import kotlin.reflect.KClass
 
 /**
  * An [EventSink] that scrubs registered secrets from the free text of every
@@ -41,8 +43,9 @@ import dev.rubentxu.pipeline.v2.events.StepFailed
  *
  * A field carries free text when it can hold a sentence that a human or a
  * process wrote: the content of an echo, the message of a failure, the reason
- * a stage was skipped, the URL of a remote. The record of a run has exactly
- * four such field names — `content`, `message`, `reason` and `url` — plus the
+ * a stage was skipped, the URL of a remote, the payload a plugin contributed
+ * in its own serialization. The record of a run has exactly five such field
+ * names — `content`, `message`, `reason`, `url` and `payload` — plus the
  * diagnostics of a compilation and of a run, whose entries carry a `message`.
  * Every event kind that has one of them is listed below, and the list IS the
  * rule applied: a kind missing from it is a kind whose secret walks into the
@@ -110,7 +113,8 @@ class RedactingEventSink(
     private fun sanitize(event: DomainEvent): DomainEvent {
         val patterns = registry.buildActivePatterns()
         val withContent = scrubContent(event, patterns)
-        val withMessages = scrubMessages(withContent, patterns)
+        val withPayloads = scrubPayloads(withContent, patterns)
+        val withMessages = scrubMessages(withPayloads, patterns)
         val withReasons = scrubReasons(withMessages, patterns)
         val withUrls = scrubUrls(withReasons, patterns)
         return scrubDiagnostics(withUrls, patterns)
@@ -120,6 +124,13 @@ class RedactingEventSink(
     private fun scrubContent(event: DomainEvent, patterns: List<Regex>): DomainEvent =
         when (event) {
             is EchoOutputCaptured -> event.copy(content = scrub(event.content, patterns))
+            else -> event
+        }
+
+    /** The `payload` surface: what a plugin contributed, in its own serialization. */
+    private fun scrubPayloads(event: DomainEvent, patterns: List<Regex>): DomainEvent =
+        when (event) {
+            is PluginEventEmitted -> event.copy(payload = scrub(event.payload, patterns))
             else -> event
         }
 
@@ -232,6 +243,48 @@ class RedactingEventSink(
          * Prefix for credential ID redaction markers.
 */
         const val REDACTED_PREFIX = "REDACTED:CREDENTIALS:"
+
+        /**
+         * Every kind whose free text this sink scrubs, named once.
+         *
+         * The census test holds this set against the kinds the domain declares
+         * with a free-text field, so a kind added to the domain without being
+         * entered here fails the build instead of walking its secret into the
+         * record.
+         */
+        internal val SCRUBBED_KINDS: Set<KClass<out DomainEvent>> = setOf(
+            ArtifactArchiveFailed::class,
+            CatchErrorTriggered::class,
+            CompilationFinished::class,
+            DirectiveDenied::class,
+            EchoOutputCaptured::class,
+            GateEvaluated::class,
+            GitCheckoutCompleted::class,
+            GitCheckoutFailed::class,
+            GitCheckoutStarted::class,
+            GitPollChanged::class,
+            HtmlReportFailed::class,
+            HtmlReportSkipped::class,
+            HttpRequestFailed::class,
+            HttpRequestStarted::class,
+            HttpResponseReceived::class,
+            HttpStatusRejected::class,
+            InputAborted::class,
+            InputDenied::class,
+            InputProceed::class,
+            InputRequested::class,
+            LockAcquireFailed::class,
+            LockRequested::class,
+            LockSkipped::class,
+            MilestoneAborted::class,
+            PluginEventEmitted::class,
+            RunFinished::class,
+            SagaTerminal::class,
+            StageMarkedUnstable::class,
+            StageSkipped::class,
+            StashFailed::class,
+            StepFailed::class,
+        )
 
         /**
          * Pattern matching credential substitution placeholders: `${credentialsId.X}`

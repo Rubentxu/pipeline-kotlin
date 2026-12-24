@@ -789,7 +789,10 @@ elif [[ ! -x "$repo_root/scripts/gate-book.sh" ]]; then
 elif [[ "${PIPELINEK_GATE_LOCKED:-0}" != "1" ]]; then
     printf 'verify-all: the machine lock is not held by this run; the book is not consulted.\n' >&2
 else
-    gate_book_plan_out="$("$repo_root/scripts/gate-book.sh" plan "$repo_root" "$gate_book_base_ref" 2>/dev/null)" || gate_book_plan_out=""
+    # A refusal is an answer too: the plan prints its reason and exits
+    # non-zero, and discarding its output on that exit would lose the
+    # reason the book was not consulted.
+    gate_book_plan_out="$("$repo_root/scripts/gate-book.sh" plan "$repo_root" "$gate_book_base_ref" 2>/dev/null)"
     gate_book_key="$(printf '%s\n' "$gate_book_plan_out" | sed -n 's/^key=//p' | head -1)"
     if [[ -z "$gate_book_key" ]]; then
         gate_book_reason="$(printf '%s\n' "$gate_book_plan_out" | sed -n 's/^reason=//p' | head -1)"

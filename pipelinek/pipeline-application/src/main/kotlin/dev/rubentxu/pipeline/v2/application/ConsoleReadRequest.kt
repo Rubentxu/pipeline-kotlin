@@ -56,7 +56,18 @@ sealed interface ConsoleReadRequest {
 */
     val dbPath: String? get() = null
 
-    /** Continue after [after] (`null` starts at the beginning), emitting at most [maxBytes] bytes. */
+    /**
+     * Continue after [after] (`null` starts at the beginning), emitting at most [maxBytes] bytes.
+     *
+     * [explicitBudget] records whether the budget was ASKED FOR or is only
+     * the default filling an omitted `--max-bytes`. The distinction is
+     * load-bearing: an omitted budget with no cursor streams the whole
+     * operation in observation order, while an explicit budget — at any
+     * value, the default included — bounds the byte-addressed page and
+     * names a cursor when the transcript does not fit. Collapsing the two
+     * into one `Int` made `--max-bytes 65536` indistinguishable from no
+     * flag at all, including when the transcript ran past one page.
+     */
     data class Paged(
         override val controlDir: String,
         override val runId: String,
@@ -64,6 +75,7 @@ sealed interface ConsoleReadRequest {
         val after: OutputCursor?,
         val maxBytes: Int,
         override val format: MainConsoleCli.ConsoleFormat,
+        val explicitBudget: Boolean = false,
     ) : ConsoleReadRequest
 
     /** The committed span `[from, to)` of the merged offset space. No continuation is produced. */

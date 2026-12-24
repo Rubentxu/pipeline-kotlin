@@ -316,6 +316,27 @@ class CliVerbOptionContractTest {
         assertEquals(RUN_ID, paged.runId, "console lost the run id it was given")
         assertEquals(OP_ID, paged.opId, "console lost the operation id it was given")
         assertEquals(1024, paged.maxBytes, "console accepted --max-bytes and did not apply it")
+        assertTrue(paged.explicitBudget, "console accepted --max-bytes and did not record that it was asked for")
+    }
+
+    @Test
+    fun `the console reader records an omitted budget as not asked for, even at the default value`() {
+        val omitted = CliConsoleParser.parse(
+            arrayOf("--control-dir", CONTROL_DIR, RUN_ID, OP_ID),
+        ).admitted()
+        val explicitDefault = CliConsoleParser.parse(
+            arrayOf(
+                "--control-dir", CONTROL_DIR, RUN_ID, OP_ID,
+                "--max-bytes", ConsoleReadService.DEFAULT_PAGE_BYTES.toString(),
+            ),
+        ).admitted()
+
+        val omittedPaged = requireNotNull(omitted as? ConsoleReadRequest.Paged) { "omitted budget did not admit a paged read: $omitted" }
+        val explicitPaged = requireNotNull(explicitDefault as? ConsoleReadRequest.Paged) { "explicit default budget did not admit a paged read: $explicitDefault" }
+        assertEquals(ConsoleReadService.DEFAULT_PAGE_BYTES, omittedPaged.maxBytes)
+        assertEquals(omittedPaged.maxBytes, explicitPaged.maxBytes)
+        assertFalse(omittedPaged.explicitBudget, "an omitted --max-bytes was recorded as asked for")
+        assertTrue(explicitPaged.explicitBudget, "an explicit --max-bytes at the default value was recorded as omitted")
     }
 
     @Test

@@ -79,6 +79,16 @@ object ConsoleReadService {
  * this method deliberately does NOT pretend to do it: it concatenates in a fixed channel order, which
  * is a projection and not a claim about what the kernel interleaved.
  *
+ * A page never ends in the middle of a LATER channel. [OutputPage] describes
+ * one stream honestly — its cursor must sit immediately after its last byte —
+ * so when the budget would run out inside a channel beyond the first
+ * contributing one, the page stops at the boundary instead: the bytes of the
+ * first channel and a cursor at that channel's committed end, from which a
+ * resumed read continues with the next channel. The same holds when the
+ * budget is consumed exactly at a boundary with a later channel unread: the
+ * page names that boundary cursor rather than claiming the committed end
+ * while a channel remains.
+ *
  * @param after `null` reads from the start. A token for a different stream is **refused**,
  * not clamped — see the class KDoc.
 */
@@ -112,9 +122,16 @@ object ConsoleReadService {
         val out = java.io.ByteArrayOutputStream()
         var nextCursor: OutputCursor? = null
         var anyChannelAnswered = false
+        // Contributing segments, in read order: channel, offset it was read
+        // from, byte count. Empty reads contribute nothing and are not
+        // recorded, so a resume that lands on an exhausted channel does not
+        // look like a boundary just because it enumerated one.
+        val segments = mutableListOf<Triple<dev.rubentxu.pipeline.v2.output.OutputStreamAddress, Long, Int>>()
+        var lastVisitedIndex = first - 1
 
-        for (address in ordered.drop(first)) {
+        for ((visitOffset, address) in ordered.drop(first).withIndex()) {
             if (out.size() >= maxBytes) break
+            lastVisitedIndex = first + visitOffset
 
             // The continuation applies ONLY to the channel it names. Every other channel starts
             // at its own beginning, and a read with no cursor at all starts everywhere.
@@ -134,6 +151,9 @@ object ConsoleReadService {
                 }
                 is OutputReadResult.Page -> {
                     anyChannelAnswered = true
+                    if (result.page.bytes.isNotEmpty()) {
+                        segments.add(Triple(address, cursor.committedOffset, result.page.bytes.size))
+                    }
                     out.write(result.page.bytes)
                     if (result.page.next != null) {
                         nextCursor = result.page.next
@@ -155,12 +175,38 @@ object ConsoleReadService {
         // `readRange` and `read` must name the SAME absent stream for one operation, so a caller
         // that switched entry points still recognises "nothing was written" as the same fact.
 
+        // Resolve the page this read can honestly report. The loop above may
+        // have stopped in the middle of a later channel (its cursor names
+        // that channel mid-stream while the page also carries an earlier
+        // channel's bytes), or have consumed the budget exactly at a
+        // boundary with a later channel unread (no cursor, yet more awaits).
+        // Neither shape fits OutputPage, whose cursor must sit immediately
+        // after its last byte on its one stream. Both resolve to the same
+        // honest page: stop at the boundary, with a cursor at the end of
+        // the last contributing channel segment — resuming from there
+        // continues with the next channel, so no byte is lost or repeated.
+        var effectiveBytes = out.toByteArray()
+        var effectiveNext = nextCursor
+        if (effectiveNext != null && segments.size > 1) {
+            val boundary = segments.first()
+            effectiveBytes = effectiveBytes.copyOf(boundary.third)
+            effectiveNext = OutputCursor(boundary.first.stream, boundary.second + boundary.third)
+        } else if (effectiveNext == null && segments.size == 1 && out.size() >= maxBytes) {
+            val unreadRemains = ordered.drop(lastVisitedIndex + 1).any { address ->
+                (store.committedExtent(address.stream) ?: 0L) > 0L
+            }
+            if (unreadRemains) {
+                val boundary = segments.single()
+                effectiveNext = OutputCursor(boundary.first.stream, boundary.second + boundary.third)
+            }
+        }
+
         // The page reports the stream and offset it actually came from. When the whole console fit,
-        // the first channel is the honest answer; when it did not, `nextCursor` already names where
+        // the first channel is the honest answer; when it did not, `effectiveNext` already names where
         // the reader stopped. When a channel was skipped as absent, the reported stream is the first
         // one that actually produced bytes — reporting a stream that holds nothing would be a page
         // that lies about its own origin.
-        val reported = ordered.drop(first).firstOrNull { it.stream == nextCursor?.stream }
+        val reported = ordered.drop(first).firstOrNull { it.stream == effectiveNext?.stream }
             ?: ordered.drop(first).firstOrNull { address ->
                 (store.committedExtent(address.stream) ?: 0L) > 0L
             }
@@ -169,13 +215,13 @@ object ConsoleReadService {
 
         return Result.Page(
             OutputPage(
-                bytes = out.toByteArray(),
+                bytes = effectiveBytes,
                 stream = reported.stream,
                 from = after?.takeIf { it.stream == reported.stream }?.committedOffset ?: 0L,
-                next = nextCursor,
+                next = effectiveNext,
                 committedEnd = after?.takeIf { it.stream == reported.stream }?.committedOffset
-                    ?.plus(out.size().toLong())
-                    ?: out.size().toLong(),
+                    ?.plus(effectiveBytes.size.toLong())
+                    ?: effectiveBytes.size.toLong(),
             ),
         )
     }

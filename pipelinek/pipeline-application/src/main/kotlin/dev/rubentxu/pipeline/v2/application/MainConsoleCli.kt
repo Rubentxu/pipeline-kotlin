@@ -170,17 +170,23 @@ object MainConsoleCli {
     /**
      * Emit a byte-budgeted text read.
      *
-     * The default invocation (no cursor, no explicit budget) asks for the console
+     * The omitted invocation (no cursor, no explicit budget) asks for the console
      * a terminal showed, so it projects by **observation order**: every frame of
-     * the operation, in ordinal order, streamed to stdout. An explicit budget or
-     * a resume cursor asks for the byte-addressed projection instead, whose
-     * cursor names one stream and whose merged order is the fixed channel order
-     * [ConsoleReadService.read] documents; that addressing is unchanged here.
+     * the operation, in ordinal order, streamed to stdout, with no page bound.
+     * An explicit budget — at any value, the default included — or a resume
+     * cursor asks for the byte-addressed projection instead: at most the
+     * requested bytes, in the fixed channel order [ConsoleReadService.read]
+     * documents, and a cursor naming where to resume when the transcript did
+     * not fit. Comparing the budget VALUE against the default cannot tell
+     * those two questions apart, so the parser carries the intention
+     * ([ConsoleReadRequest.Paged.explicitBudget]) and this dispatch reads that.
+     * To bound a read, pass `--max-bytes` explicitly; to stream the whole
+     * operation in observation order, omit it.
      */
     private fun emitPaged(request: ConsoleReadRequest.Paged, root: Path, out: PrintStream, err: PrintStream): Int =
         if (request.format == ConsoleFormat.TEXT &&
             request.after == null &&
-            request.maxBytes == ConsoleReadService.DEFAULT_PAGE_BYTES
+            !request.explicitBudget
         ) {
             ConsolePresentation.emitWholeOperationByOrdinal(root, request.runId, request.opId, out, err)
         } else {

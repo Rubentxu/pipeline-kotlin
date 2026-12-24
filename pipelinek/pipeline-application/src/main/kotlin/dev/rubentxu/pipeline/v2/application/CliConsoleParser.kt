@@ -412,7 +412,10 @@ private fun consoleAdmitPage(
         OutputCursor.decode(token) ?: return consoleReject(ConsoleCliRefusal.NotACursorToken(token))
     }
     return ConsoleCliParseResult.Admitted(
-        ConsoleReadRequest.Paged(controlDir, runId, opId, after, max, format),
+        ConsoleReadRequest.Paged(
+            controlDir, runId, opId, after, max, format,
+            explicitBudget = options.maxBytes != null,
+        ),
     )
 }
 

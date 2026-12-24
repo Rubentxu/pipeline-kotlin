@@ -195,6 +195,11 @@ DECLARED_EXECUTABLES = {
         "the machine lock of the gate: it runs the order it is handed "
         "holding the gate lock, and starts no product and no scenario"
     ),
+    "scripts/gate-book.sh": (
+        "the book of the gate: it records an executed PASS verdict "
+        "under its provenance and answers a later run from it, and "
+        "starts no product and no scenario"
+    ),
     "scripts/check-budgets.py": (
         "a guard of the gate: it reads the tree and starts nothing"
     ),

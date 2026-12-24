@@ -73,6 +73,29 @@
 #   scripts/verify-all.sh --by-diff origin/main
 #   scripts/verify-all.sh --by-diff origin/main --list   # the decision, no run
 #
+# THE BOOK OF EXECUTED PASSES. A complete gate that passes records its
+# verdict in a book kept outside every worktree
+# (`scripts/gate-book.sh`), keyed by the tree measured, the merge base
+# the scope was computed against, the seal of the gate's own inputs and
+# the fingerprint of the ambient JVM. A later complete run over the
+# same content answers from the book in seconds — naming the run that
+# earned the verdict — instead of paying the gate again, provided the
+# machine lock is already held when the book is consulted: the book is
+# read after the lock is taken, never instead of taking it. Moving the
+# base ref forward without merging it does not move the merge base, so
+# it does not move the key. Any other difference — another tree, another
+# seal, another ambient JVM, a dirty working tree, an entry whose
+# declared coordinates do not agree with the request — and the run
+# measures again. Only an executed PASS enters the book: a failed
+# attempt is never stored there, and its cost stays in the durable
+# receipt of that run. A subset run is never answered from the book and
+# never enters it, because a subset is not the gate. The book is off
+# for one run with `PIPELINEK_GATE_BOOK=off`, which neither reads nor
+# writes it. The base a plain run is keyed against is `origin/main`,
+# or `PIPELINEK_GATE_BASE_REF` when set; a by-diff run is keyed against
+# the base it was given. The book holds verdicts, not measurements: the
+# stage clock of a reused answer is the earning run's, cited as such.
+#
 # Filters compose; --list never invokes Gradle; a filter that selects nothing is
 # an error rather than a green, for the same reason an empty census is not zero.
 #
@@ -288,6 +311,28 @@ gate_not_measured=0
 gate_lock_wait_s=0
 gate_lock_path="${GATE_LOCK_FILE:-${XDG_RUNTIME_DIR:-/tmp}/pipelinek/gate.lock}"
 
+# The coordinates of this run in the book of executed passes, as the
+# plan read them after the machine lock was taken. Empty until the plan
+# has run: a run the book was not consulted for declares no key, and a
+# receipt that invented one would be a verdict about another run.
+gate_book_eligible=0
+gate_book_dir=""
+gate_book_repo_id=""
+gate_book_tree=""
+gate_book_base=""
+gate_book_seal=""
+gate_book_env=""
+gate_book_key=""
+gate_book_entry=""
+gate_receipt_last=""
+# The earning run a reused answer is credited to, read from its entry:
+# the commit that earned the verdict, when it was measured, the receipt
+# it left, and the stage clock it paid. Empty on an executed run.
+gate_reused_commit=""
+gate_reused_measured_at=""
+gate_reused_receipt=""
+gate_reused_stages=""
+
 # Whether this run measured less than the whole gate. A stage filter measures
 # less than the whole just as a module filter does, and a run that measured
 # less says so in the same words.
@@ -426,6 +471,14 @@ write_gate_receipt() {
         printf 'sha=%s head=%s content=%s subset=%s stage_upto=%s\n' \
             "$gate_content_sha" "$gate_head_sha" "$gate_content_kind" "$gate_is_subset" "$want_stage_upto"
         printf 'lock_wait_s=%s lock_file=%s\n' "$gate_lock_wait_s" "$gate_lock_path"
+        if [[ -n "$gate_book_key" ]]; then
+            printf 'book_key=%s book_base=%s book_tree=%s\n' "$gate_book_key" "$gate_book_base" "$gate_book_tree"
+        fi
+        if [[ -n "$gate_reused_commit" ]]; then
+            printf 'reused_from_commit=%s reused_measured_at=%s reused_receipt=%s\n' \
+                "$gate_reused_commit" "$gate_reused_measured_at" "$gate_reused_receipt"
+            printf 'reused_origin_stages=%s\n' "$gate_reused_stages"
+        fi
         printf 'stages_s=1:%s 2:%s 3:%s 4:%s 5:%s\n' \
             "$(stage_seconds 1)" "$(stage_seconds 2)" "$(stage_seconds 3)" "$(stage_seconds 4)" "$(stage_seconds 5)"
         printf 'stages_ms=1:%s 2:%s 3:%s 4:%s 5:%s\n' \
@@ -439,6 +492,7 @@ write_gate_receipt() {
         printf 'verify-all: the receipt %s could not be written\n' "$receipt_path" >&2
         return 0
     fi
+    gate_receipt_last="$receipt_path"
     printf 'receipt: %s\n' "$receipt_path"
 }
 
@@ -469,6 +523,11 @@ print_verdict() {
             "$(identity_fields)" "$(reference_field)" "$(tests_field)" \
             "$(integration_field)" "$(mutants_field)" "$(stages_field)"
         write_gate_receipt "$status"
+        # Only this branch — an executed PASS of the complete gate —
+        # enters the book. A failed or unmeasured run keeps its cost in
+        # its own receipt, apart from the book of greens, and a subset
+        # PASS is not the gate and enters nothing.
+        store_gate_book_pass
     fi
 }
 
@@ -680,6 +739,94 @@ cleanup_run_dir() {
     [[ -n "${run_dir:-}" && -d "$run_dir" ]] && rm -rf "$run_dir"
 }
 trap cleanup_run_dir EXIT
+
+# --- The book of executed PASS verdicts -------------------------------------
+#
+# The book is consulted here and nowhere else: after `--list` has had
+# its chance to answer without running anything, and after the machine
+# lock above has been taken, so a reused answer is earned under the
+# same lock an executed one would be, and the wait for it is already
+# measured. A run that measures less than the whole gate — a subset, a
+# reduced by-diff run, a run without its census — is never answered
+# from the book and never enters it: its verdict is about less than
+# the gate, and the book holds verdicts about the gate.
+#
+# Storing is the mirror of reading: only the executed PASS of the
+# complete gate calls the store, from the verdict that prints it. The
+# store itself refuses every other verdict, so a caller that asked
+# wrong still cannot put a failure in the book of greens.
+
+store_gate_book_pass() {
+    [[ "$gate_book_eligible" == 1 ]] || return 0
+    [[ -x "$repo_root/scripts/gate-book.sh" ]] || return 0
+    local receipt_name="none"
+    if [[ -n "$gate_receipt_last" ]]; then
+        receipt_name="$(basename "$gate_receipt_last")"
+    fi
+    if "$repo_root/scripts/gate-book.sh" store \
+        "$gate_book_dir" "$gate_book_repo_id" "$gate_book_key" \
+        "$gate_book_tree" "$gate_book_base" "$gate_book_seal" "$gate_book_env" \
+        "$gate_head_sha" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$receipt_name" PASS \
+        "$(reference_field)" "$(tests_field)" "$(integration_field)" \
+        "$(mutants_field)" "$(stages_field)"; then
+        printf 'gate book: this executed PASS entered the book (key %s) — a rerun over this content answers from it in seconds.\n' "$gate_book_key"
+    else
+        printf 'verify-all: the executed PASS could not be written to the book (%s); the verdict of this run stands and the next one measures again.\n' "$gate_book_dir" >&2
+    fi
+}
+
+gate_book_base_ref="${PIPELINEK_GATE_BASE_REF:-origin/main}"
+if [[ -n "$by_diff_base" ]]; then
+    gate_book_base_ref="$by_diff_base"
+fi
+
+if [[ "${PIPELINEK_GATE_BOOK:-}" == "off" ]]; then
+    printf 'verify-all: the gate book is off for this run (PIPELINEK_GATE_BOOK=off); measuring.\n'
+elif [[ "$gate_is_subset" == 1 || "$by_diff_reduced" == 1 || "$skip_budget" == 1 ]]; then
+    printf 'verify-all: this run measures less than the whole gate; the book is not consulted.\n'
+elif [[ ! -x "$repo_root/scripts/gate-book.sh" ]]; then
+    printf 'verify-all: scripts/gate-book.sh is missing; running without the book.\n' >&2
+elif [[ "${PIPELINEK_GATE_LOCKED:-0}" != "1" ]]; then
+    printf 'verify-all: the machine lock is not held by this run; the book is not consulted.\n' >&2
+else
+    gate_book_plan_out="$("$repo_root/scripts/gate-book.sh" plan "$repo_root" "$gate_book_base_ref" 2>/dev/null)" || gate_book_plan_out=""
+    gate_book_key="$(printf '%s\n' "$gate_book_plan_out" | sed -n 's/^key=//p' | head -1)"
+    if [[ -z "$gate_book_key" ]]; then
+        gate_book_reason="$(printf '%s\n' "$gate_book_plan_out" | sed -n 's/^reason=//p' | head -1)"
+        printf 'verify-all: the gate book was not consulted: %s; measuring.\n' "${gate_book_reason:-the plan gave no key}"
+    else
+        gate_book_repo_id="$(printf '%s\n' "$gate_book_plan_out" | sed -n 's/^repo_id=//p' | head -1)"
+        gate_book_tree="$(printf '%s\n' "$gate_book_plan_out" | sed -n 's/^tree=//p' | head -1)"
+        gate_book_base="$(printf '%s\n' "$gate_book_plan_out" | sed -n 's/^base=//p' | head -1)"
+        gate_book_seal="$(printf '%s\n' "$gate_book_plan_out" | sed -n 's/^seal=//p' | head -1)"
+        gate_book_env="$(printf '%s\n' "$gate_book_plan_out" | sed -n 's/^env=//p' | head -1)"
+        gate_book_dir="$("$repo_root/scripts/gate-book.sh" dir)"
+        gate_book_eligible=1
+        gate_book_entry="$("$repo_root/scripts/gate-book.sh" read \
+            "$gate_book_dir" "$gate_book_repo_id" "$gate_book_key" \
+            "$gate_book_tree" "$gate_book_base" "$gate_book_seal" "$gate_book_env" 2>/dev/null)" || gate_book_entry=""
+        if [[ -n "$gate_book_entry" ]]; then
+            gate_reused_commit="$(sed -n 's/^commit=//p' "$gate_book_entry" | head -1)"
+            gate_reused_measured_at="$(sed -n 's/^measured_at=//p' "$gate_book_entry" | head -1)"
+            gate_reused_receipt="$(sed -n 's/^receipt=//p' "$gate_book_entry" | head -1)"
+            gate_reused_steps=()
+            while IFS= read -r gate_reused_step; do
+                gate_reused_steps+=("${gate_reused_step#step=}")
+            done < <(grep '^step=' "$gate_book_entry" 2>/dev/null || true)
+            gate_reused_stages="${gate_reused_steps[4]:-stages=NOT_RUN}"
+            printf '\nREUSED %s origin_commit=%s measured_at=%s book_key=%s origin_receipt=%s lock_wait_s=%s %s %s %s %s %s\n' \
+                "$(identity_fields)" "$gate_reused_commit" "$gate_reused_measured_at" \
+                "$gate_book_key" "$gate_reused_receipt" "$gate_lock_wait_s" \
+                "${gate_reused_steps[0]:-reference=NOT_RUN}" "${gate_reused_steps[1]:-tests=NOT_RUN}" \
+                "${gate_reused_steps[2]:-integration=NOT_RUN}" "${gate_reused_steps[3]:-mutants=NOT_RUN}" \
+                "$gate_reused_stages"
+            printf 'verify-all: REUSED — this content was measured by an earlier executed run; the tree, the merge base, the seal of the gate and the ambient JVM agree, the machine lock was held, and Gradle was not invoked. The stage clock below is that run'\''s, cited in the receipt.\n'
+            write_gate_receipt "REUSED"
+            exit 0
+        fi
+        printf 'verify-all: the book holds no executed PASS for this content (key %s); measuring.\n' "$gate_book_key"
+    fi
+fi
 
 # --- Stage 1: the checks that read only the tree --------------------------------
 #

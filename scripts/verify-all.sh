@@ -1105,6 +1105,17 @@ if want_stage 1; then
     # cannot be made, and a suite the machine cannot run at all.
     stage1_guards+=("a failing suite of the worked-out example keeps its reports|scripts/test_petclinic_example.py|petclinic-example.out|stage 1: the worked-out example reports law")
 
+    # --- The installer refuses a cleartext base and keeps the token out of argv ---
+    # The base URL is decided on its scheme before the scheme is stripped for
+    # host parsing: https for a remote host, cleartext http only for a
+    # loopback host with PIPELINEK_ALLOW_INSECURE_HTTP=1 printed as a warning.
+    # The GitHub token reaches curl as stdin configuration (--config -), never
+    # as an -H argument, so /proc/*/cmdline and xtrace never carry it. The law
+    # runs the real installer against a curl stub that records argv and stdin
+    # and against a loopback server for the happy path, and proves its oracle
+    # sees a mutant that puts the token back in argv.
+    stage1_guards+=("the installer refuses a cleartext base and keeps the token out of argv|scripts/test_install_pipelinek.py|installer.out|stage 1: the installer credential law")
+
     # The checks run together, and every one of them is waited for before any
     # verdict is read, so a run that stops leaves no check running behind it.
     stage1_guard_titles=()

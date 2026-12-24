@@ -455,7 +455,8 @@ github_token() {
 # never in argv, where /proc/*/cmdline would show it to the same user. A
 # token with a quote, a backslash or a line break would break out of the
 # configuration value: it is refused instead of escaped. With no token the
-# call is a plain curl, exactly as before.
+# call is a plain curl, exactly as before. Callers do not redirect this
+# function's stderr, so the refusal stays visible.
 curl_with_github_auth() {
   local token
   if token="$(github_token)"; then
@@ -478,7 +479,7 @@ api_asset_url() {
   local tag="$1" asset="$2"
   local json
   json="$(curl_with_github_auth -fsSL --retry 3 --retry-delay 2 \
-    "https://api.github.com/repos/${CANONICAL_REPO}/releases/tags/${tag}" 2>/dev/null)" || return 1
+    "https://api.github.com/repos/${CANONICAL_REPO}/releases/tags/${tag}")" || return 1
   printf '%s' "$json" | python3 -c '
 import json, sys
 
@@ -506,7 +507,7 @@ fetch_asset_by_api() {
   # The octet-stream accept header is what makes the endpoint serve the
   # asset's bytes instead of its metadata.
   curl_with_github_auth -fsSL --retry 3 --retry-delay 2 -H "Accept: application/octet-stream" \
-    -o "$dest" "$url" 2>/dev/null
+    -o "$dest" "$url"
 }
 
 # Fetch a release asset: the direct URL first, the REST API when the direct

@@ -467,6 +467,11 @@ DECLARED_EXECUTABLES = {
         "script at a loopback stub, publishes nothing and starts nothing of "
         "the product"
     ),
+    "scripts/test_install_pipelinek.py": (
+        "the contract test of the installer: it points the installer at a "
+        "curl stub and a loopback server, installs nothing real and starts "
+        "nothing of the product"
+    ),
     "scripts/test_central_publish.py": (
         "the contract test of the Central Portal upload script: it points "
         "the script at a loopback fake Portal and repository, publishes "

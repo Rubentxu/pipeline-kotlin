@@ -228,6 +228,7 @@ class CoreStepInputSchemaTest {
             "core.unstash" to "unstash",
             "core.publishHTML" to "publishHTML",
             "core.junit.publishReports" to "junitPublish",
+            "core.coverage.verify" to "coverageVerify",
             "core.sh" to "shell",
         )
 
@@ -245,6 +246,14 @@ class CoreStepInputSchemaTest {
             "core.pwd" to mapOf("tmp" to "false"),
             // The publication's optionals are declared-only on the wire: the sample has to
             // carry them or the payload law reads an absent optional as an undeclared argument.
+            // The scope pair is written whole: the sample has to name a scope the codec
+            // accepts — the report scope, whose name the payload carries as null.
+            "core.coverage.verify" to mapOf(
+                "scopeKind" to "\"report\"",
+                "scopeName" to "null",
+                "minPercent" to "80",
+                "maxReportBytes" to "4096",
+            ),
             "core.junit.publishReports" to mapOf(
                 // The step verifies one kind and fails closed on any other declared format:
                 // the sample has to carry the format the codec accepts or the decode refuses it.

@@ -17,6 +17,17 @@ public final class dev/rubentxu/pipeline/v2/dsl/BranchScope : dev/rubentxu/pipel
 	public final fun withTools ([Ldev/rubentxu/pipeline/v2/domain/tool/ToolRequirement;Lkotlin/jvm/functions/Function1;)V
 }
 
+public final class dev/rubentxu/pipeline/v2/dsl/CoverageVerificationPayload {
+	public static final field DEFAULT_MAX_REPORT_BYTES J
+	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/dsl/CoverageVerificationPayload;
+	public static final field SCOPE_CLASS Ljava/lang/String;
+	public static final field SCOPE_PACKAGE Ljava/lang/String;
+	public static final field SCOPE_REPORT Ljava/lang/String;
+	public final fun encode-cak-4rs (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZJ)Ljava/lang/String;
+	public static synthetic fun encode-cak-4rs$default (Ldev/rubentxu/pipeline/v2/dsl/CoverageVerificationPayload;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZJILjava/lang/Object;)Ljava/lang/String;
+	public final fun getSTEP_KEY-GfyuE-w ()Ljava/lang/String;
+}
+
 public final class dev/rubentxu/pipeline/v2/dsl/DirectivesScope {
 	public fun <init> ()V
 	public final fun build ()Ljava/util/List;
@@ -1594,6 +1605,13 @@ public final class dev/rubentxu/pipeline/v2/dsl/TimeoutSpec {
 	public final fun getSeconds ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/rubentxu/pipeline/v2/dsl/VerifyCoverageKt {
+	public static final fun verifyCoverage (Ldev/rubentxu/pipeline/v2/dsl/StageScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZJ)V
+	public static final fun verifyCoverage (Ldev/rubentxu/pipeline/v2/dsl/StepBodyScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZJ)V
+	public static synthetic fun verifyCoverage$default (Ldev/rubentxu/pipeline/v2/dsl/StageScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZJILjava/lang/Object;)V
+	public static synthetic fun verifyCoverage$default (Ldev/rubentxu/pipeline/v2/dsl/StepBodyScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZJILjava/lang/Object;)V
 }
 
 public final class dev/rubentxu/pipeline/v2/dsl/WhenGateDslKt {

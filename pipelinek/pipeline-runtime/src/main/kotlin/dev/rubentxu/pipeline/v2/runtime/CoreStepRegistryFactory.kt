@@ -49,6 +49,10 @@ object CoreStepRegistryFactory {
         // archiveArtifacts capture port (its verified capture receipts) and the certified JUnit parser;
         // it adds no second path into the retention store.
         CorePublishJUnitReportsStep.registerInto(this)
+        // `core.coverage.verify`: the explicit verdict over one declared JaCoCo LINE
+        // counter. It CONSUMES only the execution-location root and reads the declared
+        // report structurally; it publishes and captures nothing.
+        CoreVerifyCoverageStep.registerInto(this)
         // `core.artifact.query` is the bridge Step that lets the pipeline ask
         // "where is the JAR named 'app'?" after `core.archiveArtifacts(name='app', ...)`.
         // It reads the ARTIFACT_INDEX_CAPABILITY (admitted via InMemoryArtifactIndex

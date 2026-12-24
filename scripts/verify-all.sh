@@ -96,6 +96,10 @@ set -uo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root" || exit 1
 
+# The invocation as given, kept whole: re-taking the machine lock below
+# re-enters this script, and the re-entered run must be the same run.
+declare -a gate_invocation_args=("$@")
+
 gate_head_id() {
     git -C "$1" rev-parse HEAD 2>/dev/null || printf 'unknown'
 }
@@ -279,6 +283,11 @@ gate_failed_reason=""
 # not measure.
 gate_not_measured=0
 
+# The wait for the machine lock, in seconds, as measured by the lock tool
+# of the re-entered run. Zero until the lock block below has read it.
+gate_lock_wait_s=0
+gate_lock_path="${GATE_LOCK_FILE:-${XDG_RUNTIME_DIR:-/tmp}/pipelinek/gate.lock}"
+
 # Whether this run measured less than the whole gate. A stage filter measures
 # less than the whole just as a module filter does, and a run that measured
 # less says so in the same words.
@@ -373,6 +382,66 @@ stages_field() {
     printf 'stages=%s' "${parts# }"
 }
 
+# The durable receipt of this run: the clock of every stage, the wait for
+# the machine lock and the counters the verdict printed, in one file that
+# outlives the run's own log directory. The log directory is deleted when
+# the run ends; the receipt is not, so the run that paid for the gate can
+# be cited long after its logs are gone. A receipt that cannot be written
+# is reported and never turns the run's verdict either way.
+gate_receipt_dir="${PIPELINEK_GATE_RECEIPT_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/pipelinek/gate-receipts}"
+
+stage_seconds() {
+    local n="$1" ran ms
+    case "$n" in
+        1) ran=$stage1_ran; ms=$stage1_wall_ms ;;
+        2) ran=$stage2_ran; ms=$stage2_wall_ms ;;
+        3) ran=$stage3_ran; ms=$stage3_wall_ms ;;
+        4) ran=$stage4_ran; ms=$stage4_wall_ms ;;
+        5) ran=$stage5_ran; ms=$stage5_wall_ms ;;
+    esac
+    if [[ "$ran" == 1 ]]; then printf '%s' "$(( ms / 1000 ))"; else printf 'NOT_RUN'; fi
+}
+
+write_gate_receipt() {
+    local status="$1" dominant="none" dominant_ms=-1 n ran ms receipt_path
+    for n in 1 2 3 4 5; do
+        case "$n" in
+            1) ran=$stage1_ran; ms=$stage1_wall_ms ;;
+            2) ran=$stage2_ran; ms=$stage2_wall_ms ;;
+            3) ran=$stage3_ran; ms=$stage3_wall_ms ;;
+            4) ran=$stage4_ran; ms=$stage4_wall_ms ;;
+            5) ran=$stage5_ran; ms=$stage5_wall_ms ;;
+        esac
+        if [[ "$ran" == 1 && "$ms" -gt "$dominant_ms" ]]; then
+            dominant_ms=$ms; dominant="$n"
+        fi
+    done
+    if ! mkdir -p "$gate_receipt_dir" 2>/dev/null; then
+        printf 'verify-all: the receipt directory %s is not writable; no receipt was kept\n' "$gate_receipt_dir" >&2
+        return 0
+    fi
+    receipt_path="$gate_receipt_dir/gate-$(date +%Y%m%dT%H%M%S)-$$-${gate_content_sha:0:12}.txt"
+    if ! {
+        printf 'status=%s\n' "$status"
+        printf 'sha=%s head=%s content=%s subset=%s stage_upto=%s\n' \
+            "$gate_content_sha" "$gate_head_sha" "$gate_content_kind" "$gate_is_subset" "$want_stage_upto"
+        printf 'lock_wait_s=%s lock_file=%s\n' "$gate_lock_wait_s" "$gate_lock_path"
+        printf 'stages_s=1:%s 2:%s 3:%s 4:%s 5:%s\n' \
+            "$(stage_seconds 1)" "$(stage_seconds 2)" "$(stage_seconds 3)" "$(stage_seconds 4)" "$(stage_seconds 5)"
+        printf 'stages_ms=1:%s 2:%s 3:%s 4:%s 5:%s\n' \
+            "$stage1_wall_ms" "$stage2_wall_ms" "$stage3_wall_ms" "$stage4_wall_ms" "$stage5_wall_ms"
+        printf 'dominant_stage=%s\n' "$dominant"
+        printf '%s\n' "$(reference_field)"
+        printf '%s\n' "$(tests_field)"
+        printf '%s\n' "$(integration_field)"
+        printf '%s\n' "$(mutants_field)"
+    } > "$receipt_path" 2>/dev/null; then
+        printf 'verify-all: the receipt %s could not be written\n' "$receipt_path" >&2
+        return 0
+    fi
+    printf 'receipt: %s\n' "$receipt_path"
+}
+
 print_verdict() {
     local status="$1"
     printf '\n'
@@ -381,6 +450,7 @@ print_verdict() {
             "$status" "$(identity_fields)" "$gate_failed_stage" "$gate_failed_reason" \
             "$(reference_field)" "$(tests_field)" "$(integration_field)" \
             "$(mutants_field)" "$(stages_field)"
+        write_gate_receipt "$status"
         return
     fi
     if [[ "$gate_is_subset" == 1 ]]; then
@@ -393,10 +463,12 @@ print_verdict() {
             printf 'modules the filter selected out: unit=%d integration=%d\n' \
                 "$unit_selected_out" "$integration_selected_out"
         fi
+        write_gate_receipt "$status"
     else
         printf 'PASS %s %s %s %s %s %s\n' \
             "$(identity_fields)" "$(reference_field)" "$(tests_field)" \
             "$(integration_field)" "$(mutants_field)" "$(stages_field)"
+        write_gate_receipt "$status"
     fi
 }
 
@@ -564,6 +636,34 @@ if [[ "$list_only" == 1 ]]; then
         printf '    %s\n' "${by_diff_runs[@]}"
     fi
     exit 0
+fi
+
+# --- The machine lock -----------------------------------------------------
+#
+# A whole gate holds the machine's lock, through this script's own lock
+# tool and the same lock file the other repository's gate uses, so an SDK
+# gate and a gate of that repository never measure the same busy machine
+# at once. Taking it is a re-entry: this block runs only in the first
+# process, hands the lock tool the invocation exactly as it was given,
+# and the re-entered run — marked by the environment — carries on from
+# here without taking it again. The seconds the re-entered run waited
+# arrive in the file the lock tool was handed and are read back into the
+# receipt. A tree without the lock tool runs unlocked and says so: the
+# tool is part of this tree, and its absence is a defect of the tree,
+# not a reason to refuse a verdict the tree can still earn.
+if [[ "${PIPELINEK_GATE_LOCKED:-0}" != "1" ]]; then
+    if [[ -x "$repo_root/scripts/gate-lock.sh" ]]; then
+        gate_lock_wait_file="$(mktemp "${TMPDIR:-/tmp}/pipelinek-gate-lockwait.XXXXXX")" || exit 1
+        export PIPELINEK_GATE_LOCKED=1
+        export GATE_LOCK_WAIT_FILE="$gate_lock_wait_file"
+        exec "$repo_root/scripts/gate-lock.sh" -- /bin/bash "$repo_root/scripts/verify-all.sh" "${gate_invocation_args[@]}"
+    fi
+    printf 'verify-all: scripts/gate-lock.sh is missing; running without the machine lock\n' >&2
+fi
+if [[ -n "${GATE_LOCK_WAIT_FILE:-}" ]]; then
+    gate_lock_wait_s="$(cat "$GATE_LOCK_WAIT_FILE" 2>/dev/null || printf '0')"
+    rm -f "$GATE_LOCK_WAIT_FILE"
+    unset GATE_LOCK_WAIT_FILE
 fi
 
 # The log directory of this run. It lives under the state's own directory so
@@ -1682,6 +1782,7 @@ if [[ "$by_diff_reduced" == 1 ]]; then
     printf 'NOT MEASURED by this run, on purpose (the complete gate is due for main, a candidate and a release):\n'
     printf '  - %s\n' "${by_diff_unmeasured[@]}"
     printf '  - stages 2, 4 and 5, and the unit lane outside the reads named above: NOT_RUN\n'
+    write_gate_receipt "REDUCED_PASS"
     exit 0
 fi
 

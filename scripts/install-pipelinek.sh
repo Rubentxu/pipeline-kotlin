@@ -4,14 +4,13 @@
 #   - The canonical artifact is the ZIP.
 #   - The release carries SHA256SUMS authority, transactional install,
 #     exact runtime identity, doctor diagnostics.
-# Verification status: the contract tests that used to cover this installer
-# (scripts/test_install_pipelinek.py, exercised by the former harness)
-# were deleted by the testing reset, and the current policy forbids the
-# subprocess-based unit tests that would replace them. These guarantees are
-# therefore NOT covered by a permanent automated check; they are exercised,
-# once per release cycle, by an ephemeral verification against a published
-# release (real manifest, real ZIP, real install), and `doctor` is the manual
-# diagnostic a user can run against a real installation.
+# Verification status: scripts/test_install_pipelinek.py is the contract
+# test of the base-URL policy (no cleartext base without TLS or explicit
+# loopback permission) and of the rule that the GitHub token travels to curl
+# on stdin, never in argv. The wider install guarantees (manifest, digest,
+# transactional publish) are exercised once per release cycle by an
+# ephemeral verification against a published release, and `doctor` is the
+# manual diagnostic a user can run against a real installation.
 # Usage:
 #   install-pipelinek.sh install <release>          # download + verify + install
 #   install-pipelinek.sh use <release>              # switch active symlink
@@ -32,8 +31,11 @@
 #   PIPELINEK_HOME             override install root (default ~/.local/share/pipelinek)
 #   PIPELINEK_RELEASE_BASE_URL override base URL (MUST match allowlist; see URL_ALLOWLIST)
 #   PIPELINEK_MIRROR_BASE_URL  install from a different base (e.g. a local mirror or
-#                              an air-gapped copy). Loopback hosts are always allowed;
+#                              an air-gapped copy). Loopback hosts are allowed;
 #                              any other host MUST still satisfy the allowlist.
+#   PIPELINEK_ALLOW_INSECURE_HTTP=1  permit a cleartext http:// base ONLY for a
+#                              loopback host (a local mirror). Refused by
+#                              default; any non-loopback base must use https://.
 #   PIPELINEK_SHA256_<SLOT>    override expected SHA-256 (else read from $BASE/SHA256SUMS).
 #                              The slot is spelled with '_' wherever it has '.', '-' or any
 #                              other character that is not a letter or a digit
@@ -48,6 +50,12 @@
 # versions/<release> behind.
 
 set -Eeuo pipefail
+
+# The GitHub token is expanded while this script runs, and xtrace would
+# print each expansion to stderr. Tracing is therefore off for the whole
+# script, whatever the caller asked for (the same rule as
+# scripts/release/sdkman-publish.sh).
+set +x
 
 # ---------------------------------------------------------------------------
 # Constants and configuration
@@ -107,6 +115,18 @@ is_loopback_host() {
 validate_base_url() {
   local url="$1"
 
+  # The scheme decides first, before it is stripped for host parsing:
+  # stripping it unconditionally used to let a cleartext http:// base pass
+  # as if it were https. Only https is allowed for a remote host. A
+  # cleartext http:// base is allowed only for a loopback host and only
+  # with the explicit PIPELINEK_ALLOW_INSECURE_HTTP=1 permission, which is
+  # printed as a warning when it is used.
+  local scheme
+  scheme="$(printf '%s' "${url}" | sed -nE 's|^([a-zA-Z][a-zA-Z0-9+.-]*)://.*|\1|p' | tr '[:upper:]' '[:lower:]')"
+  if [ -z "${scheme}" ]; then
+    die "Base URL has no scheme; an https:// base is required, got: '${url}'"
+  fi
+
   # Parse host. Strip a port, credentials, and a trailing path, and unwrap
   # an IPv6 literal. A port left attached to the host would defeat the
   # allowlist comparison, so it is removed explicitly.
@@ -115,6 +135,22 @@ validate_base_url() {
   if [ -z "${host}" ]; then
     die "Base URL has no host: '${url}'"
   fi
+
+  case "${scheme}" in
+    https) ;;
+    http)
+      if ! is_loopback_host "${host}"; then
+        die "Base URL uses cleartext http:// for host '${host}'; refusing to download without TLS. Use an https:// base."
+      fi
+      if [ "${PIPELINEK_ALLOW_INSECURE_HTTP:-}" != "1" ]; then
+        die "Base URL uses cleartext http:// for loopback host '${host}'; refusing by default. Set PIPELINEK_ALLOW_INSECURE_HTTP=1 to allow a loopback cleartext mirror explicitly."
+      fi
+      log_warn "Base URL uses cleartext http:// for loopback host '${host}' (PIPELINEK_ALLOW_INSECURE_HTTP=1): the transfer has no TLS and relies on digest verification only."
+      ;;
+    *)
+      die "Base URL scheme '${scheme}://' is not https; refusing a base without TLS: '${url}'"
+      ;;
+  esac
 
   if is_loopback_host "${host}"; then
     return 0
@@ -413,18 +449,35 @@ github_token() {
   return 1
 }
 
+# Run curl with the GitHub Authorization header travelling as curl
+# configuration on stdin (curl --config -), the same form
+# scripts/release/sdkman-publish.sh uses for its credentials: the token is
+# never in argv, where /proc/*/cmdline would show it to the same user. A
+# token with a quote, a backslash or a line break would break out of the
+# configuration value: it is refused instead of escaped. With no token the
+# call is a plain curl, exactly as before.
+curl_with_github_auth() {
+  local token
+  if token="$(github_token)"; then
+    case "${token}" in
+      *'"'*|*\\*|*$'\n'*|*$'\r'*)
+        log_error "The GitHub token contains a quote, backslash or line break and cannot be sent safely; refusing to continue."
+        return 1
+        ;;
+    esac
+    printf 'header = "Authorization: token %s"\n' "${token}" | curl --config - "$@"
+  else
+    curl "$@"
+  fi
+}
+
 # The URL of a release asset, addressed by its id.
 # $1 tag (with its v), $2 asset name. Prints the URL; returns 1 when it
 # cannot be told.
 api_asset_url() {
   local tag="$1" asset="$2"
-  local auth=()
-  local token
-  if token="$(github_token)"; then
-    auth=(-H "Authorization: token ${token}")
-  fi
   local json
-  json="$(curl -fsSL --retry 3 --retry-delay 2 "${auth[@]}" \
+  json="$(curl_with_github_auth -fsSL --retry 3 --retry-delay 2 \
     "https://api.github.com/repos/${CANONICAL_REPO}/releases/tags/${tag}" 2>/dev/null)" || return 1
   printf '%s' "$json" | python3 -c '
 import json, sys
@@ -450,14 +503,9 @@ fetch_asset_by_api() {
   local url
   url="$(api_asset_url "$tag" "$asset")" || return 1
   [ -n "$url" ] || return 1
-  local auth=()
-  local token
-  if token="$(github_token)"; then
-    auth=(-H "Authorization: token ${token}")
-  fi
   # The octet-stream accept header is what makes the endpoint serve the
   # asset's bytes instead of its metadata.
-  curl -fsSL --retry 3 --retry-delay 2 "${auth[@]}" -H "Accept: application/octet-stream" \
+  curl_with_github_auth -fsSL --retry 3 --retry-delay 2 -H "Accept: application/octet-stream" \
     -o "$dest" "$url" 2>/dev/null
 }
 
@@ -887,8 +935,9 @@ own tag and never under the name of a stable version.
 
 Environment:
   PIPELINEK_HOME              Install root (default: ~/.local/share/pipelinek)
-  PIPELINEK_RELEASE_BASE_URL  Override base URL (must match allowlist)
+  PIPELINEK_RELEASE_BASE_URL  Override base URL (must match allowlist; https required)
   PIPELINEK_MIRROR_BASE_URL   Install from a local/air-gapped mirror instead
+  PIPELINEK_ALLOW_INSECURE_HTTP=1  Allow a cleartext http:// base for a loopback host only
   PIPELINEK_SHA256_<SLOT>     Override expected SHA-256 (no SHA256SUMS fetch)
 
 Install is transactional: download, digest, extraction and identity checks

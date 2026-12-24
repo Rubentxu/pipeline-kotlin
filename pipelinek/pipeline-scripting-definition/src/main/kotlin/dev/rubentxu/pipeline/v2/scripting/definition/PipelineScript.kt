@@ -83,6 +83,7 @@ object PipelineScriptCompilationConfiguration : ScriptCompilationConfiguration({
         "dev.rubentxu.pipeline.v2.dsl.warnError",
         "dev.rubentxu.pipeline.v2.dsl.waitUntil",
         "dev.rubentxu.pipeline.v2.dsl.publishHTML",
+        "dev.rubentxu.pipeline.v2.dsl.verifyCoverage",
         "dev.rubentxu.pipeline.v2.dsl.cleanWs",
         "dev.rubentxu.pipeline.v2.dsl.deleteDir",
         "dev.rubentxu.pipeline.v2.dsl.milestone",

@@ -37,6 +37,18 @@ class TemplateMarkerTest {
     }
 
     @Test
+    fun `the script sees the declared coverage verification without importing it by hand`() {
+        // A .pipeline.kts resolves only what the definition imports: an operation the
+        // catalogue offers but this list does not name is an unresolved reference in
+        // every script, however well the step itself is built.
+        val imports = PipelineScriptCompilationConfiguration[ScriptCompilationConfiguration.defaultImports].orEmpty()
+        assertTrue(
+            "dev.rubentxu.pipeline.v2.dsl.verifyCoverage" in imports,
+            "the definition does not import verifyCoverage, so no script can call it: $imports",
+        )
+    }
+
+    @Test
     fun `the script sees the declared JUnit publication without importing it by hand`() {
         // A .pipeline.kts resolves only what the definition imports: an operation the
         // catalogue offers but this list does not name is an unresolved reference in

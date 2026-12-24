@@ -1,6 +1,8 @@
 package dev.rubentxu.pipeline.v2.runtime
 
 import org.xml.sax.Attributes
+import org.xml.sax.ext.DeclHandler
+import org.xml.sax.ext.LexicalHandler
 import org.xml.sax.helpers.DefaultHandler
 import java.io.ByteArrayInputStream
 import java.io.InputStream
@@ -208,11 +210,18 @@ private fun elementsWithin(maxBytes: Long): Int =
  * deeper belong to the scopes inside, and a reader that flattened the document could
  * not tell whose declaration it had taken.
  *
- * The parse is hardened the way every report parse in this runtime is: DOCTYPE and
- * external entities are refused by the factory and by a rejecting entity resolver, so
- * the bytes cannot make the reader fetch a schema or a file; the input is read under a
- * byte budget before parsing starts, and the nesting and element counts are bounded
- * while it is read. Every content failure — malformed XML, a root that is not a report,
+ * The parse is hardened the way every report parse in this runtime is, with one
+ * tolerance a real report forces: the DOCTYPE declaration itself is accepted and
+ * ignored, because every JaCoCo producer writes one naming its DTD, and refusing it
+ * would refuse every authentic report. Nothing the declaration names is ever
+ * fetched — external DTD and entity access is denied by the factory features, by
+ * the access properties, and by a rejecting entity resolver, so the bytes cannot
+ * make the reader fetch a schema or a file. A DOCTYPE that carries an internal
+ * subset is refused outright: a declaration there could expand an entity into a
+ * count, default an omitted count, or otherwise let the DTD declare what only the
+ * report's own elements may declare. The input is read under a byte budget before
+ * parsing starts, and the nesting and element counts are bounded while it is read.
+ * Every content failure — malformed XML, a root that is not a report,
  * a counter that does not count — is an [JaCoCoLineVerdict.Invalid] verdict, never an
  * exception escaping to a caller that asked a question about a report.
  */
@@ -247,7 +256,9 @@ object JaCoCoReportParser {
      */
     fun parseBytes(bytes: ByteArray, scope: JaCoCoScope, limits: JaCoCoParseLimits = JaCoCoParseLimits()): JaCoCoLineVerdict {
         val factory = SAXParserFactory.newInstance().apply {
-            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            // The DOCTYPE declaration is tolerated and ignored; what it names is not:
+            // the external DTD is never loaded and external entities never resolve.
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", false)
             setFeature("http://xml.org/sax/features/external-general-entities", false)
             setFeature("http://xml.org/sax/features/external-parameter-entities", false)
             setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
@@ -262,6 +273,17 @@ object JaCoCoReportParser {
             return JaCoCoLineVerdict.Invalid("a hardened parser cannot be constructed: ${e.message ?: "unknown"}")
         }
         parser.xmlReader.entityResolver = REJECTING_ENTITY_RESOLVER
+        try {
+            // Deny every external access protocol outright, and let the handler hear
+            // each declaration an internal subset makes, so one is refused instead of
+            // applied. A parser that cannot be hardened this way judges nothing.
+            parser.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "")
+            parser.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "")
+            parser.setProperty("http://xml.org/sax/properties/lexical-handler", handler)
+            parser.setProperty("http://xml.org/sax/properties/declaration-handler", handler)
+        } catch (e: Exception) {
+            return JaCoCoLineVerdict.Invalid("a hardened parser cannot be constructed: ${e.message ?: "unknown"}")
+        }
         try {
             parser.parse(ByteArrayInputStream(bytes), handler)
         } catch (e: StackOverflowError) {
@@ -319,11 +341,16 @@ private data class DeclaredCounter(val missed: Long, val covered: Long)
  * scoped package — or of a method inside that class — can never be taken for the
  * package's own. The first refusal the document earns is kept and reported whole; the
  * parse then has nothing more to decide.
+ *
+ * The handler also sits on the parser's lexical and declaration channels: the DOCTYPE
+ * declaration itself is ignored, but every declaration an internal subset carries —
+ * an entity, an element, an attribute default — is a refusal, because any of them
+ * could make the document judge a declaration instead of a count.
  */
 private class ScopeHandler(
     private val scope: JaCoCoScope,
     private val limits: JaCoCoParseLimits,
-) : DefaultHandler() {
+) : DefaultHandler(), DeclHandler, LexicalHandler {
 
     private data class Frame(val name: String, val isScope: Boolean)
 
@@ -377,6 +404,47 @@ private class ScopeHandler(
     override fun endElement(uri: String, localName: String, qName: String) {
         val frame = stack.removeLastOrNull() ?: return
         if (frame.isScope) scopeClosed = true
+    }
+
+    // Lexical channel: the DOCTYPE declaration, entity boundaries and CDATA carry no
+    // verdict, so they are heard and let pass. What they enclose is judged below.
+    override fun startDTD(name: String?, publicId: String?, systemId: String?) = Unit
+
+    override fun endDTD() = Unit
+
+    override fun startEntity(name: String?) = Unit
+
+    override fun endEntity(name: String?) = Unit
+
+    override fun startCDATA() = Unit
+
+    override fun endCDATA() = Unit
+
+    override fun comment(text: CharArray?, start: Int, length: Int) = Unit
+
+    // Declaration channel: a bare DOCTYPE reaches no declaration, because the external
+    // DTD it names is never loaded. Any declaration the parser does report therefore
+    // came from an internal subset, and an internal subset is refused whole.
+    override fun internalEntityDecl(name: String?, value: String?) = refuseDeclaration("an entity")
+
+    override fun externalEntityDecl(name: String?, publicId: String?, systemId: String?) =
+        refuseDeclaration("an entity")
+
+    override fun elementDecl(name: String?, model: String?) = refuseDeclaration("an element")
+
+    override fun attributeDecl(
+        elementName: String?,
+        attributeName: String?,
+        type: String?,
+        valueDefault: String?,
+        value: String?,
+    ) = refuseDeclaration("an attribute")
+
+    private fun refuseDeclaration(what: String) {
+        if (invalidReason == null) {
+            invalidReason = "the report's DOCTYPE declares $what in an internal subset; " +
+                "a reader that judges counts refuses a DTD that could declare them"
+        }
     }
 
     /** Whether this element opens the declared scope: kind and declared name both match. */

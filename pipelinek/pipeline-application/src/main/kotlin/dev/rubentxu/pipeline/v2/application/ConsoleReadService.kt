@@ -5,6 +5,8 @@ import dev.rubentxu.pipeline.v2.output.OutputCursor
 import dev.rubentxu.pipeline.v2.output.OutputPage
 import dev.rubentxu.pipeline.v2.output.OutputReadResult
 import dev.rubentxu.pipeline.v2.output.OutputRefusal
+import dev.rubentxu.pipeline.v2.output.OutputStreamAddress
+import dev.rubentxu.pipeline.v2.output.OutputStreamId
 import java.nio.file.Path
 
 /**
@@ -126,7 +128,7 @@ object ConsoleReadService {
         // from, byte count. Empty reads contribute nothing and are not
         // recorded, so a resume that lands on an exhausted channel does not
         // look like a boundary just because it enumerated one.
-        val segments = mutableListOf<Triple<dev.rubentxu.pipeline.v2.output.OutputStreamAddress, Long, Int>>()
+        val segments = mutableListOf<Triple<OutputStreamAddress, Long, Int>>()
         var lastVisitedIndex = first - 1
 
         for ((visitOffset, address) in ordered.drop(first).withIndex()) {
@@ -175,54 +177,72 @@ object ConsoleReadService {
         // `readRange` and `read` must name the SAME absent stream for one operation, so a caller
         // that switched entry points still recognises "nothing was written" as the same fact.
 
-        // Resolve the page this read can honestly report. The loop above may
-        // have stopped in the middle of a later channel (its cursor names
-        // that channel mid-stream while the page also carries an earlier
-        // channel's bytes), or have consumed the budget exactly at a
-        // boundary with a later channel unread (no cursor, yet more awaits).
-        // Neither shape fits OutputPage, whose cursor must sit immediately
-        // after its last byte on its one stream. Both resolve to the same
-        // honest page: stop at the boundary, with a cursor at the end of
-        // the last contributing channel segment — resuming from there
-        // continues with the next channel, so no byte is lost or repeated.
-        var effectiveBytes = out.toByteArray()
+        return Result.Page(
+            honestMergedPage(
+                bytes = out.toByteArray(),
+                segments = segments,
+                nextCursor = nextCursor,
+                maxBytes = maxBytes,
+                channelsFromFirst = ordered.drop(first),
+                unreadChannels = ordered.drop(lastVisitedIndex + 1),
+                after = after,
+                extentOf = { stream -> store.committedExtent(stream) ?: 0L },
+            ),
+        )
+    }
+
+    /**
+     * The [OutputPage] a merged read can honestly report.
+     *
+     * The read loop may have stopped in the middle of a later channel (its
+     * cursor names that channel mid-stream while the page also carries an
+     * earlier channel's bytes), or have consumed the budget exactly at a
+     * boundary with a later channel unread (no cursor, yet more awaits).
+     * Neither shape fits [OutputPage], whose cursor must sit immediately
+     * after its last byte on its one stream. Both resolve to the same
+     * honest page: stop at the boundary, with a cursor at the end of the
+     * contributing segment — resuming from there continues with the next
+     * channel, so no byte is lost or repeated.
+     *
+     * The page reports the stream and offset it actually came from. When the
+     * whole console fit, the first channel is the honest answer; when it did
+     * not, the effective cursor already names where the reader stopped. When
+     * a channel was skipped as absent, the reported stream is the first one
+     * that actually produced bytes — reporting a stream that holds nothing
+     * would be a page that lies about its own origin.
+     */
+    private fun honestMergedPage(
+        bytes: ByteArray,
+        segments: List<Triple<OutputStreamAddress, Long, Int>>,
+        nextCursor: OutputCursor?,
+        maxBytes: Int,
+        channelsFromFirst: List<OutputStreamAddress>,
+        unreadChannels: List<OutputStreamAddress>,
+        after: OutputCursor?,
+        extentOf: (OutputStreamId) -> Long,
+    ): OutputPage {
+        var effectiveBytes = bytes
         var effectiveNext = nextCursor
         if (effectiveNext != null && segments.size > 1) {
             val boundary = segments.first()
-            effectiveBytes = effectiveBytes.copyOf(boundary.third)
+            effectiveBytes = bytes.copyOf(boundary.third)
             effectiveNext = OutputCursor(boundary.first.stream, boundary.second + boundary.third)
-        } else if (effectiveNext == null && segments.size == 1 && out.size() >= maxBytes) {
-            val unreadRemains = ordered.drop(lastVisitedIndex + 1).any { address ->
-                (store.committedExtent(address.stream) ?: 0L) > 0L
-            }
-            if (unreadRemains) {
+        } else if (effectiveNext == null && segments.size == 1 && bytes.size >= maxBytes) {
+            if (unreadChannels.any { extentOf(it.stream) > 0L }) {
                 val boundary = segments.single()
                 effectiveNext = OutputCursor(boundary.first.stream, boundary.second + boundary.third)
             }
         }
-
-        // The page reports the stream and offset it actually came from. When the whole console fit,
-        // the first channel is the honest answer; when it did not, `effectiveNext` already names where
-        // the reader stopped. When a channel was skipped as absent, the reported stream is the first
-        // one that actually produced bytes — reporting a stream that holds nothing would be a page
-        // that lies about its own origin.
-        val reported = ordered.drop(first).firstOrNull { it.stream == effectiveNext?.stream }
-            ?: ordered.drop(first).firstOrNull { address ->
-                (store.committedExtent(address.stream) ?: 0L) > 0L
-            }
-            ?: ordered.getOrNull(first)
-            ?: ordered.first()
-
-        return Result.Page(
-            OutputPage(
-                bytes = effectiveBytes,
-                stream = reported.stream,
-                from = after?.takeIf { it.stream == reported.stream }?.committedOffset ?: 0L,
-                next = effectiveNext,
-                committedEnd = after?.takeIf { it.stream == reported.stream }?.committedOffset
-                    ?.plus(effectiveBytes.size.toLong())
-                    ?: effectiveBytes.size.toLong(),
-            ),
+        val reported = channelsFromFirst.firstOrNull { it.stream == effectiveNext?.stream }
+            ?: channelsFromFirst.firstOrNull { extentOf(it.stream) > 0L }
+            ?: channelsFromFirst.first()
+        val from = after?.takeIf { it.stream == reported.stream }?.committedOffset ?: 0L
+        return OutputPage(
+            bytes = effectiveBytes,
+            stream = reported.stream,
+            from = from,
+            next = effectiveNext,
+            committedEnd = from + effectiveBytes.size,
         )
     }
 

@@ -28,6 +28,7 @@ import dev.rubentxu.pipeline.v2.events.LockAcquireFailed
 import dev.rubentxu.pipeline.v2.events.LockRequested
 import dev.rubentxu.pipeline.v2.events.LockSkipped
 import dev.rubentxu.pipeline.v2.events.MilestoneAborted
+import dev.rubentxu.pipeline.v2.events.PluginEventEmitted
 import dev.rubentxu.pipeline.v2.events.RunFinished
 import dev.rubentxu.pipeline.v2.events.SagaTerminal
 import dev.rubentxu.pipeline.v2.events.StageMarkedUnstable
@@ -39,6 +40,10 @@ import dev.rubentxu.pipeline.v2.scripting.ScriptDiagnosticSeverity
 import dev.rubentxu.pipeline.v2.scripting.ScriptOrigin
 import dev.rubentxu.pipeline.v2.scripting.ScriptingDiagnostic
 import java.time.Instant
+import kotlin.reflect.KClass
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.serializer
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -98,8 +103,54 @@ class RedactingEventSinkSurfacesTest {
         )
     }
 
+    /**
+     * The census is held against the domain, not against itself.
+     *
+     * The kinds with free text are read from the sealed hierarchy's own
+     * descriptors — the field names the sink scrubs — so a kind the domain
+     * gains tomorrow is compared here by construction: unentered in the
+     * sink, or entered without a census row, either way the build goes red
+     * instead of the secret walking into the record.
+     */
+    @Test
+    @DisplayName("every domain kind with free text is entered in the sink and exercised by the census")
+    fun `the scrubbed kinds are exactly the domain kinds with free text`() {
+        val domainFreeText = DomainEvent::class.sealedSubclasses
+            .filter { kind -> freeTextFieldsOf(kind).isNotEmpty() }
+            .toSet()
+        val censusKinds = surfaces.map { it.first }.toSet()
+
+        assertEquals(
+            domainFreeText,
+            RedactingEventSink.SCRUBBED_KINDS,
+            "kinds del dominio con texto libre que el sumidero no enumera (o enumera sin tenerlo)",
+        )
+        assertEquals(
+            domainFreeText.mapNotNull { it.simpleName }.toSet(),
+            censusKinds,
+            "kinds del dominio con texto libre sin fila en el censo (o con fila sin texto libre)",
+        )
+    }
+
+    private fun freeTextFieldsOf(kind: KClass<out DomainEvent>): Set<String> {
+        val descriptor = serializer(kind.java).descriptor
+        val fields = (0 until descriptor.elementsCount).map { descriptor.getElementName(it) }
+        val direct = fields.filter { it in FREE_TEXT_FIELDS }.toSet()
+        return if (diagnosticsCarryMessage(descriptor)) direct + DIAGNOSTICS_FIELD else direct
+    }
+
+    private fun diagnosticsCarryMessage(descriptor: SerialDescriptor): Boolean {
+        val index = (0 until descriptor.elementsCount)
+            .firstOrNull { descriptor.getElementName(it) == DIAGNOSTICS_FIELD }
+            ?: return false
+        val entry = descriptor.getElementDescriptor(index).getElementDescriptor(0)
+        return (0 until entry.elementsCount).any { entry.getElementName(it) == "message" }
+    }
+
     private companion object {
         const val SECRET = "fixture-secret-value"
+        val FREE_TEXT_FIELDS: Set<String> = setOf("content", "message", "reason", "url", "payload")
+        const val DIAGNOSTICS_FIELD = "diagnostics"
         const val EVENT_ID = "e-1"
         const val RUN_ID = "run-redaction-census"
         val NOW: Instant = Instant.EPOCH
@@ -182,6 +233,9 @@ class RedactingEventSinkSurfacesTest {
             ),
             "MilestoneAborted" to MilestoneAborted(
                 EVENT_ID, RUN_ID, 0L, NOW, 0, reason = SECRET,
+            ),
+            "PluginEventEmitted" to PluginEventEmitted(
+                EVENT_ID, RUN_ID, 0L, NOW, "acme.validated", 1, SECRET, "acme",
             ),
             "RunFinished" to RunFinished(
                 EVENT_ID, RUN_ID, 0L, NOW, "SUCCESS",

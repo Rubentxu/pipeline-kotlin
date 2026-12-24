@@ -191,6 +191,10 @@ DECLARED_EXECUTABLES = {
         "the gate of this repository: it reads the tree, builds it and runs "
         "its three legs"
     ),
+    "scripts/gate-lock.sh": (
+        "the machine lock of the gate: it runs the order it is handed "
+        "holding the gate lock, and starts no product and no scenario"
+    ),
     "scripts/check-budgets.py": (
         "a guard of the gate: it reads the tree and starts nothing"
     ),

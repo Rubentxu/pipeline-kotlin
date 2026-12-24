@@ -185,13 +185,59 @@ class JaCoCoReportParserTest {
     }
 
     @Test
-    fun `a document with a DOCTYPE is refused, not resolved`() {
+    fun `the DOCTYPE every real JaCoCo report carries is judged, and its DTD is never fetched`() {
+        // The literal PUBLIC declaration a JaCoCo producer writes on every report.
+        // No report.dtd exists beside this fixture, so reaching Present proves the
+        // declaration was read as a declaration and nothing was resolved from it.
+        val jacoco = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd">
+            <report name="app">
+              <package name="com/example">
+                <counter type="LINE" missed="40" covered="60"/>
+              </package>
+              <counter type="LINE" missed="20" covered="313"/>
+            </report>
+        """.trimIndent()
+        val verdict = present(jacoco, JaCoCoScope.Report)
+        assertEquals(20L, verdict.missed)
+        assertEquals(313L, verdict.covered)
+        assertEquals(93L, verdict.percent)
+    }
+
+    @Test
+    fun `a DOCTYPE declaring an external entity is refused, not resolved`() {
         val xxe = """
             <?xml version="1.0"?>
             <!DOCTYPE report [ <!ENTITY xxe SYSTEM "file:///etc/hostname"> ]>
             <report name="r"><counter type="LINE" missed="&xxe;" covered="2"/></report>
         """.trimIndent()
         assertInstanceOf(JaCoCoLineVerdict.Invalid::class.java, parse(xxe, JaCoCoScope.Report))
+    }
+
+    @Test
+    fun `a DOCTYPE declaring an expandible entity is refused, not expanded`() {
+        // An internal entity needs no network to be dangerous: in an attribute it
+        // expands into the count itself, so the document would judge a number it
+        // wrote by reference instead of by value.
+        val entity = """
+            <?xml version="1.0"?>
+            <!DOCTYPE report [ <!ENTITY missed "5"> ]>
+            <report name="r"><counter type="LINE" missed="&missed;" covered="2"/></report>
+        """.trimIndent()
+        assertInstanceOf(JaCoCoLineVerdict.Invalid::class.java, parse(entity, JaCoCoScope.Report))
+    }
+
+    @Test
+    fun `a DOCTYPE declaring an attribute default is refused, not applied`() {
+        // A default would supply the very count the counter omits: the verdict
+        // would be the DTD's declaration, not the report's.
+        val attlist = """
+            <?xml version="1.0"?>
+            <!DOCTYPE report [ <!ATTLIST counter missed CDATA "999"> ]>
+            <report name="r"><counter type="LINE" covered="2"/></report>
+        """.trimIndent()
+        assertInstanceOf(JaCoCoLineVerdict.Invalid::class.java, parse(attlist, JaCoCoScope.Report))
     }
 
     @Test

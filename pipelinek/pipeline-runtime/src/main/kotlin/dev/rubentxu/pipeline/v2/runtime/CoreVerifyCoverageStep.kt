@@ -308,8 +308,9 @@ object CoreVerifyCoverageStep {
     private val descriptor = StepDescriptor(
         stepId = "core.coverage.verify",
         name = "verifyCoverage",
-        jenkinsSurface = "coverage",
-        jenkinsDivergence = "a coverage floor is usually enforced by scraping the report " +
+        jenkinsSurface = "",
+        jenkinsDivergence = "there is no Jenkins step that judges a coverage floor: a coverage " +
+            "floor is usually enforced by scraping the report " +
             "with text tools that take whichever counter they find last; here the producer " +
             "declares the report, the scope and the floor, the counter is read from the " +
             "parsed tree at that scope, and absent, invalid and empty evidence all fail " +

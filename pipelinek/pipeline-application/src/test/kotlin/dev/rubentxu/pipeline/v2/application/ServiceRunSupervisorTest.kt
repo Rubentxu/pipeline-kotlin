@@ -343,15 +343,19 @@ class ServiceRunSupervisorTest {
 
         val ownerThread = thread { owner.set(supervisor.start(request("build.kts", key = "key-1"))) }
         assertTrue(started.await(5, TimeUnit.SECONDS), "the owner launched the child")
+        val waiterOutcome = AtomicReference<ServiceStartOutcome>()
+        val waiterThread = thread {
+            waiterOutcome.set(supervisor.start(request("build.kts", key = "key-1")))
+        }
         val releaser = thread {
-            Thread.sleep(200L)
+            awaitParked(waiterThread)
             release.countDown()
         }
 
-        val waiter = supervisor.start(request("build.kts", key = "key-1"))
-
         releaser.join()
         ownerThread.join(5_000L)
+        waiterThread.join(5_000L)
+        val waiter = checkNotNull(waiterOutcome.get()) { "the waiter never answered" }
         val ownerRefused = assertInstanceOf(ServiceStartOutcome.Refused::class.java, owner.get())
         val waiterRefused = assertInstanceOf(ServiceStartOutcome.Refused::class.java, waiter)
         assertEquals(
@@ -707,15 +711,27 @@ class ServiceRunSupervisorTest {
      * come back has to WAIT for it, and cannot assume it is already there.
      */
     private fun awaitNoRunInFlight(supervisor: ServiceRunSupervisor) {
-        val deadline = System.nanoTime() + 10_000_000_000L
-        while (supervisor.supervisedRunsInFlight() > 0 && System.nanoTime() < deadline) {
-            Thread.sleep(10L)
-        }
-        assertEquals(
-            0,
-            supervisor.supervisedRunsInFlight(),
+        assertTrue(
+            supervisor.awaitNoSupervisedRunInFlight(),
             "the child ended and gave its slot of the budget back",
         )
+    }
+
+    /**
+     * Waits until [thread] is parked inside the call it made: a waiter told that
+     * its start is inside the supervisor is a waiter that cannot miss the owner's
+     * answer, which is the interleaving the same-key row is about.
+     */
+    private fun awaitParked(thread: Thread) {
+        var attempts = 0
+        while (
+            thread.state != Thread.State.WAITING &&
+            thread.state != Thread.State.TIMED_WAITING &&
+            attempts < MAX_PARK_SPINS
+        ) {
+            Thread.yield()
+            attempts++
+        }
     }
 
     /**
@@ -838,5 +854,8 @@ class ServiceRunSupervisorTest {
 
         /** The correlation the service gives to a run. */
         private const val CORRELATION: String = "correlation-1"
+
+        /** How long a thread may take to park before the row stops waiting for it. */
+        private const val MAX_PARK_SPINS: Int = 1_000_000
     }
 }

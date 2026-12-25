@@ -50,7 +50,7 @@ object Sha256 {
      * to 8 bits; the value is therefore stable for negative bytes (`-1` -> `ff`), which the
      * tests pin against the JDK oracle.
 */
-    fun ofBytes(bytes: ByteArray): String = hex(MessageDigest.getInstance("SHA-256").digest(bytes))
+    fun ofBytes(bytes: ByteArray): String = hex(newDigest().digest(bytes))
 
     /**
      * Lowercase hex of the SHA-256 of [text], encoded as
@@ -68,7 +68,7 @@ object Sha256 {
      * would silently get wrong.
 */
     fun ofFile(file: Path): String {
-        val digest = MessageDigest.getInstance("SHA-256")
+        val digest = newDigest()
         Files.newInputStream(file).use { stream -> stream.update(digest) }
         return hex(digest.digest())
     }
@@ -82,7 +82,7 @@ object Sha256 {
      * The stream is read and NOT closed: the caller owns it.
      */
     fun ofStream(stream: InputStream): String {
-        val digest = MessageDigest.getInstance("SHA-256")
+        val digest = newDigest()
         stream.update(digest)
         return hex(digest.digest())
     }
@@ -98,7 +98,7 @@ object Sha256 {
 */
     fun ofBytesPrefix(bytes: ByteArray, byteCount: Int): String {
         require(byteCount > 0) { "byteCount must be positive, got $byteCount" }
-        val full = MessageDigest.getInstance("SHA-256").digest(bytes)
+        val full = newDigest().digest(bytes)
         return hex(full.copyOf(byteCount))
     }
 
@@ -139,6 +139,15 @@ object Sha256 {
      * same one [ofBytes] and [ofFile] produce for the same content.
      */
     fun finish(digest: MessageDigest): String = hex(digest.digest())
+
+    /**
+     * A fresh SHA-256 digest, for a caller that feeds bytes as they arrive and
+     * finishes with [finish]. Whole-content callers should prefer [ofBytes],
+     * [ofText], [ofFile] and [ofStream]; this exists for the incremental case —
+     * a body being copied, written or received while it is hashed — where the
+     * bytes are never held at once and no whole-content form applies.
+     */
+    fun newDigest(): MessageDigest = MessageDigest.getInstance("SHA-256")
 
     /**
      * A stable digest of a directory's regular files, in path order, with generated metadata

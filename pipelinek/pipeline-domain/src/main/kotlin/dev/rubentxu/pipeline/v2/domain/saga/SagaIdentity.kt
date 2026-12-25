@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.domain.saga
 
+import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import java.util.Locale
 
 /**
@@ -288,10 +289,7 @@ value class SagaPlanFingerprint(val hex: String) {
          */
         fun compute(sagaId: SagaId, plan: SagaActionPlan): SagaPlanFingerprint {
             val canonical = canonicalFormOf(sagaId, plan)
-            val digest = java.security.MessageDigest.getInstance("SHA-256")
-                .digest(canonical.toByteArray(Charsets.UTF_8))
-                .joinToString("") { byte -> "%02x".format(Locale.ROOT, byte) }
-            return SagaPlanFingerprint(digest)
+            return SagaPlanFingerprint(Sha256.ofText(canonical))
         }
 
         /** The separator between the fields of the canonical form. */

@@ -233,12 +233,9 @@ repositories {
 // can be tagged v0.108.0-rcN.
 // The 0.109.0 train opens here (ProductVersion 0.109.0) and its candidates
 // can be tagged v0.109.0-rcN.
-// 2026-12-23: the 0.109.0 series continues past the v0.109.0 tag. A local seal
-// of this series names its commit and its digests, not this version alone, so
-// sealing this tree again under the same name replaces no published artifact:
-// the published v0.109.0 bytes keep their name, and a seal of this tree carries
-// the tool acquisition budget and its renewal from the commit it was built at.
-version = "0.109.0"
+// The 0.110.0 train opens here (ProductVersion 0.110.0) and its candidates
+// can be tagged v0.110.0-rcN.
+version = "0.110.0"
 
 // Single-version provider. The root project.version is the SOLE authority
 // for every subproject's publication version and for the jar manifest Implementation-Version

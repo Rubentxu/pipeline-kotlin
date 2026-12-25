@@ -1871,10 +1871,11 @@ val sdkStagedBytesCheck = tasks.register("sdkStagedBytesCheck") {
             // under the module name. The check compares the bytes, so it has to read
             // both sides under the name each one carries.
             val artifactName = sdkBundleArtifactNames.getValue(module)
-            val builtFileName = "$module-$releaseVersion.jar"
+            val leafName = module.substringAfterLast(':')
+            val builtFileName = "$leafName-$releaseVersion.jar"
             val publishedFileName = "$artifactName-$releaseVersion.jar"
             val staged = staging.resolve("$groupPath/$artifactName/$releaseVersion/$publishedFileName")
-            val fresh = rootProject.projectDir.resolve("$module/build/libs/$builtFileName")
+            val fresh = rootProject.projectDir.resolve("${module.replace(':', '/')}/build/libs/$builtFileName")
             if (!staged.isFile) {
                 missing += "$publishedFileName is not in the staging bundle ($staging)"
             } else if (!fresh.isFile) {

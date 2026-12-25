@@ -83,24 +83,47 @@ def mask_kotlin(source: str) -> str:
     """Return the source with comments and string contents blanked out.
 
     The offsets of the result match the offsets of the input, so a position
-    found in the mask is the same position in the file.
+    found in the mask is the same position in the file. A template
+    expression inside a string is code, not content, so it is left standing:
+    `${System.nanoTime()}` in a name is a clock read like any other, and
+    blanking the whole literal would let it pass unseen.
     """
     chars = list(source)
     i, n = 0, len(source)
+    # Frames: ["code", brace_depth] (None at the top level, an int inside a
+    # template expression) and ["string", triple]. A template expression
+    # pushes a code frame over the string frame it came from.
+    stack: list[list] = [["code", None]]
     while i < n:
-        if source[i:i + 3] == '"""':
-            end = source.find('"""', i + 3)
-            end = n if end < 0 else end + 3
-            blank(chars, i, end)
-            i = end
-        elif source[i] == '"':
-            end = i + 1
-            while end < n and source[end] != '"':
-                end += 2 if source[end] == "\\" else 1
-            end = min(end + 1, n)
-            blank(chars, i, end)
-            i = end
-        elif source[i] == "'":
+        kind, depth = stack[-1]
+        c = source[i]
+        if kind == "string":
+            if depth and source[i:i + 3] == '"""':
+                blank(chars, i, i + 3)
+                i += 3
+                stack.pop()
+            elif c == '"' and not depth:
+                blank(chars, i, i + 1)
+                i += 1
+                stack.pop()
+            elif c == "\\" and not depth:
+                blank(chars, i, min(i + 2, n))
+                i += 2
+            elif source[i:i + 2] == "${":
+                stack.append(["code", 1])
+                i += 2
+            else:
+                blank(chars, i, i + 1)
+                i += 1
+        elif source[i:i + 3] == '"""':
+            blank(chars, i, i + 3)
+            i += 3
+            stack.append(["string", True])
+        elif c == '"':
+            blank(chars, i, i + 1)
+            i += 1
+            stack.append(["string", False])
+        elif c == "'":
             end = i + 1
             while end < n and source[end] != "'":
                 end += 2 if source[end] == "\\" else 1
@@ -113,16 +136,24 @@ def mask_kotlin(source: str) -> str:
             blank(chars, i, end)
             i = end
         elif source[i:i + 2] == "/*":
-            depth, end = 1, i + 2
-            while end < n and depth:
+            comment_depth, end = 1, i + 2
+            while end < n and comment_depth:
                 if source[end:end + 2] == "/*":
-                    depth, end = depth + 1, end + 2
+                    comment_depth, end = comment_depth + 1, end + 2
                 elif source[end:end + 2] == "*/":
-                    depth, end = depth - 1, end + 2
+                    comment_depth, end = comment_depth - 1, end + 2
                 else:
                     end += 1
             blank(chars, i, end)
             i = end
+        elif depth is not None and c == "{":
+            stack[-1][1] = depth + 1
+            i += 1
+        elif depth is not None and c == "}":
+            stack[-1][1] = depth - 1
+            i += 1
+            if depth == 1:
+                stack.pop()
         else:
             i += 1
     return "".join(chars)

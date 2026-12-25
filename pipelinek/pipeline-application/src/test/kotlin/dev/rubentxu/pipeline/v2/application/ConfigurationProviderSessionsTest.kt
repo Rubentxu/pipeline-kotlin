@@ -42,13 +42,20 @@ import java.util.concurrent.atomic.AtomicLong
 class ConfigurationProviderSessionsTest {
 
     private val now = AtomicLong(1_000L)
+    private val clockReads = AtomicLong(0L)
     private val limits = ConfigurationProviderLimits(
         leaseMillis = 1_000L,
         maxPollMillis = 200L,
         resolveDeadlineMillis = 500L,
         maxSessions = 3,
     )
-    private val sessions = ConfigurationProviderSessions(clock = { now.get() }, limits = limits)
+    private val sessions = ConfigurationProviderSessions(
+        clock = {
+            clockReads.incrementAndGet()
+            now.get()
+        },
+        limits = limits,
+    )
     private val executor = Executors.newCachedThreadPool { runnable ->
         Thread(runnable, "provider-sessions-test").apply { isDaemon = true }
     }
@@ -528,8 +535,9 @@ class ConfigurationProviderSessionsTest {
         val polling = CompletableFuture.supplyAsync({ sessions.poll(OWNER, session, 3_600_000L) }, executor)
         awaitWaitingPolls(1)
 
+        val readsBeforeAdvance = clockReads.get()
         now.addAndGet(limits.maxPollMillis - 1)
-        Thread.sleep(150)
+        awaitClockReadSince(readsBeforeAdvance)
         assertFalse(polling.isDone, "one millisecond short of the cap the poll still waits")
 
         now.addAndGet(1)
@@ -658,19 +666,28 @@ class ConfigurationProviderSessionsTest {
     private fun awaitPending(count: Int) = awaitPending(sessions, count)
 
     private fun awaitWaitingPolls(count: Int) {
-        val limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (sessions.waitingPolls() != count) {
-            if (System.nanoTime() > limit) fail<Unit>("expected $count waiting polls, saw ${sessions.waitingPolls()}")
-            Thread.sleep(2)
+        if (!sessions.awaitWaitingPolls(count)) {
+            fail<Unit>("expected $count waiting polls, saw ${sessions.waitingPolls()}")
         }
     }
 
     private fun awaitPending(target: ConfigurationProviderSessions, count: Int) {
-        val limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (target.pendingResolutions() != count) {
-            if (System.nanoTime() > limit) fail<Unit>("expected $count pending resolutions, saw ${target.pendingResolutions()}")
-            Thread.sleep(2)
+        if (!target.awaitPendingResolutions(count)) {
+            fail<Unit>("expected $count pending resolutions, saw ${target.pendingResolutions()}")
         }
+    }
+
+    /**
+     * Waits until the injected clock is read again: the waiting poll has rechecked
+     * the advanced time and is still waiting, which is the fact the cap row asserts.
+     */
+    private fun awaitClockReadSince(reads: Long) {
+        var attempts = 0
+        while (clockReads.get() <= reads && attempts < MAX_CLOCK_READ_SPINS) {
+            Thread.yield()
+            attempts++
+        }
+        assertTrue(clockReads.get() > reads, "the waiting poll never rechecked the clock")
     }
 
     private fun sha256(text: String): String =
@@ -684,5 +701,6 @@ class ConfigurationProviderSessionsTest {
     private companion object {
         const val OWNER = "owner-digest-a"
         const val OTHER = "owner-digest-b"
+        const val MAX_CLOCK_READ_SPINS = 1_000_000
     }
 }

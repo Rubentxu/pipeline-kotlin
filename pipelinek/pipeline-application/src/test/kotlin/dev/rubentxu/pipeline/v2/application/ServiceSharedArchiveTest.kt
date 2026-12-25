@@ -142,7 +142,7 @@ class ServiceSharedArchiveTest {
 
         supervisor.start(request())
 
-        awaitArchive(archive, "the new archive")
+        awaitArchive(supervisor, archive, "the new archive")
         assertEquals(
             "the new archive",
             Files.readString(archive),
@@ -162,7 +162,7 @@ class ServiceSharedArchiveTest {
 
         supervisor.start(request())
 
-        awaitTrainingToEnd(root)
+        awaitTrainingToEnd(supervisor, root)
         assertEquals(
             "the old archive",
             Files.readString(archive),
@@ -194,43 +194,31 @@ class ServiceSharedArchiveTest {
      * Waits until the archive holds [expected], or says that it does not.
      *
      * The archive is published when the CHILD ends, and the child ends after
-     * the receipt that answered the start: the row that asks about the
-     * published archive has to wait for the machine, not assume it.
+     * the receipt that answered the start: the row waits on the supervisor's
+     * trained fact, which is only set after the rename, so the file content
+     * is already the published one when the wait returns.
      */
-    private fun awaitArchive(archive: Path, expected: String) {
-        val deadline = System.nanoTime() + 10_000_000_000L
-        while (System.nanoTime() < deadline) {
-            if (Files.exists(archive) && Files.readString(archive) == expected) return
-            Thread.sleep(10L)
-        }
-        error("the archive was not published: ${Files.readString(archive)}")
+    private fun awaitArchive(supervisor: ServiceRunSupervisor, archive: Path, expected: String) {
+        check(supervisor.awaitArchiveTrained()) { "the archive was not published" }
+        assertEquals(expected, Files.readString(archive))
     }
 
     /**
      * Waits until the supervisor knows that the archive is trained.
      */
     private fun awaitTraining(supervisor: ServiceRunSupervisor) {
-        val deadline = System.nanoTime() + 10_000_000_000L
-        while (System.nanoTime() < deadline) {
-            if (supervisor.archiveIsTrained) return
-            Thread.sleep(10L)
-        }
-        error("the archive was not trained")
+        check(supervisor.awaitArchiveTrained()) { "the archive was not trained" }
     }
 
     /**
      * Waits until the child that was training the archive is over.
      */
-    private fun awaitTrainingToEnd(root: Path) {
-        val deadline = System.nanoTime() + 10_000_000_000L
-        while (System.nanoTime() < deadline) {
-            val leftovers = Files.list(root).use { stream ->
-                stream.filter { it.fileName.toString().endsWith(".tmp") }.count()
-            }
-            if (leftovers == 0L) return
-            Thread.sleep(10L)
+    private fun awaitTrainingToEnd(supervisor: ServiceRunSupervisor, root: Path) {
+        check(supervisor.awaitArchiveTrainingSettled()) { "the child that was training the archive did not end" }
+        val leftovers = Files.list(root).use { stream ->
+            stream.filter { it.fileName.toString().endsWith(".tmp") }.count()
         }
-        error("the child that was training the archive did not end")
+        assertEquals(0L, leftovers, "the child that was training the archive did not end")
     }
 
     /**

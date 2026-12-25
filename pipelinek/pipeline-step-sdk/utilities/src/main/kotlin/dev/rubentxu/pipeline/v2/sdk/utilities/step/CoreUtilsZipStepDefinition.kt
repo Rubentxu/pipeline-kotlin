@@ -5,6 +5,7 @@ import dev.rubentxu.pipeline.v2.domain.FailureKind
 import dev.rubentxu.pipeline.v2.domain.PipelineFailure
 import dev.rubentxu.pipeline.v2.domain.PluginStepException
 import dev.rubentxu.pipeline.v2.domain.StepDescriptor
+import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import dev.rubentxu.pipeline.v2.domain.durable.Effect
 import dev.rubentxu.pipeline.v2.domain.durable.RecoveryPolicy
 import dev.rubentxu.pipeline.v2.domain.durable.ReplayPolicy
@@ -101,7 +102,7 @@ class CoreUtilsZipStepDefinition : StepDefinition<ZipInput, ZipOutput> {
             // whole archive in memory. CounterOutputStream is a thin
             // counting wrapper so we can report the final byte size
             // without a second pass over the file.
-            val digest = MessageDigest.getInstance("SHA-256")
+            val digest = Sha256.newDigest()
             val entryCountRef = intArrayOf(0)
 
             Files.newOutputStream(target).use { rawOut ->
@@ -137,7 +138,7 @@ class CoreUtilsZipStepDefinition : StepDefinition<ZipInput, ZipOutput> {
             ZipOutput(
                 absolutePath = target.toString(),
                 byteSize = byteSize,
-                sha256Hex = digest.digest().joinToString("") { "%02x".format(it) },
+                sha256Hex = Sha256.finish(digest),
                 entryCount = entryCountRef[0],
             )
         }

@@ -5,6 +5,7 @@ import dev.rubentxu.pipeline.v2.domain.FailureKind
 import dev.rubentxu.pipeline.v2.domain.PipelineFailure
 import dev.rubentxu.pipeline.v2.domain.PluginStepException
 import dev.rubentxu.pipeline.v2.domain.StepDescriptor
+import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import dev.rubentxu.pipeline.v2.domain.durable.Effect
 import dev.rubentxu.pipeline.v2.domain.durable.RecoveryPolicy
 import dev.rubentxu.pipeline.v2.domain.durable.ReplayPolicy
@@ -21,7 +22,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.security.NoSuchAlgorithmException
-import java.util.Locale
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
 
@@ -95,7 +95,7 @@ class CoreUtilsSha256StepDefinition : StepDefinition<Sha256Input, Sha256Output> 
         }
 
         val md: MessageDigest = try {
-            MessageDigest.getInstance(algo)
+            if (algo == "SHA-256") Sha256.newDigest() else MessageDigest.getInstance(algo)
         } catch (e: NoSuchAlgorithmException) {
             // Defensive: should be unreachable after the explicit allow-list check.
             throw PluginStepException(
@@ -127,7 +127,7 @@ class CoreUtilsSha256StepDefinition : StepDefinition<Sha256Input, Sha256Output> 
             }
             // The hex is written in ROOT: the digits of a locale that writes
             // them otherwise would be a digest that matches nothing.
-            md.digest().joinToString(separator = "") { String.format(Locale.ROOT, "%02x", it) }
+            Sha256.finish(md)
         } catch (e: java.io.IOException) {
             throw PluginStepException(
                 failure = PipelineFailure(

@@ -401,9 +401,12 @@ class RunCredentialBrokerTest {
         broker.close()
 
         assertTrue(transport.closed.get() >= 1, "the broker releases the transport it was given")
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (brokerThreads().size > before.size && System.nanoTime() < deadline) Thread.sleep(20)
-        assertEquals(before.size, brokerThreads().size, "no thread of the broker outlives it: ${brokerThreads()}")
+        brokerThreads().filter { it !in before }.forEach { it.join(10_000L) }
+        assertEquals(
+            before.size,
+            brokerThreads().size,
+            "no thread of the broker outlives it: ${brokerThreads().map { it.name }}",
+        )
     }
 
     @Test
@@ -459,10 +462,9 @@ class RunCredentialBrokerTest {
         assertEquals(expected, refused.refusal, message)
     }
 
-    private fun brokerThreads(): List<String> =
+    private fun brokerThreads(): List<Thread> =
         Thread.getAllStackTraces().keys
             .filter { it.isAlive && it.name.startsWith("pipelinek-credential-broker") }
-            .map { it.name }
 
     /** A store that holds bytes by name, records what it was asked and can fail or answer another kind. */
     private class StoreDouble(

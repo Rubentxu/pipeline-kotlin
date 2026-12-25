@@ -3,7 +3,7 @@
 #
 # It runs, in one process and on purpose no other:
 #   1. the checks that read only the tree: the comment-provenance guard, the
-#      process-exit guard, the durable-path cost guard, the product-boot-layer
+#      process-exit guard, the unit-test hygiene guard, the durable-path cost guard, the product-boot-layer
 #      guard, the compatibility comparison selection guard, the census of
 #      Kotlin source sets, and the LOC census;
 #   2. the build with its static analysis, its public-API compatibility check,
@@ -983,6 +983,17 @@ if want_stage 1; then
     # the function that holds each exit call, and fails when that function is
     # not the entry point.
     stage1_guards+=("process exits|scripts/check-process-exits.py|exits.out|stage 1: the process-exit guard")
+
+    # --- A unit test sleeps on nothing and reads no real clock -----------------
+    # A unit test that sleeps, starts a process or reads the clock of the
+    # machine measures the machine instead of the tree: it costs seconds on
+    # every run and its verdict depends on how busy the host was. The unit
+    # lane waits on the seams the product signals and reads an injected
+    # clock; the lane that starts real processes is the integration lane,
+    # whose boot rows the product-boot guard declares. The guard reads the
+    # unit sources with comments and strings blanked, so naming an offence
+    # in prose is not one.
+    stage1_guards+=("unit-test hygiene|scripts/check-unit-test-hygiene.py|unit-hygiene.out|stage 1: the unit-test hygiene guard")
 
     # --- The durable path spends no probe and no fixed wait --------------------
     # The durable shell used to establish the child's detachment with an

@@ -20,9 +20,11 @@ dependencies {
     api(libs.kotlin.stdlib)
     // Deliberately NO dependency:pipeline-events. The independence of the output plane from
     // The event plane is the whole point of, so it is enforced by the module graph
-    // rather than by a convention somebody can violate.:pipeline-domain is also absent: an output
-    // byte range is not a domain concept, and depending on it would let event vocabulary leak
-    // back in through a shared type.
+    // rather than by a convention somebody can violate.
+    // :pipeline-domain enters only as `implementation`, for the one hashing
+    // primitive inside OutputDigest.sha256Of: no domain type appears in this
+    // module's published types, so no event vocabulary reaches a consumer.
+    implementation(project(":pipeline-domain"))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
 }

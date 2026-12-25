@@ -1,6 +1,6 @@
 package dev.rubentxu.pipeline.v2.output
 
-import java.security.MessageDigest
+import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 
 /**
  * A deterministic content hash of the committed bytes in `[from, to)`
@@ -48,20 +48,6 @@ value class OutputDigest(val hex: String) {
         val EMPTY: OutputDigest = OutputDigest("0".repeat(64))
 
         /** Compute the SHA-256 digest of [bytes] and return it as an [OutputDigest]. */
-        fun sha256Of(bytes: ByteArray): OutputDigest {
-            val md = MessageDigest.getInstance(DEFAULT_ALGORITHM)
-            val out = md.digest(bytes)
-            return OutputDigest(out.toHex())
-        }
-
-        private fun ByteArray.toHex(): String {
-            val sb = StringBuilder(size * 2)
-            for (b in this) {
-                val v = b.toInt() and 0xFF
-                sb.append(HEX_CHARS[v ushr 4])
-                sb.append(HEX_CHARS[v and 0x0F])
-            }
-            return sb.toString()
-        }
+        fun sha256Of(bytes: ByteArray): OutputDigest = OutputDigest(Sha256.ofBytes(bytes))
     }
 }

@@ -1,7 +1,9 @@
 package dev.rubentxu.pipeline.v2.credentials.api
 
+import dev.rubentxu.pipeline.v2.events.AgentResolved
 import dev.rubentxu.pipeline.v2.events.ArtifactArchiveFailed
 import dev.rubentxu.pipeline.v2.events.CatchErrorTriggered
+import dev.rubentxu.pipeline.v2.events.CompensationFinished
 import dev.rubentxu.pipeline.v2.events.CompilationFinished
 import dev.rubentxu.pipeline.v2.events.DirectiveDenied
 import dev.rubentxu.pipeline.v2.events.DomainEvent
@@ -44,12 +46,16 @@ import kotlin.reflect.KClass
  * A field carries free text when it can hold a sentence that a human or a
  * process wrote: the content of an echo, the message of a failure, the reason
  * a stage was skipped, the URL of a remote, the payload a plugin contributed
- * in its own serialization. The record of a run has exactly five such field
- * names — `content`, `message`, `reason`, `url` and `payload` — plus the
- * diagnostics of a compilation and of a run, whose entries carry a `message`.
- * Every event kind that has one of them is listed below, and the list IS the
- * rule applied: a kind missing from it is a kind whose secret walks into the
- * console and into the record of the run.
+ * in its own serialization, the detail a compensation provider reported, the
+ * URI an agent was resolved from. The record of a run has exactly seven such
+ * field names — `content`, `message`, `reason`, `url`, `payload`, `detail`
+ * and `remoteUri` — plus the diagnostics of a compilation and of a run, whose
+ * entries carry a `message`. Every event kind that has one of them is listed
+ * below, and the list IS the rule applied: a kind missing from it is a kind
+ * whose secret walks into the console and into the record of the run. The
+ * census derives its candidates by field TYPE rather than by these names, so
+ * a free-text field under any other name is caught there and must be entered
+ * here or declared a non-surface with its reason.
  *
  * ## Why the list is over the taxonomy and not over today's emitters
  *
@@ -117,7 +123,8 @@ class RedactingEventSink(
         val withMessages = scrubMessages(withPayloads, patterns)
         val withReasons = scrubReasons(withMessages, patterns)
         val withUrls = scrubUrls(withReasons, patterns)
-        return scrubDiagnostics(withUrls, patterns)
+        val withDetails = scrubDetails(withUrls, patterns)
+        return scrubDiagnostics(withDetails, patterns)
     }
 
     /** The `content` surface: what a step printed. */
@@ -168,8 +175,10 @@ class RedactingEventSink(
         }
 
     /** The `url` surface: where a remote was, which can carry a credential of its own. */
+    @Suppress("DEPRECATION") // AgentResolved has no producer but is part of the sealed hierarchy.
     private fun scrubUrls(event: DomainEvent, patterns: List<Regex>): DomainEvent =
         when (event) {
+            is AgentResolved -> event.copy(remoteUri = event.remoteUri?.let { scrub(it, patterns) })
             is GitCheckoutStarted -> event.copy(url = scrub(event.url, patterns))
             is GitCheckoutCompleted -> event.copy(url = scrub(event.url, patterns))
             is GitCheckoutFailed -> event.copy(url = scrub(event.url, patterns))
@@ -178,6 +187,13 @@ class RedactingEventSink(
             is HttpResponseReceived -> event.copy(url = scrub(event.url, patterns))
             is HttpStatusRejected -> event.copy(url = scrub(event.url, patterns))
             is HttpRequestFailed -> event.copy(url = scrub(event.url, patterns))
+            else -> event
+        }
+
+    /** The `detail` surface: the provider's message for a failed compensation. */
+    private fun scrubDetails(event: DomainEvent, patterns: List<Regex>): DomainEvent =
+        when (event) {
+            is CompensationFinished -> event.copy(detail = event.detail?.let { scrub(it, patterns) })
             else -> event
         }
 
@@ -252,9 +268,12 @@ class RedactingEventSink(
          * entered here fails the build instead of walking its secret into the
          * record.
          */
+        @Suppress("DEPRECATION") // AgentResolved has no producer but is part of the sealed hierarchy.
         internal val SCRUBBED_KINDS: Set<KClass<out DomainEvent>> = setOf(
+            AgentResolved::class,
             ArtifactArchiveFailed::class,
             CatchErrorTriggered::class,
+            CompensationFinished::class,
             CompilationFinished::class,
             DirectiveDenied::class,
             EchoOutputCaptured::class,

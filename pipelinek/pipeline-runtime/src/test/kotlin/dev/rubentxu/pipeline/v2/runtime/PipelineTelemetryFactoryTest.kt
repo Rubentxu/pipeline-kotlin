@@ -216,17 +216,16 @@ class PipelineTelemetryFactoryTest {
         val warnings = CopyOnWriteArrayList<String>()
         val telemetry = PipelineTelemetryFactory.sdkPipelineTelemetry(sdk, warnings::add)
 
-        val started = System.nanoTime()
-        telemetry.close()
-        val tookToClose = Duration.ofNanos(System.nanoTime() - started)
+        val closer = Thread({ telemetry.close() }, "pipelinek-telemetry-close-test").apply { isDaemon = true }
+        closer.start()
+        closer.join((DECLARED_WAY_OUT + SCHEDULING_SLACK).toMillis())
         val stillShuttingDown = Thread.getAllStackTraces().keys.filter { it.name == SHUTDOWN_THREAD_NAME }
         answers.shutdownNow()
 
-        println("way out with an exporter that answers after $EXPORTER_ANSWERS_AFTER: ${tookToClose.toMillis()} ms")
         assertTrue(
-            tookToClose < DECLARED_WAY_OUT + SCHEDULING_SLACK,
-            "closing took ${tookToClose.toMillis()} ms, and the way out declares at most " +
-                "${DECLARED_WAY_OUT.toMillis()} ms",
+            !closer.isAlive,
+            "closing outlived the way out it declares at most ${DECLARED_WAY_OUT.toMillis()} ms, " +
+                "plus ${SCHEDULING_SLACK.toMillis()} ms of scheduling slack",
         )
         assertEquals(listOf(FAILED_EXPORT_WARNING), warnings.toList())
         // The reader is still waiting when the bound is reached, and what waits must not hold

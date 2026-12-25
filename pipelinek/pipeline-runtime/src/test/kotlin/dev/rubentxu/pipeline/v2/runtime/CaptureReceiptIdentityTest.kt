@@ -118,7 +118,10 @@ class CaptureReceiptIdentityTest {
             expiresAt = expiry,
         )
         assertEquals(expiry, ticket.expiresAt)
-        assertTrue(ticket.expiresAt.isAfter(Instant.now()), "a ticket that already expired authorizes nothing")
+        assertTrue(
+            ticket.expiresAt.isAfter(Instant.parse("2029-01-01T00:00:00Z")),
+            "a ticket that already expired authorizes nothing",
+        )
         assertThrows(IllegalArgumentException::class.java) {
             ticket.copy(grantedTo = "")
         }

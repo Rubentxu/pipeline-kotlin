@@ -542,6 +542,27 @@ internal data class ServiceCollaborators(
  * asked for the run, and loses it when the child is over, whatever way the run
  * ended. A run that never started leaves no broker behind.
  */
+
+/** Slice of a state wait, and how many slices it may take before declaring itself unmet. */
+private const val STATE_SLICE_MILLIS: Long = 25L
+private const val MAX_STATE_SLICES: Int = 400
+
+/**
+ * Waits in slices on [monitor] for [reached], judging it under the monitor, up to
+ * the slice bound. False when the bound runs out first, so a wait on a state that
+ * never arrives fails instead of hanging.
+ */
+private fun awaitMonitorState(monitor: Any, reached: () -> Boolean): Boolean {
+    synchronized(monitor) {
+        var waits = 0
+        while (!reached() && waits < MAX_STATE_SLICES) {
+            (monitor as Object).wait(STATE_SLICE_MILLIS)
+            waits++
+        }
+        return reached()
+    }
+}
+
 internal class ServiceRunSupervisor(
     private val admission: ServiceStartAdmission,
     private val runPolicy: ServiceRunPolicy,
@@ -659,39 +680,21 @@ internal class ServiceRunSupervisor(
      * of slices runs out first, so a wait on a state that never arrives fails
      * instead of hanging.
      */
-    internal fun awaitNoSupervisedRunInFlight(): Boolean {
-        var waits = 0
-        while (liveRuns.get() > 0 && waits < MAX_STATE_SLICES) {
-            synchronized(stateMonitor) { (stateMonitor as Object).wait(STATE_SLICE_MILLIS) }
-            waits++
-        }
-        return liveRuns.get() == 0
-    }
+    internal fun awaitNoSupervisedRunInFlight(): Boolean =
+        awaitMonitorState(stateMonitor) { liveRuns.get() == 0 }
 
     /**
      * Waits until the archive is trained. The flag is set after the archive is
      * published, so the file already holds what the training child wrote.
      * False when the bound of slices runs out first.
      */
-    internal fun awaitArchiveTrained(): Boolean = awaitArchiveState { archiveTrained }
+    internal fun awaitArchiveTrained(): Boolean = awaitMonitorState(archiveLock) { archiveTrained }
 
     /**
      * Waits until the training episode is over: the archive published, or the
      * child gone and its file removed. False when the bound of slices runs out.
      */
-    internal fun awaitArchiveTrainingSettled(): Boolean = awaitArchiveState { !archiveTraining }
-
-    /** Waits in slices for [reached], judging it under [archiveLock], up to the slice bound. */
-    private fun awaitArchiveState(reached: () -> Boolean): Boolean {
-        synchronized(archiveLock) {
-            var waits = 0
-            while (!reached() && waits < MAX_STATE_SLICES) {
-                (archiveLock as Object).wait(STATE_SLICE_MILLIS)
-                waits++
-            }
-            return reached()
-        }
-    }
+    internal fun awaitArchiveTrainingSettled(): Boolean = awaitMonitorState(archiveLock) { !archiveTraining }
 
     /**
      * Starts the run [request] asks for.
@@ -2021,10 +2024,6 @@ internal class ServiceRunSupervisor(
     internal companion object {
         /** How long a stop waits for each child to be ended. */
         const val SHUTDOWN_WAIT_MILLIS: Long = 2_000L
-
-        /** Slice of a state wait, and how many slices it may take before declaring itself unmet. */
-        const val STATE_SLICE_MILLIS: Long = 25L
-        const val MAX_STATE_SLICES: Int = 400
 
         /**
          * How long a cancellation waits for the child to be gone.

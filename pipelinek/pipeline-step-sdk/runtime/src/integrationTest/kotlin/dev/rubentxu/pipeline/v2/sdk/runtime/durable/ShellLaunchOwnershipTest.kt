@@ -375,22 +375,26 @@ class ShellLaunchOwnershipTest {
         wrapperPid: Long,
         controlAlive: Boolean,
     ) {
-        val sameGroup = observed["same-group"]
-        val otherGroup = observed["other-group"]
-        val newSession = observed["new-session"]
-        val control = observed["control"]
-        assertTrue(sameGroup != null, "the same-group process was never observed, so its fate cannot be read")
-        assertTrue(otherGroup != null, "the other-group process was never observed, so its fate cannot be read")
-        assertTrue(newSession != null, "the new-session process was never observed, so its fate cannot be read")
-        assertTrue(control != null, "the control process was never observed, so its survival cannot be read")
+        val sameGroup = checkNotNull(observed["same-group"]) {
+            "the same-group process was never observed, so its fate cannot be read"
+        }
+        val otherGroup = checkNotNull(observed["other-group"]) {
+            "the other-group process was never observed, so its fate cannot be read"
+        }
+        val newSession = checkNotNull(observed["new-session"]) {
+            "the new-session process was never observed, so its fate cannot be read"
+        }
+        val control = checkNotNull(observed["control"]) {
+            "the control process was never observed, so its survival cannot be read"
+        }
         assertEquals(
             wrapperPid,
-            sameGroup!!.processGroupId,
+            sameGroup.processGroupId,
             "the same-group child is not in the leader's initial group, so the row does not isolate the group change",
         )
         assertEquals(
             wrapperPid,
-            otherGroup!!.sessionId,
+            otherGroup.sessionId,
             "the other-group child left the session, so the row does not isolate a group change inside it",
         )
         assertTrue(
@@ -398,7 +402,7 @@ class ShellLaunchOwnershipTest {
             "the other-group child is still in the leader's group, so a group signal would reach it and the row proves nothing",
         )
         assertEquals(
-            newSession!!.pid,
+            newSession.pid,
             newSession.sessionId,
             "the setsid child does not lead a session of its own, so its session identity cannot be read",
         )
@@ -411,7 +415,7 @@ class ShellLaunchOwnershipTest {
             "the control process was already dead when the preparation failed, so its survival proves nothing",
         )
         assertTrue(
-            control!!.sessionId != wrapperPid && control.processGroupId != wrapperPid,
+            control.sessionId != wrapperPid && control.processGroupId != wrapperPid,
             "the control process shares the wrapper's session or group, so its survival proves nothing",
         )
     }

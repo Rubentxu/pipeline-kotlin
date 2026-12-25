@@ -56,7 +56,7 @@ class PublishedContractLedgerFileTest {
         val repository = repositoryRoot()
         val listing = runGit(repository, "tag", "-l", "v*")
         assumeTrue(listing != null && listing.exitCode == 0, "git is not available to read the release tags")
-        val tags = listing!!.output.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val tags = checkNotNull(listing).output.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         assumeTrue(tags.isNotEmpty(), "the release tags are not available in this clone")
 
         val trees = HashMap<String, List<String>>()

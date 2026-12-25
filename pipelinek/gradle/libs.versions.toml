@@ -26,9 +26,12 @@ dokka = "2.2.0"
 
 # BouncyCastle (credentials-local module only)
 # NOTE: bcprov-jdk18on is the correct artifact (NOT bcprov-jdk21on which does not exist)
-# 1.86: clears GHSA-wg6q-6289-32hp (bcpkix CompositeVerifier, fixed 1.84) and the three
-# bcprov advisories osv-scanner flagged against 1.80.2; 1.86 is the hardening release.
-bouncycastle = "1.86"
+# The two pins below are one decision, taken together with the sibling
+# repository's catalog: both builds resolve the same pair, so a credential
+# artifact sealed by one can be read by the other. The provider artifact
+# carries its own patch level and is pinned separately from the rest.
+bouncycastle = "1.85"
+bouncycastleProvider = "1.85.2"
 snakeyaml = "2.3"
 # binary-compatibility-validator captures the JVM ABI of public Kotlin types.
 # The modules whose ABI is frozen are listed in the root build script, and each
@@ -68,7 +71,7 @@ kotlin-scripting-jvm-host = { module = "org.jetbrains.kotlin:kotlin-scripting-jv
 kotlin-scripting-jvm = { module = "org.jetbrains.kotlin:kotlin-scripting-jvm", version.ref = "kotlin" }
 kotlin-compiler-embeddable = { module = "org.jetbrains.kotlin:kotlin-compiler-embeddable", version.ref = "kotlin" }
 # BouncyCastle (credentials-local module only)
-bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
+bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastleProvider" }
 bouncycastle-bcpkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncycastle" }
 bouncycastle-bcutil = { module = "org.bouncycastle:bcutil-jdk18on", version.ref = "bouncycastle" }
 

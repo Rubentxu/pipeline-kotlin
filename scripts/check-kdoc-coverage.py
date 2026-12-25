@@ -30,6 +30,12 @@ Rules applied, in order:
   * Nested declarations count as their own type, named the way the ABI names
     them: `Outer$Inner`, and `Outer$Companion` for a companion object.
 
+The step SDK publishes one frozen contract, the one its `api` module carries.
+Its implementation modules publish none: they hold no frozen dump and no entry
+in the published-contract list of the build, so no floor here binds them. They
+are named below as a declared gap, and the guard derives the actual set from
+the tree and fails when it drifts from the declaration in either direction.
+
 Exit 0 when the coverage is at or above the floor, 1 otherwise.
 
 Usage: check-kdoc-coverage.py [--repo ROOT] [--min PERCENT] [--json]
@@ -299,6 +305,82 @@ def is_compiler_generated(binary: str, index: dict[str, bool]) -> bool:
     return False
 
 
+# The step SDK implementation modules that publish no frozen contract. The
+# contract a step author compiles against is the `api` module above; these
+# modules are the official implementations behind it, and they hold no frozen
+# dump and no entry in the published-contract list of the build, so freezing
+# one here would invent a second publication the build never declared. They
+# are named so the hole is a declaration and not a silence: the guard derives
+# the actual set from the tree and fails when it drifts from this list.
+STEP_SDK_ROOT = "pipelinek/pipeline-step-sdk"
+
+DECLARED_UNPUBLISHED = (
+    "pipeline-step-sdk:files",
+    "pipeline-step-sdk:http",
+    "pipeline-step-sdk:junit",
+    "pipeline-step-sdk:runtime",
+    "pipeline-step-sdk:scm-git",
+    "pipeline-step-sdk:utilities",
+)
+
+
+def unpublished_step_sdk_modules(root: str) -> list[str]:
+    """The step-sdk modules with Kotlin sources and no frozen contract.
+
+    Derived from the tree, not declared: every module directory below the
+    step SDK that carries sources and whose source root no entry of
+    CONTRACTS names. A module joins the gap by landing in the tree, and the
+    declaration has to be written for it; a module that gains a frozen
+    contract leaves the gap the same way.
+    """
+    covered = {source_root for _name, _api, source_root in CONTRACTS}
+    base = os.path.join(root, STEP_SDK_ROOT)
+    found = []
+    if not os.path.isdir(base):
+        return found
+    for entry in sorted(os.listdir(base)):
+        source_root = f"{STEP_SDK_ROOT}/{entry}/src/main/kotlin"
+        if source_root in covered:
+            continue
+        if kotlin_files(root, source_root):
+            found.append(f"pipeline-step-sdk:{entry}")
+    return found
+
+
+def gap_drift(declared, actual) -> list[str]:
+    """Why the declared gap and the actual gap disagree, or nothing."""
+    problems = []
+    for name in sorted(set(actual) - set(declared)):
+        problems.append(
+            f"{name}: module with sources and no frozen contract, absent from the declared gap"
+        )
+    for name in sorted(set(declared) - set(actual)):
+        problems.append(
+            f"{name}: declared in the gap but the tree holds no such uncovered module"
+        )
+    return problems
+
+
+def self_check() -> list[str]:
+    """A documented and an undocumented type, and both directions of drift."""
+    problems = []
+    lines = [
+        "/** Documented. */\n",
+        "public class Documented\n",
+        "public class Undocumented\n",
+    ]
+    found = {binary: documented for binary, _kind, documented in declarations(lines)}
+    if found.get("Documented") is not True:
+        problems.append("la sonda no vio un tipo documentado como documentado")
+    if found.get("Undocumented") is not False:
+        problems.append("la sonda no vio un tipo sin documentar como sin documentar")
+    if gap_drift(("a", "b"), ["a", "b"]):
+        problems.append("la sonda vio deriva donde no la hay")
+    if not gap_drift(("a",), ["a", "b"]) or not gap_drift(("a", "b"), ["a"]):
+        problems.append("la sonda no vio una deriva del hueco declarado")
+    return problems
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -309,6 +391,8 @@ def main() -> int:
     args = parser.parse_args()
 
     root = args.repo
+    gap_actual = unpublished_step_sdk_modules(root)
+    gap_problems = [*self_check(), *gap_drift(DECLARED_UNPUBLISHED, gap_actual)]
     contracts = []
     total_types = total_documented = 0
 
@@ -356,7 +440,7 @@ def main() -> int:
         )
 
     coverage = 100.0 * total_documented / total_types if total_types else 0.0
-    failures = []
+    failures = list(gap_problems)
     if coverage + 1e-9 < args.min:
         failures.append(
             f"KDoc coverage {coverage:.1f}% is below the floor {args.min:g}%"
@@ -379,6 +463,7 @@ def main() -> int:
         "coverage_percent": round(coverage, 1),
         "floor_percent": args.min,
         "contracts": contracts,
+        "unpublished_gap": gap_actual,
         "failures": failures,
     }
 
@@ -398,6 +483,10 @@ def main() -> int:
         print(
             f"  {'TOTAL':26s} measured={total_types:5d} documented={total_documented:5d} "
             f"({coverage:5.1f}%)"
+        )
+        print(
+            "  UNPUBLISHED (declared gap, no frozen contract): "
+            + (", ".join(gap_actual) if gap_actual else "none")
         )
         if failures:
             print("RESULT: FAIL")

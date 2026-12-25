@@ -37,6 +37,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.UUID
 
 /**
  * The laws of a stash that leaves its run and enters another one.
@@ -462,7 +463,7 @@ class StashGenerationImportLawTest {
     }
 
     private fun importOf(name: String, vararg files: Pair<String, String>): Path {
-        val directory = tempDir.resolve("import-$name-${System.nanoTime()}")
+        val directory = tempDir.resolve("import-$name-${UUID.randomUUID()}")
         StashImportManifest.write(
             directory,
             name,

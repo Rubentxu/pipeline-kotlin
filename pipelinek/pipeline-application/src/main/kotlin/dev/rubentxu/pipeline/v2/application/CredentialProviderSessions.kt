@@ -306,6 +306,31 @@ internal class CredentialProviderSessions(
     /** How many polls are inside their wait right now. */
     internal fun waitingPolls(): Int = lock.withLock { polling }
 
+    /**
+     * Waits until at least [count] asks wait for an answer, on the condition the asks
+     * signal when they register. False when the bound of slices runs out first, so a
+     * wait on a state that never arrives fails instead of hanging.
+     */
+    internal fun awaitPendingAsks(count: Int): Boolean = awaitCount { pendingById.size >= count }
+
+    /**
+     * Waits until at least [count] polls are inside their wait. False when the bound
+     * of slices runs out first.
+     */
+    internal fun awaitWaitingPolls(count: Int): Boolean = awaitCount { polling >= count }
+
+    /** Waits in slices for [reached], judging it under the lock, up to the slice bound. */
+    private fun awaitCount(reached: () -> Boolean): Boolean {
+        lock.withLock {
+            var waits = 0
+            while (!reached() && waits < MAX_AWAIT_SLICES) {
+                if (!awaitChange()) break
+                waits++
+            }
+            return reached()
+        }
+    }
+
     /** The requests queued on [sessionId] that no poll has handed out yet. */
     internal fun queuedRequestIds(sessionId: String): List<String> = lock.withLock {
         sessionsById[sessionId]?.queued?.map { it.id }.orEmpty()
@@ -400,5 +425,8 @@ internal class CredentialProviderSessions(
         const val MAX_VALUE_BYTES = ServiceProtocol.MAX_CREDENTIAL_VALUE_BYTES
 
         private const val SLICE_MILLIS = 25L
+
+        /** Slices an awaited state may take before the wait declares itself unmet. */
+        private const val MAX_AWAIT_SLICES = 400
     }
 }

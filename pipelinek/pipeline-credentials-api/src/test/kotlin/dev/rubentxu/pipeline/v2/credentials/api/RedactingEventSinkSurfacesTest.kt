@@ -2,8 +2,10 @@ package dev.rubentxu.pipeline.v2.credentials.api
 
 import dev.rubentxu.pipeline.v2.domain.CatchErrorBuildResult
 import dev.rubentxu.pipeline.v2.domain.FailureKind
+import dev.rubentxu.pipeline.v2.events.AgentResolved
 import dev.rubentxu.pipeline.v2.events.ArtifactArchiveFailed
 import dev.rubentxu.pipeline.v2.events.CatchErrorTriggered
+import dev.rubentxu.pipeline.v2.events.CompensationFinished
 import dev.rubentxu.pipeline.v2.events.CompilationFinished
 import dev.rubentxu.pipeline.v2.events.DirectiveDenied
 import dev.rubentxu.pipeline.v2.events.DomainEvent
@@ -41,7 +43,9 @@ import dev.rubentxu.pipeline.v2.scripting.ScriptOrigin
 import dev.rubentxu.pipeline.v2.scripting.ScriptingDiagnostic
 import java.time.Instant
 import kotlin.reflect.KClass
+import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.StructureKind
 import kotlinx.serialization.serializer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -74,6 +78,7 @@ import org.junit.jupiter.api.Test
  * The typed value a step returns to the pipeline is not a surface of this
  * record: it is exact on purpose, and it reaches the pipeline in memory. This
  * census is about what the run KEEPS, not about what the pipeline RECEIVES.
+
  */
 class RedactingEventSinkSurfacesTest {
 
@@ -106,11 +111,14 @@ class RedactingEventSinkSurfacesTest {
     /**
      * The census is held against the domain, not against itself.
      *
-     * The kinds with free text are read from the sealed hierarchy's own
-     * descriptors — the field names the sink scrubs — so a kind the domain
-     * gains tomorrow is compared here by construction: unentered in the
-     * sink, or entered without a census row, either way the build goes red
-     * instead of the secret walking into the record.
+     * The kinds with free text are derived from the sealed hierarchy's own
+     * descriptors by TYPE: a plain-`String` field (directly, or as a list
+     * element) is a candidate surface unless its name is declared a
+     * non-surface above, and a diagnostics list whose entries carry a plain
+     * `message` is one too. A kind the domain gains tomorrow is therefore
+     * compared here by construction, whatever its new field is named:
+     * unentered in the sink, entered without a census row, or declared a
+     * non-surface without the field existing, any of the three goes red.
      */
     @Test
     @DisplayName("every domain kind with free text is entered in the sink and exercised by the census")
@@ -119,6 +127,9 @@ class RedactingEventSinkSurfacesTest {
             .filter { kind -> freeTextFieldsOf(kind).isNotEmpty() }
             .toSet()
         val censusKinds = surfaces.map { it.first }.toSet()
+        val observed = DomainEvent::class.sealedSubclasses
+            .flatMap { stringFieldNamesOf(it) }
+            .toSet()
 
         assertEquals(
             domainFreeText,
@@ -130,27 +141,86 @@ class RedactingEventSinkSurfacesTest {
             censusKinds,
             "kinds del dominio con texto libre sin fila en el censo (o con fila sin texto libre)",
         )
+        assertTrue(
+            observed.containsAll(NON_SURFACE_FIELDS),
+            "no-superficies declaradas sin campo en el dominio: ${NON_SURFACE_FIELDS - observed}",
+        )
     }
 
     private fun freeTextFieldsOf(kind: KClass<out DomainEvent>): Set<String> {
         val descriptor = serializer(kind.java).descriptor
-        val fields = (0 until descriptor.elementsCount).map { descriptor.getElementName(it) }
-        val direct = fields.filter { it in FREE_TEXT_FIELDS }.toSet()
-        return if (diagnosticsCarryMessage(descriptor)) direct + DIAGNOSTICS_FIELD else direct
+        return (0 until descriptor.elementsCount)
+            .filter { index ->
+                val name = descriptor.getElementName(index)
+                val element = descriptor.getElementDescriptor(index)
+                (name == DIAGNOSTICS_FIELD && diagnosticsCarryMessage(element)) ||
+                    (name !in NON_SURFACE_FIELDS && isStringShaped(element))
+            }
+            .map { descriptor.getElementName(it) }
+            .toSet()
     }
 
-    private fun diagnosticsCarryMessage(descriptor: SerialDescriptor): Boolean {
-        val index = (0 until descriptor.elementsCount)
-            .firstOrNull { descriptor.getElementName(it) == DIAGNOSTICS_FIELD }
-            ?: return false
-        val entry = descriptor.getElementDescriptor(index).getElementDescriptor(0)
-        return (0 until entry.elementsCount).any { entry.getElementName(it) == "message" }
+    private fun stringFieldNamesOf(kind: KClass<out DomainEvent>): Set<String> {
+        val descriptor = serializer(kind.java).descriptor
+        return (0 until descriptor.elementsCount)
+            .filter { isStringShaped(descriptor.getElementDescriptor(it)) }
+            .map { descriptor.getElementName(it) }
+            .toSet()
+    }
+
+    /** A field whose type is `String` (however nullable), or a list of those. */
+    private fun isStringShaped(element: SerialDescriptor): Boolean =
+        isPlainString(element) ||
+            (element.kind == StructureKind.LIST && element.elementsCount > 0 &&
+                isPlainString(element.getElementDescriptor(0)))
+
+    /**
+     * Whether a descriptor is a plain string: enums, instants and paths also
+     * serialize as primitive strings, so the serial name tells them apart.
+     */
+    private fun isPlainString(element: SerialDescriptor): Boolean =
+        element.kind == PrimitiveKind.STRING &&
+            (element.serialName == STRING_SERIAL_NAME ||
+                element.serialName == NULLABLE_STRING_SERIAL_NAME ||
+                element.serialName.endsWith(NULLABLE_STRING_WIRE_SUFFIX))
+
+    private fun diagnosticsCarryMessage(element: SerialDescriptor): Boolean {
+        if (element.kind != StructureKind.LIST || element.elementsCount == 0) return false
+        val entry = element.getElementDescriptor(0)
+        return (0 until entry.elementsCount).any { index ->
+            entry.getElementName(index) == "message" && isPlainString(entry.getElementDescriptor(index))
+        }
     }
 
     private companion object {
         const val SECRET = "fixture-secret-value"
-        val FREE_TEXT_FIELDS: Set<String> = setOf("content", "message", "reason", "url", "payload")
+        const val STRING_SERIAL_NAME = "kotlin.String"
+        const val NULLABLE_STRING_SERIAL_NAME = "kotlin.String?"
+        const val NULLABLE_STRING_WIRE_SUFFIX = "OptionalString?"
         const val DIAGNOSTICS_FIELD = "diagnostics"
+
+        /**
+         * The plain-`String` field names declared not to be surfaces, with the
+         * reason for each group in the class KDoc. Every other plain-`String`
+         * field of every kind is a presumed surface, so a name absent from
+         * this set cannot enter the taxonomy unscrubbed.
+         */
+        val NON_SURFACE_FIELDS: Set<String> = setOf(
+            // identity and correlation, then digests and revisions
+            "eventId", "runId", "ownerId", "opId", "id", "targetId", "sagaId", "actionId", "compensationId",
+            "compensationOpId", "publicationId", "sha", "sha256", "previousSha", "newSha", "planFingerprint",
+            // names the script chooses and other events reference
+            "stageName", "stepName", "stepType", "branch", "branchName", "stageOrStep", "stepKey", "name",
+            "label", "agentLabel", "slot", "resource", "resourceRef", "submitter", "reportName",
+            // closed tokens, then directive and registry vocabulary
+            "outcome", "state", "stageOutcome", "action", "timeoutAction", "operation", "method", "accepted",
+            "phase", "policy", "law", "format", "osName", "directiveKey", "requirement", "registryKind",
+            "emittedBy",
+            // paths and locations, then lists of identifiers
+            "scriptPath", "changelogPath", "path", "previousPath", "restoredTo", "workspaceRoot", "reportDir",
+            "targetPath", "directiveKeys", "patterns", "selectedConditions", "skippedConditions",
+            "compensatedActions", "entryPoints",
+        )
         const val EVENT_ID = "e-1"
         const val RUN_ID = "run-redaction-census"
         val NOW: Instant = Instant.EPOCH

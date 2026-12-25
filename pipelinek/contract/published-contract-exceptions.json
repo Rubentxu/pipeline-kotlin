@@ -3215,6 +3215,49 @@
       ],
       "authorized_removals": [],
       "evidence": "Measured on the tree at commit c5758fc9679677efa489f8d896f4f5f1f7872dd9, which is the commit that MADE this change in this module: git show --stat c5758fc9679677efa489f8d896f4f5f1f7872dd9 -- pipelinek/pipeline-service-client names the file ParameterContractCodec.kt and the test ServiceOptionParametersTest.kt, and no other commit of this change touches this module. ServiceOptionParametersTest in pipelinek/pipeline-service-client/src/test/kotlin/dev/rubentxu/pipeline/v2/service/ServiceOptionParametersTest.kt pins the round trip of a declaration that names a provider, that the wire carries the reference and not the texts, and that two declarations that differ only in the provider do not share the digest; :pipeline-service-client:apiCheck reads the unchanged baseline green, because no published member of the module changed. The commit b53a15e3adaa750a8d4fe0a56c4a71d22d145605 refined the condition of the digest AFTERWARDS and changed no behaviour: the condition it replaced already carried spec.options != null, which git show b53a15e3adaa750a8d4fe0a56c4a71d22d145605 -- pipelinek/pipeline-service-client shows in the lines it removed. The versions this entry names are the ones whose published surface declares the class ServiceCodec, measured with git show <tag>:pipelinek/pipeline-service-client/api/pipeline-service-client.api over the tags v0.96.0 through v0.109.0: the class is declared from v0.96.0 on."
+    },
+    {
+      "module": "pipeline-runtime-api",
+      "sha": "443ca720903ca8f6d9a1cd9f33a954abd1090785",
+      "surface": "dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId and every published member that named it: open and openGenerationStream on the read ports and their store, getId on the result and refusal types, and their constructors",
+      "change": "The class is renamed to RetainedStashGenerationId with the same three fields (runId, name, generation) and the same semantics: the place of one generation in one run retained stash store. Every descriptor that named the old type moves to the new name. Nothing else in the module changes: the ports keep their names and their answers, the store keeps its layout, and the generation number a StashCreated event states is the same number.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "THE NAME WAS THE DEFECT. The old name already named a different identity in the custody that offers a generation across executions: epoch and generation, with no run and no stash name. One class name carried two coordinates, and a reader meeting the name at the boundary could not tell which pair of numbers it held. The new name says retained, which is the scope the values actually have: one run, one store, one numbering that restarts at one in the next execution of the same run.",
+        "NO ALIAS WAS KEPT, DELIBERATELY. A typealias under the old name would have kept compiling for source consumers and kept the ambiguous name importable at exactly the boundary where the confusion lives. The module is EXPERIMENTAL, so the break is taken as a recorded break instead of a shim with two spellings of one identity.",
+        "WHAT DID NOT CHANGE: the wire and the store. The class carries no serializer and is a field of no durable record; the stash store layout names generations from one before and after; the generation number in the capture event is untouched. A consumer compiled against a published artifact fails to link the old class and the old descriptors; a consumer that rebuilds renames one type.",
+        "THE FRONTIER PAIR IS THE OTHER IDENTITY. An outside custody that keeps generations across executions pairs this generation number with the epoch of the execution that captured it and orders by that pair. That pair keeps its own name in its own repository; this entry removes only the collision, and authorizes no change to that other identity."
+      ],
+      "removal_boundary": "the class StashGenerationId and the eighteen members named in authorized_removals are removed by this entry and are not coming back; RetainedStashGenerationId, with the same three fields, is the contract from the next release on. What this entry does NOT authorize: a second spelling of this identity, a change to the generation numbering or to the store layout, or these removals for any version not named here.",
+      "supersedes": null,
+      "applies_to_versions": [
+        "0.103.0",
+        "0.104.0",
+        "0.105.0",
+        "0.108.0",
+        "0.109.0"
+      ],
+      "authorized_removals": [
+        "dev/rubentxu/pipeline/v2/runtime/capture/RetainedStashStore#open(Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;)Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationResult;",
+        "dev/rubentxu/pipeline/v2/runtime/capture/RetainedStashStore#openGenerationStream(Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;)Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationStreamResult;",
+        "dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId",
+        "dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationReadPort#open(Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;)Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationResult;",
+        "dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationRefusal#getId()Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;",
+        "dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationRefusal$Diverged#<init>(Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+        "dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationRefusal$Diverged#getId()Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;",
+        "dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationRefusal$UnknownGeneration#<init>(Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;)V",
+        "dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationRefusal$UnknownGeneration#getId()Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;",
+        "dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationRefusal$Unreadable#<init>(Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;Ljava/lang/String;)V",
+        "dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationRefusal$Unreadable#getId()Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;",
+        "dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationResult$Content#<init>(Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;Ljava/util/List;)V",
+        "dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationResult$Content#getId()Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;",
+        "dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationStreamReadPort#openGenerationStream(Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;)Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationStreamResult;",
+        "dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationStreamResult$Content#<init>(Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;Ljava/util/List;)V",
+        "dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationStreamResult$Content#<init>(Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;Ljava/util/List;Lkotlin/jvm/functions/Function0;)V",
+        "dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationStreamResult$Content#<init>(Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;Ljava/util/List;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V",
+        "dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationStreamResult$Content#getId()Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;"
+      ],
+      "evidence": "Measured at commit 443ca720903ca8f6d9a1cd9f33a954abd1090785, which renamed the class in this module, and rebuilt at feef4331503519dd3b0c59dc89754d3a061352fe, which regenerated the baseline: :pipeline-runtime-api:apiCheck reads the regenerated baseline green, and the baseline diff against the previous one touches only the block of this class and the descriptors that named it. The versions named are the ones whose published baseline declares the class, measured with git show <tag>:pipelinek/pipeline-runtime-api/api/pipeline-runtime-api.api over the stable tags: the class is declared from v0.103.0 on and not before. StashGenerationImportLawTest and RetainedStashAnchorTest pass under the new name; resolving generation+1 in place of the resolved generation turned the import law red and was reverted, so the generation component is the number the capture stated and the one an outside custody receives. The class declares no serializer, so no durable record changes meaning."
     }
   ]
 }

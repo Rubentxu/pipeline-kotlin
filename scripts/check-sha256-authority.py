@@ -85,3 +85,93 @@ LIBRARY_REF = re.compile(
 )
 
 
+def strip_comments_and_raw(text: str) -> str:
+    """Blank comments and raw-string bodies, preserving offsets and lines.
+
+    Ordinary string contents stay: the algorithm name is read from them.
+    Block comments nest in Kotlin, so depth is tracked rather than ended at
+    the first closing marker.
+    """
+    out = list(text)
+    i = 0
+    n = len(text)
+    state = "code"
+    depth = 0
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if state == "code":
+            if ch == "/" and nxt == "/":
+                state = "line_comment"
+                out[i] = out[i + 1] = " "
+                i += 2
+            elif ch == "/" and nxt == "*":
+                state = "block_comment"
+                depth = 1
+                out[i] = out[i + 1] = " "
+                i += 2
+            elif text.startswith('"""', i):
+                state = "raw_string"
+                out[i] = out[i + 1] = out[i + 2] = " "
+                i += 3
+            elif ch == '"':
+                state = "string"
+                i += 1
+            elif ch == "'":
+                state = "char"
+                i += 1
+            else:
+                i += 1
+        elif state == "line_comment":
+            if ch == "\n":
+                state = "code"
+            else:
+                out[i] = " "
+            i += 1
+        elif state == "block_comment":
+            if ch == "/" and nxt == "*":
+                depth += 1
+                out[i] = out[i + 1] = " "
+                i += 2
+            elif ch == "*" and nxt == "/":
+                depth -= 1
+                out[i] = out[i + 1] = " "
+                i += 2
+                if depth == 0:
+                    state = "code"
+            else:
+                if ch != "\n":
+                    out[i] = " "
+                i += 1
+        elif state == "raw_string":
+            if text.startswith('"""', i):
+                out[i] = out[i + 1] = out[i + 2] = " "
+                i += 3
+                state = "code"
+            else:
+                if ch != "\n":
+                    out[i] = " "
+                i += 1
+        elif state == "string":
+            if ch == "\\":
+                i += 2
+            elif ch == '"':
+                state = "code"
+                i += 1
+            else:
+                i += 1
+        elif state == "char":
+            if ch == "\\":
+                i += 2
+            elif ch == "'":
+                state = "code"
+                i += 1
+            else:
+                i += 1
+    return "".join(out)
+
+
+def line_of(text: str, offset: int) -> int:
+    return text.count("\n", 0, offset) + 1
+
+

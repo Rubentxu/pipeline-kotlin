@@ -1,9 +1,8 @@
 package dev.rubentxu.pipeline.v2.runtime.capture
 
+import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import java.io.IOException
 import java.io.InputStream
-import java.security.MessageDigest
-import java.util.HexFormat
 import java.util.Objects
 
 /**
@@ -119,7 +118,7 @@ internal class VerifiedRetainedInputStream(
     private val expectedSize: Long,
     private val expectedSha256: String,
 ) : InputStream() {
-    private val digest = MessageDigest.getInstance("SHA-256")
+    private val digest = Sha256.newDigest()
     private var count = 0L
     private var closed = false
     private var verified = false
@@ -145,7 +144,7 @@ internal class VerifiedRetainedInputStream(
             }
             if (count == expectedSize) {
                 if (source.read() != -1) throw IOException("the retained content exceeded its recorded size")
-                val actual = HexFormat.of().formatHex(digest.digest())
+                val actual = Sha256.finish(digest)
                 if (actual != expectedSha256) throw IOException("the retained content digest differs: $actual")
                 verified = true
                 close()

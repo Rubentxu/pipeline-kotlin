@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.output.store
 
+import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import dev.rubentxu.pipeline.v2.output.OutputCursor
 import dev.rubentxu.pipeline.v2.output.OutputDigest
 import dev.rubentxu.pipeline.v2.output.OutputPage
@@ -204,7 +205,7 @@ internal object SegmentReader {
         val target = ByteArray(size)
         var cursor = from
         var written = 0
-        val digest = java.security.MessageDigest.getInstance(OutputDigest.DEFAULT_ALGORITHM)
+        val digest = Sha256.newDigest()
 
         for (seg in sealed) {
             if (cursor >= to) break
@@ -245,9 +246,7 @@ internal object SegmentReader {
         )
         return OutputReadDigestedResult.Digested(
             page = page,
-            digest = OutputDigest(
-                digest.digest().joinToString("") { "%02x".format(it) },
-            ),
+            digest = OutputDigest(Sha256.finish(digest)),
         )
     }
 

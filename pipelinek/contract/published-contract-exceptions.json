@@ -3258,6 +3258,44 @@
         "dev/rubentxu/pipeline/v2/runtime/capture/StashGenerationStreamResult$Content#getId()Ldev/rubentxu/pipeline/v2/runtime/capture/StashGenerationId;"
       ],
       "evidence": "Measured at commit 443ca720903ca8f6d9a1cd9f33a954abd1090785, which renamed the class in this module, and rebuilt at feef4331503519dd3b0c59dc89754d3a061352fe, which regenerated the baseline: :pipeline-runtime-api:apiCheck reads the regenerated baseline green, and the baseline diff against the previous one touches only the block of this class and the descriptors that named it. The versions named are the ones whose published baseline declares the class, measured with git show <tag>:pipelinek/pipeline-runtime-api/api/pipeline-runtime-api.api over the stable tags: the class is declared from v0.103.0 on and not before. StashGenerationImportLawTest and RetainedStashAnchorTest pass under the new name; resolving generation+1 in place of the resolved generation turned the import law red and was reverted, so the generation component is the number the capture stated and the one an outside custody receives. The class declares no serializer, so no durable record changes meaning."
+    },
+    {
+      "module": "pipeline-scripting-api",
+      "sha": "a3ba4bc4eb5ddf35703b341d9625754bf65420da",
+      "surface": "JUnitPublicationPayload.encode and the three publishJUnitReports declarations (PostStepsScope, and PublishJUnitReportsKt on StageScope and on StepBodyScope) with their $default synthetics: the eight members that gain the trailing failOnFailure parameter",
+      "change": "Each of the eight members gains a trailing parameter failOnFailure: Boolean = false. The published 9-argument JVM descriptors are replaced by 10-argument ones: the member and its $default synthetic change signature together. The parameter declares the native verdict of PKH-973: when true, the step fails AFTER publishing when the captured reports declare failures or errors, or declare no test at all. When false or undeclared the encoded payload keeps its standing bytes: the field travels only when declared, in the runtime codec's position.",
+      "permitting_maturity": "EXPERIMENTAL",
+      "reasoning": [
+        "THE VERDICT IS THE FEATURE (PKH-973). Publishing several JUnit reports had no native verdict: the step published and reported success whatever the reports declared. failOnFailure makes the step fail after publishing, with the published receipts carried in the failure, when the reports declare failures or errors or declare no test at all.",
+        "DECLARED-ONLY, SO THE PAYLOAD DOES NOT MOVE. encode adds the failOnFailure field only when the declaration sets it, at the position the runtime codec reads. A declaration that does not name the parameter encodes byte for byte the standing payload, and no durable record changes meaning.",
+        "THE BREAK IS THE DESCRIPTOR, TAKEN AS A RECORDED BREAK. A trailing defaulted parameter is source-compatible and binary-breaking: a consumer compiled against a published artifact links the 9-argument descriptor and its $default synthetic, and both are gone. The module declares EXPERIMENTAL maturity, so the break is recorded here with its exact removals instead of keeping a second spelling of the declaration.",
+        "NOTHING ELSE MOVES. The baseline diff against v0.109.0 in this module touches only these declarations, gaining the trailing Z; the step key, the codec fields and the runtime step are otherwise unchanged in shape."
+      ],
+      "removal_boundary": "the eight 9-argument descriptors named in authorized_removals are removed by this entry and are not coming back; the 10-argument declarations with failOnFailure defaulting to false are the contract from the next release on. What this entry does NOT authorize: removing or retyping any other published member, a change to the encoded payload when the parameter is undeclared, or these removals for any version not named here.",
+      "supersedes": null,
+      "applies_to_versions": [
+        "0.99.1",
+        "0.100.0",
+        "0.101.0",
+        "0.101.1",
+        "0.102.0",
+        "0.103.0",
+        "0.104.0",
+        "0.105.0",
+        "0.108.0",
+        "0.109.0"
+      ],
+      "authorized_removals": [
+        "dev/rubentxu/pipeline/v2/dsl/JUnitPublicationPayload#encode-PHdklfY(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;J)Ljava/lang/String;",
+        "dev/rubentxu/pipeline/v2/dsl/JUnitPublicationPayload#encode-PHdklfY$default(Ldev/rubentxu/pipeline/v2/dsl/JUnitPublicationPayload;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Ljava/lang/String;",
+        "dev/rubentxu/pipeline/v2/dsl/PostStepsScope#publishJUnitReports(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;J)V",
+        "dev/rubentxu/pipeline/v2/dsl/PostStepsScope#publishJUnitReports$default(Ldev/rubentxu/pipeline/v2/dsl/PostStepsScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)V",
+        "dev/rubentxu/pipeline/v2/dsl/PublishJUnitReportsKt#publishJUnitReports(Ldev/rubentxu/pipeline/v2/dsl/StageScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;J)V",
+        "dev/rubentxu/pipeline/v2/dsl/PublishJUnitReportsKt#publishJUnitReports(Ldev/rubentxu/pipeline/v2/dsl/StepBodyScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;J)V",
+        "dev/rubentxu/pipeline/v2/dsl/PublishJUnitReportsKt#publishJUnitReports$default(Ldev/rubentxu/pipeline/v2/dsl/StageScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)V",
+        "dev/rubentxu/pipeline/v2/dsl/PublishJUnitReportsKt#publishJUnitReports$default(Ldev/rubentxu/pipeline/v2/dsl/StepBodyScope;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)V"
+      ],
+      "evidence": "Measured at commit a3ba4bc4eb5ddf35703b341d9625754bf65420da, which added the parameter in this module (the only later touch of PublishJUnitReports.kt before the candidate is 36c4ed15a, comments only): PublishJUnitReportsDslTest in pipelinek/pipeline-scripting-api/src/test/kotlin/dev/rubentxu/pipeline/v2/dsl/PublishJUnitReportsDslTest.kt pins the DSL declaration, and CorePublishJUnitReportsStepTest in pipelinek/pipeline-runtime/src/test/kotlin/dev/rubentxu/pipeline/v2/runtime/CorePublishJUnitReportsStepTest.kt pins the native verdict; :pipeline-scripting-api:apiCheck reads the regenerated baseline green. The versions named are the ones whose published baseline declares encode-PHdklfY, measured with git show <tag>:pipelinek/pipeline-scripting-api/api/pipeline-scripting-api.api over the stable tags: declared from v0.99.1 on. The published-surface comparison against v0.109.0 names exactly these eight removals (pipeline-scripting-api INCOMPATIBLE, 8 breaks) and no other."
     }
   ]
 }

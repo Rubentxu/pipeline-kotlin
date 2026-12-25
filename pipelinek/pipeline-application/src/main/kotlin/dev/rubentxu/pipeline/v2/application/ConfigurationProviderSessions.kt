@@ -1,9 +1,8 @@
 package dev.rubentxu.pipeline.v2.application
 
+import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import dev.rubentxu.pipeline.v2.runtime.RunConfiguration
 import dev.rubentxu.pipeline.v2.runtime.RunConfigurationOutcome
-import java.security.MessageDigest
-import java.util.HexFormat
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
@@ -541,7 +540,4 @@ internal fun isLegalProviderName(name: String): Boolean = PROVIDER_NAME.matches(
  * all carry it, and equal digests mean equal values.
  */
 internal fun configurationDigest(values: Map<String, String>): String =
-    HexFormat.of().formatHex(
-        MessageDigest.getInstance("SHA-256")
-            .digest(RunConfiguration.canonicalText(values).toByteArray(Charsets.UTF_8)),
-    )
+    Sha256.ofText(RunConfiguration.canonicalText(values))

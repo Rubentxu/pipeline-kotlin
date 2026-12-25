@@ -1,8 +1,8 @@
 package dev.rubentxu.pipeline.v2.application
 
 import dev.rubentxu.pipeline.v2.domain.RunId
+import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import dev.rubentxu.pipeline.v2.service.ServiceProtocol
-import java.security.MessageDigest
 
 /**
  * The authorization of the local service: what a client may ask about.
@@ -602,16 +602,7 @@ internal class ServiceAuthorizations private constructor(
          * SHA-256 over the token's bytes, in hexadecimal. The digest is what
          * the service stores and looks up; the token is never compared.
          */
-        internal fun digestOf(token: String): String {
-            val digest = MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8))
-            val text = StringBuilder(digest.size * 2)
-            for (byte in digest) {
-                val value = byte.toInt() and 0xff
-                text.append(HEX[value ushr 4])
-                text.append(HEX[value and 0x0f])
-            }
-            return text.toString()
-        }
+        internal fun digestOf(token: String): String = Sha256.ofText(token)
 
         /**
          * The scope [text] names, or null when it names none.
@@ -723,8 +714,6 @@ internal class ServiceAuthorizations private constructor(
         /** The characters a label may hold. */
         private val LABEL: Regex = Regex("[A-Za-z0-9._-]+")
 
-        /** The digits and letters a digest is written with. */
-        private const val HEX: String = "0123456789abcdef"
     }
 }
 

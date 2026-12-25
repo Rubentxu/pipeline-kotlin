@@ -5,6 +5,7 @@ import dev.rubentxu.pipeline.v2.domain.ParameterCondition
 import dev.rubentxu.pipeline.v2.domain.ParameterOperand
 import dev.rubentxu.pipeline.v2.domain.ParameterOperator
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
+import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import dev.rubentxu.pipeline.v2.service.ParameterContractCodec
 import dev.rubentxu.pipeline.v2.service.ServiceCodec
 import kotlinx.serialization.SerializationException
@@ -16,10 +17,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.serializer
-import java.nio.file.Files
 import java.nio.file.Path
-import java.security.MessageDigest
-import java.util.HexFormat
 
 /** The text [field] carries, or null when it carries no text. */
 private fun JsonObject.text(field: String): String? =
@@ -176,18 +174,7 @@ internal object ParameterManifest {
      *
      * @throws java.io.IOException when the script cannot be read.
      */
-    fun digestOf(script: Path): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        Files.newInputStream(script).use { input ->
-            val block = ByteArray(BLOCK_BYTES)
-            while (true) {
-                val read = input.read(block)
-                if (read < 0) break
-                digest.update(block, 0, read)
-            }
-        }
-        return HexFormat.of().formatHex(digest.digest())
-    }
+    fun digestOf(script: Path): String = Sha256.ofFile(script)
 
     private fun JsonObject.digest(field: String): String? =
         text(field)?.takeIf { DIGEST.matches(it) }
@@ -198,8 +185,6 @@ internal object ParameterManifest {
     private const val FIELD_CONTRACT_DIGEST: String = "contractSha256"
     private const val FIELD_ENGINE_VERSION: String = "engineVersion"
     const val FIELD_FORM: String = "form"
-    private const val BLOCK_BYTES: Int = 8192
-
     private val FIELDS: Set<String> =
         setOf(FIELD_SCHEMA, FIELD_SCRIPT, FIELD_CONTRACT, FIELD_CONTRACT_DIGEST, FIELD_ENGINE_VERSION)
     private val FIELDS_FORM: Set<String> = FIELDS + FIELD_FORM

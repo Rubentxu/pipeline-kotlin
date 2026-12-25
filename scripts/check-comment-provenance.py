@@ -148,6 +148,16 @@ HOW THE COMMENTS ARE FOUND
   stream is what keeps this check from failing on a shell script that happens to
   be embedded in Kotlin.
 
+COVERED FORMS
+  Kotlin and Kotlin script, Java and proto sources, the pipeline entrypoints
+  at the root, and shell. Java and proto share the C-style comment forms the
+  Kotlin reader already tokenises, so they are read by that reader and by no
+  second one. TypeScript is not covered: this tree carries no TypeScript
+  source under a `src/main` root, and a template literal is not a form the
+  existing reader tokenises, so the suffix would buy false readings and no
+  coverage. When a TypeScript source lands, the reader grows first and the
+  suffix follows in the same change.
+
 Exit status is 0 when nothing is found and 1 with a list when something is.
 """
 
@@ -322,7 +332,16 @@ GENERATED_HEADER = re.compile(
 # and the launcher are source too, and a guard that stops at the edge of the
 # product tree leaves the part of the repository a reviewer reads most unchecked.
 TRACKED = ("pipelinek", "examples", "scripts")
-SUFFIXES = (".kt", ".kts", ".sh")
+
+# The pipeline entrypoints at the root. They are the files a reader opens
+# first, and a guard that starts below them reads the product but not its
+# gate. A name that is not in the tree contributes nothing: the listing is
+# asked for what exists, never for what should.
+ROOT_FILES = ("pipeline.kts", "pipeline.round.kts")
+
+# Java and proto share the C-style comment forms the Kotlin reader already
+# tokenises, strings included, so they join with no second reader.
+SUFFIXES = (".kt", ".kts", ".sh", ".java", ".proto")
 
 
 def kotlin_comment_spans(source: str):
@@ -650,7 +669,7 @@ def scan(rel: str, text: str, spans, index):
 
 def tracked_files(repo: Path):
     listed = subprocess.run(
-        ["git", "ls-files", *TRACKED], cwd=repo, capture_output=True, text=True, check=True
+        ["git", "ls-files", *TRACKED, *ROOT_FILES], cwd=repo, capture_output=True, text=True, check=True
     ).stdout.split()
     return [rel for rel in listed if rel.endswith(SUFFIXES)]
 
@@ -745,8 +764,18 @@ PASTED_COMMIT_SOURCE = (
 # position of the line, so this one is still a sha somebody pasted.
 ORDINARY_FIRST_LINE_SOURCE = "// the commit 500158f7 was pasted here\n"
 
+# A Java source whose Javadoc carries a ticket. Java comments are the same
+# C-style forms the Kotlin reader tokenises, so the guard has to see this one
+# through the same entry the tree scan uses.
+JAVA_FIXTURE_SOURCE = (
+    "/**\n"
+    " * WU-LPR-999 — a ticket in a Java comment.\n"
+    " */\n"
+    "public final class Probe {}\n"
+)
 
-def self_check() -> list:
+
+def self_check(repo: Path) -> list:
     """What the guard finds in the fixture it carries.
 
     The fixture is the defect itself, in miniature: a heredoc whose body holds
@@ -761,6 +790,11 @@ def self_check() -> list:
     both directions: the header of the copy carries no finding, and a commit
     pasted in the second line of the same file does. An exemption that is not
     measured is a hope, and a hope is not a rule.
+
+    A Java fixture measures the C-style forms through the same entry the tree
+    scan uses, and the listing itself is asked whether the Java sources of
+    the tree and the pipeline at its root are inside the reach: a suffix
+    dropped from the declaration has to fail here, not in a later audit.
     """
     spans, complete = shell_scan(SELF_CHECK_SOURCE)
     problems = []
@@ -794,6 +828,17 @@ def self_check() -> list:
                       in scan("ordinary.kts", ORDINARY_FIRST_LINE_SOURCE, ordinary_spans, ordinary_index)}
     if 1 not in ordinary_found:
         problems.append("la sonda no vio el commit pegado en una primera linea que no es cabecera")
+    java_spans, _java_complete = scan_source("Probe.java", JAVA_FIXTURE_SOURCE)
+    java_index = code_identifiers(JAVA_FIXTURE_SOURCE, java_spans)
+    java_found = {line_no for line_no, _why, _snippet
+                  in scan("Probe.java", JAVA_FIXTURE_SOURCE, java_spans, java_index)}
+    if 1 not in java_found:
+        problems.append("la sonda no vio el ticket de un comentario Java")
+    listed = tracked_files(repo)
+    if not any(rel.endswith(".java") for rel in listed):
+        problems.append("el alcance no incluye los fuentes Java del arbol")
+    if "pipeline.kts" not in listed:
+        problems.append("el alcance no incluye el pipeline de la raiz")
     return problems
 
 
@@ -801,7 +846,7 @@ def main() -> int:
     repo = Path(__file__).resolve().parent.parent
 
     # The guard checks its own reach before it checks anybody else's code.
-    problems = self_check()
+    problems = self_check(repo)
     if problems:
         for problem in problems:
             print(f"  {problem}")

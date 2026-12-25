@@ -891,7 +891,8 @@ if want_stage 1; then
     # --- The words a comment uses ---------------------------------------------
     # A comment that names its ticket, its document section, or its commit is
     # the comment that anchors the code to a process, not to its behaviour. The
-    # guard reads Kotlin, `.kts` and `.sh` files, and walks the comment stream
+    # guard reads Kotlin, Java and proto sources, the pipeline entrypoints at
+    # the root, `.kts` and `.sh` files, and walks the comment stream
     # tokenised by hand so a `//` inside a string literal stays a string.
     #
     # It does NOT go with the LOC census, and `--no-budget` does not skip it: a

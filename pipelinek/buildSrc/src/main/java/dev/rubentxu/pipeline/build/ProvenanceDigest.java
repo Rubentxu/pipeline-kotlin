@@ -17,10 +17,10 @@ import java.util.stream.Stream;
  * The single provenance-digest primitive shared by the three plugin SDK build scripts
  * (http, scm-git, utilities).
  *
- * <h2>Why this class exists (B0.2)</h2>
+ * <h2>Why this class exists</h2>
  *
  * The three build scripts each carried their own copy of the same walk + framing +
- * exclusion logic. AUD-01 fixed the absolute-path defect in all three copies by hand,
+ * exclusion logic. The absolute-path defect was fixed in all three copies by hand,
  * but the copies are still three authorities: a future fix applied to one copy can
  * silently miss the other two. This class removes that failure mode — the three scripts
  * now call the same implementation and only declare their own roots and exclusions.
@@ -45,7 +45,7 @@ import java.util.stream.Stream;
  * originally produced by a shell pipeline and this framing keeps the same value for the
  * same tree. Do not "tidy" it.
  *
- * <h2>Path independence (AUD-01)</h2>
+ * <h2>Path independence</h2>
  *
  * Only the root NAME and the RELATIVE path are framed. The absolute checkout path never
  * enters the material, so two checkouts of identical bytes produce the same digest even

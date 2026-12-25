@@ -3,7 +3,7 @@ package dev.rubentxu.pipeline.build;
 import java.util.Objects;
 
 /**
- * PK-RC-PLUGIN-001 — the single source of truth for bundled-plugin compatibility ranges.
+ * The single source of truth for bundled-plugin compatibility ranges.
  *
  * <h2>Why this class exists</h2>
  *

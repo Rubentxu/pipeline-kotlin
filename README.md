@@ -984,12 +984,12 @@ Four more plugins ship in the distribution as working examples of the contract: 
 
 ### Extended ecosystem
 
-These projects are built around PipelineK. Each one declares the SDK it was built against — a project pinned to an older SDK does not load with the current release. This tree declares product version **0.109.0**, and the Studio pin below is **not aligned** with that line: Studio is a preview that still runs against its own pinned SDK, so nothing here claims Studio supports the current release.
+These projects are built around PipelineK. Each one declares the SDK it was built against — a project pinned to an older SDK does not load with the current release. This tree declares product version **0.110.0**, and the Studio pin below is **not aligned** with that line: Studio is a preview that still runs against its own pinned SDK, so nothing here claims Studio supports the current release.
 
 | Project | What it is | Maturity | Declared SDK |
 |---|---|---|---|
 | pipelinek-fabric | Distributed control plane: workers, podman and Kubernetes providers. *Repository not public yet* | Preview | Pinned to 0.62.0 |
-| [pipelinek-studio](https://github.com/Rubentxu/pipelinek-studio) | Web UI, MCP stdio server and VS Code extension over a real PipelineK process | Preview | Pinned to 0.48.0-rc1 (preview; not aligned with 0.109.0) |
+| [pipelinek-studio](https://github.com/Rubentxu/pipelinek-studio) | Web UI, MCP stdio server and VS Code extension over a real PipelineK process | Preview | Pinned to 0.48.0-rc1 (preview; not aligned with 0.110.0) |
 | [pipelinek-policy](https://github.com/Rubentxu/pipelinek-policy) | Policy checks as a plugin (`policy.check`) | Preview | Declares `[0.47.0, 0.49.0)` |
 | [pipelinek-assurance](https://github.com/Rubentxu/pipelinek-assurance) | Assurance checks as a plugin | In development | Declares `[0.48.0, 0.52.0)`; its handler cannot execute live yet |
 | [pipelinek-saga](https://github.com/Rubentxu/pipelinek-saga) | Saga contract for compensations | In development | Declares no range yet |

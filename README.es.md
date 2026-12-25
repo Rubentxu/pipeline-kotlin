@@ -816,12 +816,12 @@ En la distribución viajan además cuatro plugins que son ejemplos de trabajo de
 
 ### Ecosistema extendido
 
-Estos proyectos se construyen alrededor de PipelineK. Cada uno declara el SDK con el que se construyó: un proyecto fijado a un SDK anterior no carga con la release vigente. Este árbol declara la versión de producto **0.109.0**, y el pin de Studio siguiente **no está alineado** con esa línea: Studio es un preview que todavía corre contra su SDK fijado, así que nada de lo aquí escrito afirma que Studio soporte la release vigente.
+Estos proyectos se construyen alrededor de PipelineK. Cada uno declara el SDK con el que se construyó: un proyecto fijado a un SDK anterior no carga con la release vigente. Este árbol declara la versión de producto **0.110.0**, y el pin de Studio siguiente **no está alineado** con esa línea: Studio es un preview que todavía corre contra su SDK fijado, así que nada de lo aquí escrito afirma que Studio soporte la release vigente.
 
 | Proyecto | Qué es | Madurez | SDK declarado |
 |---|---|---|---|
 | pipelinek-fabric | Plano de control distribuido: workers, proveedores de podman y Kubernetes. *El repositorio aún no es público* | Preview | Fijado a 0.62.0 |
-| [pipelinek-studio](https://github.com/Rubentxu/pipelinek-studio) | UI web, servidor MCP por stdio y extensión de VS Code sobre un proceso real de PipelineK | Preview | Fijado a 0.48.0-rc1 (preview; no alineado con 0.109.0) |
+| [pipelinek-studio](https://github.com/Rubentxu/pipelinek-studio) | UI web, servidor MCP por stdio y extensión de VS Code sobre un proceso real de PipelineK | Preview | Fijado a 0.48.0-rc1 (preview; no alineado con 0.110.0) |
 | [pipelinek-policy](https://github.com/Rubentxu/pipelinek-policy) | Comprobaciones de política como plugin (`policy.check`) | Preview | Declara `[0.47.0, 0.49.0)` |
 | [pipelinek-assurance](https://github.com/Rubentxu/pipelinek-assurance) | Comprobaciones de assurance como plugin | En desarrollo | Declara `[0.48.0, 0.52.0)`; su handler todavía no puede ejecutarse en vivo |
 | [pipelinek-saga](https://github.com/Rubentxu/pipelinek-saga) | Contrato de saga para compensaciones | En desarrollo | Todavía no declara rango |

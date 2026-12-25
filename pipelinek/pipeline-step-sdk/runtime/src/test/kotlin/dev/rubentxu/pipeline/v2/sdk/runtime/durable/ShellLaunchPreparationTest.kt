@@ -153,7 +153,7 @@ class ShellLaunchPreparationTest {
         // controller's PATH only because the ambient IS the controller's environment. With
         // a hand-made ambient the two would differ, and the difference would be the PATH
         // and not the declared variable.
-        val real = ProcessBuilder().environment().toMap()
+        val real = System.getenv().toMap()
         val marker = "PKS008_DECLARED_MARKER"
 
         val without = preparation().composeEnvironment(real, SandboxConfig.LOCAL, emptyMap())

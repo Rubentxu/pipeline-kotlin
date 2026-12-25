@@ -350,6 +350,31 @@ internal class ConfigurationProviderSessions(
     /** How many polls are inside their wait right now. */
     internal fun waitingPolls(): Int = lock.withLock { polling }
 
+    /**
+     * Waits until at least [count] resolutions wait for an answer, on the condition
+     * the resolutions signal when they register. False when the bound of slices runs
+     * out first, so a wait on a state that never arrives fails instead of hanging.
+     */
+    internal fun awaitPendingResolutions(count: Int): Boolean = awaitCount { pendingById.size >= count }
+
+    /**
+     * Waits until at least [count] polls are inside their wait. False when the bound
+     * of slices runs out first.
+     */
+    internal fun awaitWaitingPolls(count: Int): Boolean = awaitCount { polling >= count }
+
+    /** Waits in slices for [reached], judging it under the lock, up to the slice bound. */
+    private fun awaitCount(reached: () -> Boolean): Boolean {
+        lock.withLock {
+            var waits = 0
+            while (!reached() && waits < MAX_AWAIT_SLICES) {
+                if (!awaitChange()) break
+                waits++
+            }
+            return reached()
+        }
+    }
+
     // ------------------------------------------------------------------ waiting
 
     private fun await(pending: Pending, provider: String): ProviderResolution {
@@ -492,6 +517,7 @@ internal class ConfigurationProviderSessions(
 
     private companion object {
         const val SLICE_MILLIS = 25L
+        const val MAX_AWAIT_SLICES = 400
         const val MAX_REVISION_LENGTH = 64
         const val NON_SECRET = "non-secret"
         val SECRET_LABELS = setOf("secret", "sensitive", "credential", "password", "token")

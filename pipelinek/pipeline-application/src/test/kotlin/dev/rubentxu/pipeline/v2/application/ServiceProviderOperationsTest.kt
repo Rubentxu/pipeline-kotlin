@@ -345,12 +345,17 @@ class ServiceProviderOperationsTest {
         answeredOf(operations.answer(register("ldap", key("REGION", "integer")), OWNER))["sessionId"]!!
             .jsonPrimitive.content
 
-    /** Polls until the session asks something: the resolution runs on another thread. */
+    /**
+     * Polls until the session asks something: the resolution runs on another thread.
+     * Each poll already waits its slice inside the service, so the bound is a count
+     * of polls and not a reading of the machine's clock.
+     */
     private fun waitForAsk(operations: ServiceOperations, sessionId: String): JsonObject {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (System.nanoTime() < deadline) {
+        var attempts = 0
+        while (attempts < MAX_POLL_ATTEMPTS) {
             val result = answeredOf(operations.answer(ServiceRequest.ProviderPoll(SCHEMA, sessionId, 50L), OWNER))
             if (result["state"]!!.jsonPrimitive.content == ServiceOperations.POLL_ASKED) return result
+            attempts++
         }
         throw AssertionError("the session was never asked anything")
     }
@@ -407,5 +412,6 @@ class ServiceProviderOperationsTest {
     private companion object {
         const val SCHEMA: String = ServiceProtocol.SCHEMA
         const val OWNER: String = "digest-of-the-controller"
+        const val MAX_POLL_ATTEMPTS: Int = 200
     }
 }

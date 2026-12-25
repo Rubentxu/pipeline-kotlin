@@ -1,12 +1,11 @@
 package dev.rubentxu.pipeline.v2.tooling
 
 import dev.rubentxu.pipeline.v2.domain.Digest
+import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import dev.rubentxu.pipeline.v2.domain.tool.ToolInstallLimits
 import java.io.IOException
-import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
-import java.security.MessageDigest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -219,32 +218,9 @@ internal object ToolManifests {
         )
     }
 
-    private fun sha256HexOfFile(file: Path): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        Files.newInputStream(file).use { stream: InputStream ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val read = stream.read(buffer)
-                if (read < 0) break
-                digest.update(buffer, 0, read)
-            }
-        }
-        return hex(digest.digest())
-    }
+    private fun sha256HexOfFile(file: Path): String = Sha256.ofFile(file)
 
-    private fun sha256Hex(bytes: ByteArray): String =
-        hex(MessageDigest.getInstance("SHA-256").digest(bytes))
-
-    private fun hex(bytes: ByteArray): String {
-        val digits = "0123456789abcdef"
-        val builder = StringBuilder(bytes.size * 2)
-        for (byte in bytes) {
-            val value = byte.toInt() and 0xFF
-            builder.append(digits[value ushr 4])
-            builder.append(digits[value and 0xF])
-        }
-        return builder.toString()
-    }
+    private fun sha256Hex(bytes: ByteArray): String = Sha256.ofBytes(bytes)
 
     private fun JsonObject.text(key: String): String? =
         this[key]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)

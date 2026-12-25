@@ -1,6 +1,6 @@
 package dev.rubentxu.pipeline.v2.runtime
 
-import java.security.MessageDigest
+import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import java.util.HexFormat
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -132,9 +132,7 @@ object InputQuestionLayout {
             }
         }.ifEmpty { ESCAPE.toString() }
         if (escaped.length <= MAX_NAME_LENGTH) return escaped
-        val digest = HexFormat.of().formatHex(
-            MessageDigest.getInstance("SHA-256").digest(opId.toByteArray(Charsets.UTF_8)),
-        )
+        val digest = Sha256.ofText(opId)
         return escaped.take(KEPT_PREFIX_LENGTH) + "$ESCAPE$ESCAPE" + digest.take(DIGEST_LENGTH)
     }
 

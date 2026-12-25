@@ -22,7 +22,6 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
-import java.security.MessageDigest
 
 /**
  * Typed seam for `core.archiveArtifacts` (/ registry candidate)
@@ -905,7 +904,7 @@ open class ArchiveArtifactsOperationsAdapter(
         totalRemaining: Long,
         relativePath: String,
     ): BoundedCopy {
-        val digest = MessageDigest.getInstance("SHA-256")
+        val digest = Sha256.newDigest()
         var count = 0L
         try {
             Files.newOutputStream(
@@ -1023,7 +1022,7 @@ open class ArchiveArtifactsOperationsAdapter(
                 return false
             }
         }
-        val digest = MessageDigest.getInstance("SHA-256")
+        val digest = Sha256.newDigest()
         var count = 0L
         try {
             Files.newInputStream(source).use { input ->

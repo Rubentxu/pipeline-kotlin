@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.runtime
 
+import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import dev.rubentxu.pipeline.v2.domain.step.Digest
 import java.io.IOException
 import java.io.InputStream
@@ -158,7 +159,7 @@ internal object PluginArtifactDigest {
         val reason = refusal
         if (reason != null) return Outcome.Refused(reason)
 
-        val tree = MessageDigest.getInstance("SHA-256")
+        val tree = Sha256.newDigest()
         for (entry in entries.sortedBy { it.relativePath }) {
             val content = digestOfFile(entry.file)
                 ?: return Outcome.Refused(
@@ -168,7 +169,7 @@ internal object PluginArtifactDigest {
             tree.update(0)
             tree.update(content)
         }
-        return Outcome.Measured(Digest("sha256:" + hex(tree.digest())))
+        return Outcome.Measured(Digest("sha256:" + Sha256.finish(tree)))
     }
 
     /**
@@ -177,7 +178,7 @@ internal object PluginArtifactDigest {
      * @return the digest's bytes, or null when the file could not be read.
      */
     private fun digestOfFile(file: Path): ByteArray? {
-        val digest = MessageDigest.getInstance("SHA-256")
+        val digest = Sha256.newDigest()
         return try {
             Files.newInputStream(file).use { input -> absorb(input, digest) }
             digest.digest()

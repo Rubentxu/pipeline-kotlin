@@ -574,6 +574,9 @@ internal class ServiceRunSupervisor(
     /** The children this service is watching right now. */
     private val liveRuns = AtomicInteger(0)
 
+    /** The monitor the state waits below sleep on, in slices. */
+    private val stateMonitor = Any()
+
     /** The jobs of the children, so that a stop can end them. */
     private val liveJobs = ConcurrentHashMap.newKeySet<Job>()
 
@@ -650,6 +653,45 @@ internal class ServiceRunSupervisor(
      */
     internal val archiveIsTrained: Boolean
         get() = synchronized(archiveLock) { archiveTrained }
+
+    /**
+     * Waits until no supervised run is in flight, in slices. False when the bound
+     * of slices runs out first, so a wait on a state that never arrives fails
+     * instead of hanging.
+     */
+    internal fun awaitNoSupervisedRunInFlight(): Boolean {
+        var waits = 0
+        while (liveRuns.get() > 0 && waits < MAX_STATE_SLICES) {
+            synchronized(stateMonitor) { (stateMonitor as Object).wait(STATE_SLICE_MILLIS) }
+            waits++
+        }
+        return liveRuns.get() == 0
+    }
+
+    /**
+     * Waits until the archive is trained. The flag is set after the archive is
+     * published, so the file already holds what the training child wrote.
+     * False when the bound of slices runs out first.
+     */
+    internal fun awaitArchiveTrained(): Boolean = awaitArchiveState { archiveTrained }
+
+    /**
+     * Waits until the training episode is over: the archive published, or the
+     * child gone and its file removed. False when the bound of slices runs out.
+     */
+    internal fun awaitArchiveTrainingSettled(): Boolean = awaitArchiveState { !archiveTraining }
+
+    /** Waits in slices for [reached], judging it under [archiveLock], up to the slice bound. */
+    private fun awaitArchiveState(reached: () -> Boolean): Boolean {
+        synchronized(archiveLock) {
+            var waits = 0
+            while (!reached() && waits < MAX_STATE_SLICES) {
+                (archiveLock as Object).wait(STATE_SLICE_MILLIS)
+                waits++
+            }
+            return reached()
+        }
+    }
 
     /**
      * Starts the run [request] asks for.
@@ -2451,6 +2493,10 @@ private class LaunchWatcher(
 
         /** The biggest line the watcher is willing to assemble. */
         const val MAX_LINE_CHARS: Int = 64 * 1024
+
+        /** Slice of a state wait, and how many slices it may take before declaring itself unmet. */
+        const val STATE_SLICE_MILLIS: Long = 25L
+        const val MAX_STATE_SLICES: Int = 400
 
         /**
          * The receipt [line] carries, or null when it carries none.

@@ -1,7 +1,6 @@
 package dev.rubentxu.pipeline.v2.release
 
-import java.security.MessageDigest
-import java.util.Locale
+import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 
 /**
  * The identity of a defect: the hash of its structural footprint.
@@ -54,12 +53,7 @@ value class DefectIdentity private constructor(val canonical: String) {
                 "failure_type=${fingerprint.failureType.name}",
                 "signature=${fingerprint.signature}",
             ).joinToString(SEPARATOR)
-            val digest = MessageDigest.getInstance("SHA-256")
-                .digest(canonical.toByteArray(Charsets.UTF_8))
-            val hex = digest.joinToString("") {
-                String.format(Locale.ROOT, "%02x", it.toInt() and 0xff)
-            }
-            return DefectIdentity(hex.take(WIDTH))
+            return DefectIdentity(Sha256.ofText(canonical).take(WIDTH))
         }
 
         /** The separator the canonical form joins its parts with. */

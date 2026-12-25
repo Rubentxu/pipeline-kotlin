@@ -2022,6 +2022,10 @@ internal class ServiceRunSupervisor(
         /** How long a stop waits for each child to be ended. */
         const val SHUTDOWN_WAIT_MILLIS: Long = 2_000L
 
+        /** Slice of a state wait, and how many slices it may take before declaring itself unmet. */
+        const val STATE_SLICE_MILLIS: Long = 25L
+        const val MAX_STATE_SLICES: Int = 400
+
         /**
          * How long a cancellation waits for the child to be gone.
          *
@@ -2493,10 +2497,6 @@ private class LaunchWatcher(
 
         /** The biggest line the watcher is willing to assemble. */
         const val MAX_LINE_CHARS: Int = 64 * 1024
-
-        /** Slice of a state wait, and how many slices it may take before declaring itself unmet. */
-        const val STATE_SLICE_MILLIS: Long = 25L
-        const val MAX_STATE_SLICES: Int = 400
 
         /**
          * The receipt [line] carries, or null when it carries none.

@@ -286,7 +286,7 @@ class ServiceInputAnswersTest {
     fun `an answer reaches the run through the channel the run polls and names the authorization`() {
         val opId = op(0)
         val resolution = askInBackground("run-1", opId)
-        awaitPublished(opId)
+        awaitPublished("run-1", opId)
 
         val outcome = answers().answer("run-1", opId, ServiceInputDecision.PROCEED, "go ahead", DIGEST)
 
@@ -303,7 +303,7 @@ class ServiceInputAnswersTest {
     fun `an abort reaches the run as an abort`() {
         val opId = op(0)
         val resolution = askInBackground("run-1", opId)
-        awaitPublished(opId)
+        awaitPublished("run-1", opId)
 
         answers().answer("run-1", opId, ServiceInputDecision.ABORT, null, DIGEST)
 
@@ -672,13 +672,14 @@ class ServiceInputAnswersTest {
         return future
     }
 
-    private fun awaitPublished(opId: String) {
-        val request = tmp.resolve(InputQuestionLayout.directoryName(opId)).resolve(InputQuestionLayout.REQUEST_FILE)
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (!Files.exists(request)) {
-            check(System.nanoTime() < deadline) { "the run did not publish its question" }
-            Thread.sleep(POLL_MS)
+    private fun awaitPublished(runId: String, opId: String) {
+        var attempts = 0
+        while (attempts < MAX_PENDING_POLLS) {
+            val outcome = answers().pending(runId)
+            if (outcome is ServiceInputListOutcome.Listed && outcome.questions.any { it.opId == opId }) return
+            attempts++
         }
+        error("the run did not publish its question")
     }
 
     private fun live(): RunStateAnswer = RunStateAnswer.Observed(
@@ -705,6 +706,7 @@ class ServiceInputAnswersTest {
         const val OTHER_DIGEST: String = "digest-of-the-auditor"
         const val POLL_MS: Long = 10L
         const val WAIT_MS: Long = 30_000L
+        const val MAX_PENDING_POLLS: Int = 200_000
         const val RACES: Int = 20
     }
 }

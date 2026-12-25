@@ -70,3 +70,98 @@ OFFENCES = [
         "reads the real clock; inject a clock the test advances",
     ),
 ]
+
+
+def blank(chars: list[str], start: int, end: int) -> None:
+    """Replace [start, end) with spaces, keeping every newline in place."""
+    for index in range(start, end):
+        if chars[index] != "\n":
+            chars[index] = " "
+
+
+def mask_kotlin(source: str) -> str:
+    """Return the source with comments and string contents blanked out.
+
+    The offsets of the result match the offsets of the input, so a position
+    found in the mask is the same position in the file.
+    """
+    chars = list(source)
+    i, n = 0, len(source)
+    while i < n:
+        if source[i:i + 3] == '"""':
+            end = source.find('"""', i + 3)
+            end = n if end < 0 else end + 3
+            blank(chars, i, end)
+            i = end
+        elif source[i] == '"':
+            end = i + 1
+            while end < n and source[end] != '"':
+                end += 2 if source[end] == "\\" else 1
+            end = min(end + 1, n)
+            blank(chars, i, end)
+            i = end
+        elif source[i] == "'":
+            end = i + 1
+            while end < n and source[end] != "'":
+                end += 2 if source[end] == "\\" else 1
+            end = min(end + 1, n)
+            blank(chars, i, end)
+            i = end
+        elif source[i:i + 2] == "//":
+            end = source.find("\n", i)
+            end = n if end < 0 else end
+            blank(chars, i, end)
+            i = end
+        elif source[i:i + 2] == "/*":
+            depth, end = 1, i + 2
+            while end < n and depth:
+                if source[end:end + 2] == "/*":
+                    depth, end = depth + 1, end + 2
+                elif source[end:end + 2] == "*/":
+                    depth, end = depth - 1, end + 2
+                else:
+                    end += 1
+            blank(chars, i, end)
+            i = end
+        else:
+            i += 1
+    return "".join(chars)
+
+
+def unit_test_sources(root: Path) -> list[Path]:
+    """Every Kotlin test source of the unit lane, build output excluded."""
+    sources = []
+    for path in root.rglob("*.kt"):
+        parts = path.parts
+        if "build" in parts:
+            continue
+        if any(parts[i] == "src" and parts[i + 1] == "test" for i in range(len(parts) - 1)):
+            sources.append(path)
+    return sorted(sources)
+
+
+def main() -> int:
+    root = Path(__file__).resolve().parent.parent
+    sources = unit_test_sources(root)
+    offences: list[str] = []
+    for path in sources:
+        masked = mask_kotlin(path.read_text(encoding="utf-8"))
+        for pattern, why in OFFENCES:
+            for match in pattern.finditer(masked):
+                line = masked.count("\n", 0, match.start()) + 1
+                offences.append(f"{path.relative_to(root)}:{line}: {why}")
+    if offences:
+        print("unit tests must not sleep, start processes or read the real clock:")
+        for offence in offences:
+            print(f"  {offence}")
+        print(f"{len(offences)} offence(s) in {len(sources)} test sources scanned")
+        return 1
+    print(
+        f"unit-test hygiene: {len(sources)} test sources scanned, "
+        "no sleep, no process builder, no real clock read"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

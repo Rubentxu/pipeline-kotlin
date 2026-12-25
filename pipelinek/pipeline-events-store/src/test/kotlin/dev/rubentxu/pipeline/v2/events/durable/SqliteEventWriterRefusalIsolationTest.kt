@@ -4,6 +4,7 @@ import dev.rubentxu.pipeline.v2.events.RunStarted
 import java.sql.Connection
 import java.sql.DriverManager
 import java.time.Instant
+import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.DisplayName
@@ -41,7 +42,7 @@ class SqliteEventWriterRefusalIsolationTest {
     @Test
     @DisplayName("un append rechazado no se lleva por delante al escritor ni a los eventos de alrededor")
     fun `a refused append does not take the writer or the events around it down`() {
-        val databaseName = "refusal-isolation-${System.nanoTime()}"
+        val databaseName = "refusal-isolation-${UUID.randomUUID()}"
         val connections = {
             DriverManager.getConnection("jdbc:sqlite:file:$databaseName?mode=memory&cache=shared")
         }

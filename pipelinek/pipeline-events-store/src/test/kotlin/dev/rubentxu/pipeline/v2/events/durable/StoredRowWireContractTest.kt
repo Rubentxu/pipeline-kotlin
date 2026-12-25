@@ -5,6 +5,7 @@ import dev.rubentxu.pipeline.v2.events.RunStarted
 import java.sql.Connection
 import java.sql.DriverManager
 import java.time.Instant
+import java.util.UUID
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -163,7 +164,7 @@ class StoredRowWireContractTest {
      */
     private class RealDatabase : AutoCloseable {
 
-        private val name = "stored-row-wire-${System.nanoTime()}"
+        private val name = "stored-row-wire-${UUID.randomUUID()}"
 
         val connections: () -> Connection = {
             DriverManager.getConnection("jdbc:sqlite:file:$name?mode=memory&cache=shared")

@@ -4,6 +4,7 @@ import dev.rubentxu.pipeline.v2.domain.OptionDependency
 import dev.rubentxu.pipeline.v2.domain.ParameterDefault
 import dev.rubentxu.pipeline.v2.domain.ParameterOptionSource
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
+import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -194,12 +195,7 @@ object ParameterContractCodec {
                 }
             }
         }
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(text.toString().toByteArray(Charsets.UTF_8))
-        // The hex is written with the ROOT locale and not with the default one: the digest
-        // travels in the protocol, and a locale whose digits are not ASCII would write a
-        // digest that no other machine computes.
-        return digest.joinToString("") { String.format(java.util.Locale.ROOT, "%02x", it) }
+        return Sha256.ofText(text.toString())
     }
 
     /**

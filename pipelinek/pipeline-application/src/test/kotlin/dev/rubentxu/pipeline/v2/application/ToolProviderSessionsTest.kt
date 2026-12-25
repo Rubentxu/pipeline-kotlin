@@ -81,13 +81,9 @@ class ToolProviderSessionsTest {
     }
 
     private fun asked(sessionId: String, owner: String = OWNER): ToolPollOutcome.Acquire {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (System.nanoTime() < deadline) {
-            val outcome = sessions.poll(owner, sessionId, 0L)
-            if (outcome is ToolPollOutcome.Acquire) return outcome
-            Thread.sleep(5L)
-        }
-        error("the acquisition was never handed to a poll")
+        check(sessions.awaitPendingAsks(1)) { "the acquisition was never handed to a poll" }
+        return sessions.poll(owner, sessionId, 0L) as? ToolPollOutcome.Acquire
+            ?: error("the acquisition was never handed to a poll")
     }
 
     @Test
@@ -211,13 +207,11 @@ class ToolProviderSessionsTest {
         val future = java.util.concurrent.CompletableFuture.supplyAsync {
             local.acquire(OWNER, PROVIDER, EXECUTION, 1L, "key-late", requirement())
         }
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        var asked: ToolPollOutcome.Acquire? = null
-        while (asked == null && System.nanoTime() < deadline) {
-            val outcome = local.poll(OWNER, registered.sessionId, 0L)
-            if (outcome is ToolPollOutcome.Acquire) asked = outcome else Thread.sleep(5L)
-        }
-        val askedRequest = checkNotNull(asked).requestId
+        check(local.awaitPendingAsks(1)) { "the acquisition was never handed to a poll" }
+        val askedRequest = assertInstanceOf(
+            ToolPollOutcome.Acquire::class.java,
+            local.poll(OWNER, registered.sessionId, 0L),
+        ).requestId
 
         now += 5_001L
 
@@ -378,10 +372,7 @@ class ToolProviderSessionsTest {
     fun `a session has one poll at a time`() {
         val registered = registered()
         val first = CompletableFuture.supplyAsync { sessions.poll(OWNER, registered.sessionId, 5_000L) }
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (sessions.waitingPolls() == 0 && System.nanoTime() < deadline) {
-            Thread.sleep(5L)
-        }
+        check(sessions.awaitWaitingPolls(1)) { "the first poll never started waiting" }
         assertEquals(1, sessions.waitingPolls())
 
         val second = sessions.poll(OWNER, registered.sessionId, 0L)
@@ -401,10 +392,7 @@ class ToolProviderSessionsTest {
     fun `a poll communicates the relative budget that remains of the slice and of the whole ask`() {
         val registered = registered()
         val future = asking(key = "key-budget")
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (sessions.pendingAsks() == 0 && System.nanoTime() < deadline) {
-            Thread.sleep(5L)
-        }
+        check(sessions.awaitPendingAsks(1)) { "the acquisition was never handed to a poll" }
         assertEquals(1, sessions.pendingAsks())
 
         now += 5_000L
@@ -435,13 +423,11 @@ class ToolProviderSessionsTest {
         val future = CompletableFuture.supplyAsync {
             local.acquire(OWNER, PROVIDER, EXECUTION, 1L, "key-slow-install", requirement())
         }
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        var asked: ToolPollOutcome.Acquire? = null
-        while (asked == null && System.nanoTime() < deadline) {
-            val outcome = local.poll(OWNER, registered.sessionId, 0L)
-            if (outcome is ToolPollOutcome.Acquire) asked = outcome else Thread.sleep(5L)
-        }
-        val askedRequest = checkNotNull(asked).requestId
+        check(local.awaitPendingAsks(1)) { "the acquisition was never handed to a poll" }
+        val askedRequest = assertInstanceOf(
+            ToolPollOutcome.Acquire::class.java,
+            local.poll(OWNER, registered.sessionId, 0L),
+        ).requestId
 
         var elapsed = 0L
         while (elapsed < 300_000L) {
@@ -475,13 +461,11 @@ class ToolProviderSessionsTest {
         val future = CompletableFuture.supplyAsync {
             local.acquire(OWNER, PROVIDER, EXECUTION, 1L, "key-run-bound", requirement(), runDeadline)
         }
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        var asked: ToolPollOutcome.Acquire? = null
-        while (asked == null && System.nanoTime() < deadline) {
-            val outcome = local.poll(OWNER, registered.sessionId, 0L)
-            if (outcome is ToolPollOutcome.Acquire) asked = outcome else Thread.sleep(5L)
-        }
-        val askedRequest = checkNotNull(asked)
+        check(local.awaitPendingAsks(1)) { "the acquisition was never handed to a poll" }
+        val askedRequest = assertInstanceOf(
+            ToolPollOutcome.Acquire::class.java,
+            local.poll(OWNER, registered.sessionId, 0L),
+        )
         assertEquals(50_000L, askedRequest.totalBudgetMillis, "the run bounds the whole ask from the first poll")
 
         now += 15_000L

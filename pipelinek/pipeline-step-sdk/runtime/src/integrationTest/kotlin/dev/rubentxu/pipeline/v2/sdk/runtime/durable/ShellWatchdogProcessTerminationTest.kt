@@ -139,36 +139,41 @@ class ShellWatchdogProcessTerminationTest {
         leaderPid: Long,
         controlPid: Long,
     ) {
-        val sameGroup = observed["same-group"]
-        val otherGroup = observed["other-group"]
-        val newSession = observed["new-session"]
-        val leader = observed["leader"]
-        val control = observed["control"]
-        assertTrue(sameGroup != null, "the same-group process was never observed, so its fate cannot be read")
-        assertTrue(otherGroup != null, "the other-group process was never observed, so its fate cannot be read")
-        assertTrue(newSession != null, "the new-session process was never observed, so its fate cannot be read")
-        assertTrue(leader != null, "the leader was never observed, so the session cannot be read")
-        assertTrue(control != null, "the control process was never observed, so its survival cannot be read")
+        val sameGroup = checkNotNull(observed["same-group"]) {
+            "the same-group process was never observed, so its fate cannot be read"
+        }
+        val otherGroup = checkNotNull(observed["other-group"]) {
+            "the other-group process was never observed, so its fate cannot be read"
+        }
+        val newSession = checkNotNull(observed["new-session"]) {
+            "the new-session process was never observed, so its fate cannot be read"
+        }
+        val leader = checkNotNull(observed["leader"]) {
+            "the leader was never observed, so the session cannot be read"
+        }
+        val control = checkNotNull(observed["control"]) {
+            "the control process was never observed, so its survival cannot be read"
+        }
         assertEquals(
             leaderPid,
-            leader!!.pid,
+            leader.pid,
             "the leader script's record is not the launched leader, so the session under test is not the launched one",
         )
         assertEquals(leaderPid, leader.sessionId, "the launched leader does not lead its own session")
-        assertEquals(leaderPid, sameGroup!!.processGroupId, "the same-group child is not in the leader's group")
+        assertEquals(leaderPid, sameGroup.processGroupId, "the same-group child is not in the leader's group")
         assertEquals(
             leaderPid,
-            otherGroup!!.sessionId,
+            otherGroup.sessionId,
             "the other-group child left the session, so the row does not isolate a group change inside it",
         )
         assertTrue(
             otherGroup.processGroupId != leaderPid,
             "the other-group child is still in the leader's group, so a group signal would reach it",
         )
-        assertEquals(newSession!!.pid, newSession.sessionId, "the setsid child does not lead its own session")
+        assertEquals(newSession.pid, newSession.sessionId, "the setsid child does not lead its own session")
         assertTrue(isAlive(controlPid), "the control process was already dead, so its survival proves nothing")
         assertTrue(
-            control!!.sessionId != leaderPid && control.processGroupId != leaderPid,
+            control.sessionId != leaderPid && control.processGroupId != leaderPid,
             "the control process shares the leader's session or group, so its survival proves nothing",
         )
     }

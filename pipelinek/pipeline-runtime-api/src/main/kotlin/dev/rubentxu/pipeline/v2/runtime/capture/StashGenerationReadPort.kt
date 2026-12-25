@@ -15,15 +15,24 @@ import java.io.InputStream
 const val STASH_GENERATION_READ_CAPABILITY_ID: String = "stash.generation.read.v1"
 
 /**
- * The identity of one generation of one stash: the run that took it, the name it was taken
- * under and the generation number the `StashCreated` event of that capture states.
+ * The identity of one generation of one stash inside a run's retained stash store: the run
+ * that took it, the name it was taken under and the generation number the `StashCreated`
+ * event of that capture states.
+ *
+ * The generation is numbered from one per run and name, inside that run's store. A later
+ * execution of the same run numbers from one again, so this identity names a place in one
+ * run's retained store and nothing wider: it carries no attempt epoch, and by itself it does
+ * not order generations taken by different executions. An outside custody that keeps
+ * generations across executions pairs the generation number with the epoch of the execution
+ * that captured it, and orders by that pair; the pair, not this identity, is the identity
+ * that travels across that boundary.
  *
  * Nothing here is checked at construction: an identity that cannot name a stash — a run id
  * or a name that is not a single path segment, a generation below `1` — is answered by the
  * port with [StashGenerationRefusal.UnknownGeneration], because the identity comes from
  * the outside and a refusal is an answer a consumer can branch on.
  */
-data class StashGenerationId(val runId: String, val name: String, val generation: Int)
+data class RetainedStashGenerationId(val runId: String, val name: String, val generation: Int)
 
 /**
  * Opens one generation of a stash, by its identity, from a retained control root.
@@ -52,7 +61,7 @@ interface StashGenerationReadPort {
      * [StashGenerationRefusal.Unreadable]; a file whose bytes no longer match the recorded
      * digest is [StashGenerationRefusal.Diverged].
      */
-    fun open(id: StashGenerationId): StashGenerationResult
+    fun open(id: RetainedStashGenerationId): StashGenerationResult
 
     /** The limits every implementation of the port honours. */
     companion object {
@@ -97,7 +106,7 @@ interface StashGenerationStreamReadPort {
      * missing or malformed record or an inconsistent tree returns
      * [StashGenerationRefusal.Unreadable].
      */
-    fun openGenerationStream(id: StashGenerationId): StashGenerationStreamResult
+    fun openGenerationStream(id: RetainedStashGenerationId): StashGenerationStreamResult
 }
 
 /** The closed answer of an incremental stash generation read-back: an opened handle or a refusal. */
@@ -113,7 +122,7 @@ sealed interface StashGenerationStreamResult {
      * their callers.
      */
     class Content @JvmOverloads constructor(
-        val id: StashGenerationId,
+        val id: RetainedStashGenerationId,
         val files: List<StashStreamFile>,
         private val release: () -> Unit = {},
     ) : StashGenerationStreamResult, Closeable {
@@ -152,7 +161,7 @@ sealed interface StashGenerationResult {
      * Every file of the generation, each verified against the digest and the size its
      * capture recorded, in the order the capture recorded them.
      */
-    class Content(val id: StashGenerationId, val files: List<StashFileContent>) : StashGenerationResult
+    class Content(val id: RetainedStashGenerationId, val files: List<StashFileContent>) : StashGenerationResult
 
     /** The read-back was refused; [refusal] says which fact stopped it. */
     class Refused(val refusal: StashGenerationRefusal) : StashGenerationResult
@@ -180,13 +189,13 @@ class StashFileContent(
 sealed interface StashGenerationRefusal {
 
     /** The generation it is about. */
-    val id: StashGenerationId
+    val id: RetainedStashGenerationId
 
     /**
      * Nothing in the store is recorded under this identity: the run, the name or the
      * generation does not exist there, or the identity cannot name a location at all.
      */
-    class UnknownGeneration(override val id: StashGenerationId) : StashGenerationRefusal
+    class UnknownGeneration(override val id: RetainedStashGenerationId) : StashGenerationRefusal
 
     /**
      * The generation exists but cannot be handed out: its record is missing or malformed,
@@ -194,7 +203,7 @@ sealed interface StashGenerationRefusal {
      * regular file, a size differs from the record, or the total exceeds
      * [StashGenerationReadPort.MAX_READ_BACK_BYTES]. [detail] names the fact.
      */
-    class Unreadable(override val id: StashGenerationId, val detail: String) : StashGenerationRefusal
+    class Unreadable(override val id: RetainedStashGenerationId, val detail: String) : StashGenerationRefusal
 
     /**
      * The stored bytes of [relPath] digest to something other than what the capture
@@ -202,7 +211,7 @@ sealed interface StashGenerationRefusal {
      * bytes found.
      */
     class Diverged(
-        override val id: StashGenerationId,
+        override val id: RetainedStashGenerationId,
         val relPath: String,
         val expectedSha256: String,
         val actualSha256: String,

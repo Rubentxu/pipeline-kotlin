@@ -35,7 +35,7 @@ import java.nio.file.attribute.PosixFilePermission
  *
  * A stash publishes each capture of a name as an immutable generation: a directory holding
  * the captured tree and the record of what the capture stored — one row per file, with its
- * path, its digest and its size. This store resolves a [StashGenerationId] to that
+ * path, its digest and its size. This store resolves a [RetainedStashGenerationId] to that
  * generation and hands out its files only when the tree is exactly what the record names:
  * every recorded file present, as a regular file, with the recorded size and digest, and no
  * file the record does not name. Anything else is a typed refusal, so a consumer never
@@ -73,7 +73,7 @@ class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPor
         this.afterRootOpened = afterRootOpened
     }
 
-    override fun openGenerationStream(id: StashGenerationId): StashGenerationStreamResult {
+    override fun openGenerationStream(id: RetainedStashGenerationId): StashGenerationStreamResult {
         fun refused(refusal: StashGenerationRefusal) = StashGenerationStreamResult.Refused(refusal)
         fun unreadable(detail: String) = refused(StashGenerationRefusal.Unreadable(id, detail))
         if (!namesALocation(id)) return refused(StashGenerationRefusal.UnknownGeneration(id))
@@ -100,7 +100,7 @@ class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPor
         }
     }
 
-    override fun open(id: StashGenerationId): StashGenerationResult {
+    override fun open(id: RetainedStashGenerationId): StashGenerationResult {
         if (!namesALocation(id)) return refused(StashGenerationRefusal.UnknownGeneration(id))
         return try {
             val generation = locate(id)
@@ -116,7 +116,7 @@ class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPor
         }
     }
 
-    private fun openAnchor(id: StashGenerationId): AnchorOutcome {
+    private fun openAnchor(id: RetainedStashGenerationId): AnchorOutcome {
         val rootAttrs = try {
             Files.readAttributes(controlRoot, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
         } catch (_: NoSuchFileException) {
@@ -153,7 +153,7 @@ class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPor
     }
 
     private interface RootAnchor : Closeable {
-        fun files(id: StashGenerationId): List<StashStreamFile>
+        fun files(id: RetainedStashGenerationId): List<StashStreamFile>
     }
 
     private inner class SecureRootAnchor(private val root: SecureDirectoryStream<Path>) : RootAnchor {
@@ -161,7 +161,7 @@ class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPor
         private var snapshot: SecureDirectoryStream<Path>? = null
 
         @Synchronized
-        override fun files(id: StashGenerationId): List<StashStreamFile> {
+        override fun files(id: RetainedStashGenerationId): List<StashStreamFile> {
             if (closed) throw IOException("the generation is closed")
             val segments = listOf(STASHES_DIR, id.runId, id.name, GENERATION_PREFIX + id.generation)
             return withDirectories(root, segments) { generation ->
@@ -262,14 +262,14 @@ class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPor
         private val rootFileKey: Any?,
     ) : RootAnchor {
         private var closed = false
-        private var generationId: StashGenerationId? = null
+        private var retainedGenerationId: RetainedStashGenerationId? = null
         private var snapshotFileKey: Any? = null
 
         @Synchronized
-        override fun files(id: StashGenerationId): List<StashStreamFile> {
+        override fun files(id: RetainedStashGenerationId): List<StashStreamFile> {
             if (closed) throw IOException("the generation is closed")
             verifyRootUnchanged()
-            generationId = id
+            retainedGenerationId = id
             val generation = walkDirectories(
                 rootRealPath,
                 listOf(STASHES_DIR, id.runId, id.name, GENERATION_PREFIX + id.generation),
@@ -359,7 +359,7 @@ class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPor
         @Synchronized
         fun open(row: Row): InputStream {
             if (closed) throw IOException("the generation is closed")
-            val id = generationId ?: throw IOException("the generation has no snapshot")
+            val id = retainedGenerationId ?: throw IOException("the generation has no snapshot")
             verifyRootUnchanged()
             val segments = validateRelPath(row.relPath)
             val snapshot = walkDirectories(
@@ -390,7 +390,7 @@ class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPor
         }
     }
 
-    private fun parseRowsOrThrow(id: StashGenerationId, record: String): List<Row> =
+    private fun parseRowsOrThrow(id: RetainedStashGenerationId, record: String): List<Row> =
         when (val parsed = parseRecord(id, record)) {
             is ParsedRecord.Malformed -> throw IOException("the record of the generation is malformed: ${parsed.detail}")
             is ParsedRecord.Rows -> parsed.rows
@@ -451,7 +451,7 @@ class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPor
             throw failure
         }
 
-    private fun locate(id: StashGenerationId): Located {
+    private fun locate(id: RetainedStashGenerationId): Located {
         val store = controlRoot.resolve(STASHES_DIR)
         if (!Files.isDirectory(store, LinkOption.NOFOLLOW_LINKS)) return Located.Absent
         val generationDir = store.resolve(id.runId).resolve(id.name).resolve(GENERATION_PREFIX + id.generation)
@@ -465,7 +465,7 @@ class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPor
         return Located.Found(generationDir)
     }
 
-    private fun readGeneration(id: StashGenerationId, generationDir: Path): StashGenerationResult {
+    private fun readGeneration(id: RetainedStashGenerationId, generationDir: Path): StashGenerationResult {
         val recordFile = generationDir.resolve(RECORD_FILE_NAME)
         if (!Files.isRegularFile(recordFile, LinkOption.NOFOLLOW_LINKS)) {
             return unreadable(id, "the generation carries no record: its capture never completed")
@@ -522,7 +522,7 @@ class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPor
         return null
     }
 
-    private fun readVerified(id: StashGenerationId, file: Path, row: Row): FileRead {
+    private fun readVerified(id: RetainedStashGenerationId, file: Path, row: Row): FileRead {
         val bytes = FileChannel.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
             val stored = channel.size()
             if (stored != row.sizeBytes) {
@@ -576,7 +576,7 @@ class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPor
      * The rows the record states, read only for what a read-back needs: the kind of the
      * document, the name and generation it claims, and per file its path, digest and size.
      */
-    private fun parseRecord(id: StashGenerationId, text: String): ParsedRecord {
+    private fun parseRecord(id: RetainedStashGenerationId, text: String): ParsedRecord {
         val document = try {
             Json.parseToJsonElement(text) as? JsonObject
         } catch (e: SerializationException) {
@@ -608,7 +608,7 @@ class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPor
     private fun JsonObject.text(field: String): String? =
         (this[field] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
-    private fun unreadable(id: StashGenerationId, detail: String): StashGenerationResult =
+    private fun unreadable(id: RetainedStashGenerationId, detail: String): StashGenerationResult =
         refused(StashGenerationRefusal.Unreadable(id, detail))
 
     private fun refused(refusal: StashGenerationRefusal): StashGenerationResult =
@@ -650,7 +650,7 @@ class RetainedStashStore(private val controlRoot: Path) : StashGenerationReadPor
          * durable plane can name, the name is a single path segment, and the generation is a
          * positive number.
          */
-        fun namesALocation(id: StashGenerationId): Boolean =
+        fun namesALocation(id: RetainedStashGenerationId): Boolean =
             RunId.isNameable(id.runId) && isSingleSegment(id.runId) && isSingleSegment(id.name) &&
                 id.generation >= 1
 

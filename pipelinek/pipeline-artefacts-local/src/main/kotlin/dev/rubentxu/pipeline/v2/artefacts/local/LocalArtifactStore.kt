@@ -6,7 +6,6 @@ import dev.rubentxu.pipeline.v2.events.ArtifactEntry
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
-import java.security.MessageDigest
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
@@ -100,7 +99,7 @@ class LocalArtifactStore(
         val archiveName = "${timestamp}-${uuid}.tar"
         val archivePath = dir.resolve(archiveName)
 
-        val digest = MessageDigest.getInstance("SHA-256")
+        val digest = Sha256.newDigest()
         val entries = mutableListOf<ArtifactEntry>()
 
         Files.newOutputStream(archivePath).use { fos ->
@@ -128,7 +127,7 @@ class LocalArtifactStore(
 
         return ArchiveResult(
             archivePath = archivePath,
-            sha256 = digest.digest().joinToString("") { "%02x".format(it) },
+            sha256 = Sha256.finish(digest),
             entries = entries,
         )
     }

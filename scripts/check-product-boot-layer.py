@@ -249,6 +249,9 @@ DECLARED_EXECUTABLES = {
         "a guard of the gate: it reads the declaration of the signing keys and "
         "starts nothing"
     ),
+    "scripts/check-dependency-verification.py": (
+        "a guard of the gate: it reads the dependency pins and starts nothing"
+    ),
     "scripts/check-product-boot-layer.py": (
         "this guard: it reads the tree and starts nothing"
     ),

@@ -944,6 +944,15 @@ if want_stage 1; then
     # documentation belongs to nobody, so no consumer is able to place it.
     stage1_guards+=("the trust set of the signing keys|scripts/check-signing-key-trust.py|signing-trust.out|stage 1: the trust set of the signing keys")
 
+    # --- The bytes the build runs on are the ones that were measured ----------
+    # The wrapper distribution is pinned by digest and every resolved
+    # artifact is pinned in the verification metadata, so neither the JVM
+    # that runs the build nor a jar it resolves can change unnoticed. The
+    # guard reads only the tree and refuses all three quiet ways of
+    # switching that off: a missing pin, an empty pin set, or a loosened
+    # verification mode in the Gradle properties.
+    stage1_guards+=("the pinned distribution and verified dependencies|scripts/check-dependency-verification.py|dependency-verification.out|stage 1: the dependency verification guard")
+
     # --- The published contracts carry their contract -------------------------
     # The `.api` files are the authority of the public surface, and a type
     # that a consumer can program against is a type whose contract a consumer

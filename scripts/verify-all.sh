@@ -993,6 +993,17 @@ if want_stage 1; then
     # not the entry point.
     stage1_guards+=("process exits|scripts/check-process-exits.py|exits.out|stage 1: the process-exit guard")
 
+    # --- One authority creates every SHA-256 digest ----------------------------
+    # A digest is an identity that travels between builds, so the place that
+    # asks the platform for the algorithm is a decision that must exist once:
+    # a second place agrees today by coincidence and keeps the old answer on
+    # the day the choice changes. The guard reads the production sources with
+    # comments removed and string contents kept, because the algorithm name
+    # lives in a string, and it also reads the catalog, where the two
+    # BouncyCastle version keys must hold the pinned pair, wired to the
+    # artifacts that consume them.
+    stage1_guards+=("the one SHA-256 authority|scripts/check-sha256-authority.py|sha256-authority.out|stage 1: the SHA-256 authority guard")
+
     # --- A unit test sleeps on nothing and reads no real clock -----------------
     # A unit test that sleeps, starts a process or reads the clock of the
     # machine measures the machine instead of the tree: it costs seconds on

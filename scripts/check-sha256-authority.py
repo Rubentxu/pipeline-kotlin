@@ -175,3 +175,86 @@ def line_of(text: str, offset: int) -> int:
     return text.count("\n", 0, offset) + 1
 
 
+def scan_sources() -> list[str]:
+    offenders: list[str] = []
+    def under_src_main(path: Path) -> bool:
+        parts = path.relative_to(PIPELINEK).parts
+        return any(parts[i : i + 2] == ("src", "main") for i in range(len(parts) - 1))
+
+    candidates = sorted(
+        p
+        for p in PIPELINEK.rglob("*")
+        if p.is_file()
+        and p.suffix in (".kt", ".java")
+        and under_src_main(p)
+        and "buildSrc" not in p.relative_to(PIPELINEK).parts
+    )
+    for path in candidates:
+        rel = path.relative_to(PIPELINEK).as_posix()
+        if rel == CANONICAL:
+            continue
+        stripped = strip_comments_and_raw(path.read_text(encoding="utf-8"))
+        for pattern in (SHA256_LITERAL, SHA256_INDIRECTION):
+            for match in pattern.finditer(stripped):
+                offenders.append(
+                    f"{rel}:{line_of(stripped, match.start())}: "
+                    f"SHA-256 is created here instead of through the canonical digest object"
+                )
+    return offenders
+
+
+def check_catalog() -> list[str]:
+    offenders: list[str] = []
+    if not CATALOG.is_file():
+        return [f"gradle/libs.versions.toml: catalog missing, cannot read the BouncyCastle pins"]
+    section = ""
+    values: dict[str, str] = {}
+    refs: dict[str, str] = {}
+    for raw in CATALOG.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section = line.strip("[]")
+            continue
+        if section == "versions":
+            match = VERSION_KEY.match(line)
+            if match and match.group(1).startswith("bouncycastle"):
+                values[match.group(1)] = match.group(2)
+        elif section == "libraries":
+            match = LIBRARY_REF.match(line)
+            if match:
+                refs[match.group(1)] = match.group(2)
+    for key, expected in sorted(values.items()):
+        if key not in PINNED:
+            offenders.append(f"gradle/libs.versions.toml: version key '{key}' is not part of the pinned pair")
+        elif PINNED[key] != expected:
+            offenders.append(
+                f"gradle/libs.versions.toml: {key} = \"{expected}\", pinned pair holds \"{PINNED[key]}\""
+            )
+    for key in sorted(PINNED):
+        if key not in values:
+            offenders.append(f"gradle/libs.versions.toml: version key '{key}' is missing")
+    for artifact, expected_ref in sorted(EXPECTED_REFS.items()):
+        actual = refs.get(artifact)
+        if actual != expected_ref:
+            offenders.append(
+                f"gradle/libs.versions.toml: {artifact} references '{actual}', expected '{expected_ref}'"
+            )
+    return offenders
+
+
+def main() -> int:
+    offenders = scan_sources() + check_catalog()
+    if offenders:
+        print("SHA-256 authority guard: offenders found")
+        for offender in offenders:
+            print(f"  {offender}")
+        return 1
+    print(
+        "SHA-256 authority guard: no production source creates SHA-256 "
+        "outside the canonical digest object, and the catalog holds the pinned pair"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

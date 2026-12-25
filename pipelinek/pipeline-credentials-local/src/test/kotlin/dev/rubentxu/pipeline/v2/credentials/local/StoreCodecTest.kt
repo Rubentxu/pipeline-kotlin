@@ -406,6 +406,57 @@ class StoreCodecTest {
     }
 
     @Test
+    fun `the header reader returns stronger-than-floor parameters exactly as persisted`() {
+        val stronger = header(StoreCodec.VERSION_CURRENT).copy(kdfM = 32_768, kdfT = 3, kdfP = 2)
+        val out = ByteArrayOutputStream()
+        StoreCodec.writeHeader(out, stronger)
+
+        val read = StoreCodec.readHeader(out.toByteArray())
+
+        assertEquals(32_768, read.kdfM, "the persisted memory is the memory handed back")
+        assertEquals(3, read.kdfT, "the persisted iterations are the iterations handed back")
+        assertEquals(2, read.kdfP, "the persisted parallelism is the parallelism handed back")
+        assertArrayEquals(salt, read.kdfSalt, "the persisted salt is the salt handed back")
+    }
+
+    @Test
+    fun `the header reader refuses parameters below the floor`() {
+        val weaker = header(StoreCodec.VERSION_CURRENT).copy(kdfM = 8_192, kdfT = 1, kdfP = 1)
+        val out = ByteArrayOutputStream()
+        StoreCodec.writeHeader(out, weaker)
+
+        val failure = assertThrows<SecretStoreTamperException> { StoreCodec.readHeader(out.toByteArray()) }
+
+        assertTrue(
+            failure.message?.contains("below the minimum") == true,
+            "the refusal must say the parameters are below the minimum; it said: ${failure.message}",
+        )
+    }
+
+    @Test
+    fun `the header reader refuses parameters above the admissible maximum`() {
+        val excessive = header(StoreCodec.VERSION_CURRENT).copy(kdfM = KdfParams.MAX_M + 1)
+        val out = ByteArrayOutputStream()
+        StoreCodec.writeHeader(out, excessive)
+
+        val failure = assertThrows<SecretStoreTamperException> { StoreCodec.readHeader(out.toByteArray()) }
+
+        assertTrue(
+            failure.message?.contains("exceed the admissible maximum") == true,
+            "the refusal must say the parameters exceed the maximum; it said: ${failure.message}",
+        )
+    }
+
+    @Test
+    fun `the header reader accepts the floor values a current store persists`() {
+        val read = StoreCodec.readHeader(fileBytes(StoreCodec.VERSION_CURRENT, ByteArray(0)))
+
+        assertEquals(19_456, read.kdfM)
+        assertEquals(2, read.kdfT)
+        assertEquals(1, read.kdfP)
+    }
+
+    @Test
     fun `the current format has parts by name, and the legacy one does not`() {
         assertNull(
             StoreCodec.of(StoreCodec.VERSION_CURRENT).partsRefusal(),

@@ -72,7 +72,10 @@ class CredentialsStoreFormatRefusalTest {
             LocalSecretStore.OWASP_T,
             LocalSecretStore.OWASP_P,
             salt,
-            CredentialCrypto.wrapDek(CredentialCrypto.deriveKek(passphrase.toCharArray(), salt), dek),
+            CredentialCrypto.wrapDek(
+                CredentialCrypto.deriveKek(passphrase.toCharArray(), KdfParams.OWASP_MIN.copy(salt = salt)),
+                dek,
+            ),
         )
     }
 

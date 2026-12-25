@@ -7,14 +7,21 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
- * The local credential store persists [KdfParams] in its file header and uses them every time it
- * derives a key. If a value below the OWASP floor were accepted, a header written by an older
- * binary would silently get weaker parameters on every read.
- * The floor and the upgrade are tiny, but they are the only line of defence against a future
- * value being authored lower than the current policy, and the only place where the
- * "is it the floor" decision is centralized. The class has no IO, no clock and no globals,
- * so the whole contract fits in this file.
-*/
+ * [KdfParams] is the value the store header persists and the derivation
+ * consumes: what the header writes is what derives the key.
+ *
+ * The floor is the smallest admissible work. Parameters below it are
+ * detected here and refused where a header is read and where a key is
+ * derived; they are never silently strengthened, because deriving at
+ * strengthened parameters would produce a different key than the one the
+ * data key was wrapped under. Above the admissible maximum the same
+ * refusal applies, so a persisted header cannot demand an unbounded
+ * allocation or pass count from whoever opens the store.
+ *
+ * This class only compares values. It owns no file, no clock and no
+ * rewriting of a store: persisting stronger parameters is a writer that
+ * publishes a new header, not something a read does to the values it read.
+ */
 class KdfParamsTest {
 
     @Test
@@ -70,30 +77,26 @@ class KdfParamsTest {
     }
 
     @Test
-    fun `upgradeToFloor raises only the parameters that are below the floor`() {
-        val stronger = KdfParams(m = 32_768, t = 3, p = 4, salt = ByteArray(0))
+    fun `params at the admissible maximum are not above it`() {
+        val atMaximum = KdfParams(
+            m = KdfParams.MAX_M,
+            t = KdfParams.MAX_T,
+            p = KdfParams.MAX_P,
+            salt = ByteArray(0),
+        )
 
-        val upgraded = stronger.upgradeToFloor()
-
-        // The stronger values survive; a strict copy would have left them but a strict
-        // override would have clobbered them. maxOf is the contract.
-        assertEquals(32_768, upgraded.m, "memory is preserved when already at or above the floor")
-        assertEquals(3, upgraded.t, "iterations are preserved when already above the floor")
-        assertEquals(4, upgraded.p, "parallelism is preserved when already above the floor")
+        assertFalse(atMaximum.isAboveAdmissibleMaximum(), "the maximum itself is admissible")
     }
 
     @Test
-    fun `upgradeToFloor brings a below-floor value up to the floor exactly`() {
-        val weaker = KdfParams(m = 1024, t = 1, p = 1, salt = ByteArray(16) { it.toByte() })
+    fun `params above the admissible maximum are above it`() {
+        val aboveMemory = KdfParams(m = KdfParams.MAX_M + 1, t = 2, p = 1, salt = ByteArray(0))
+        val aboveIterations = KdfParams(m = 19_456, t = KdfParams.MAX_T + 1, p = 1, salt = ByteArray(0))
+        val aboveParallelism = KdfParams(m = 19_456, t = 2, p = KdfParams.MAX_P + 1, salt = ByteArray(0))
 
-        val upgraded = weaker.upgradeToFloor()
-
-        assertEquals(19_456, upgraded.m)
-        assertEquals(2, upgraded.t)
-        assertEquals(1, upgraded.p)
-        // The salt is part of the identity: upgrading parameters must NOT change the salt,
-        // otherwise a rotated file would not derive the same key.
-        assertTrue(upgraded.salt.contentEquals(weaker.salt), "the salt survives the upgrade")
+        assertTrue(aboveMemory.isAboveAdmissibleMaximum(), "one KiB above the maximum must be detected")
+        assertTrue(aboveIterations.isAboveAdmissibleMaximum(), "one iteration above the maximum must be detected")
+        assertTrue(aboveParallelism.isAboveAdmissibleMaximum(), "one lane above the maximum must be detected")
     }
 
     @Test

@@ -47,7 +47,7 @@ internal object LegacyV1StoreFixture {
     ) {
         file.parent?.let { Files.createDirectories(it) }
         val salt = ByteArray(LocalSecretStore.SALT_SIZE).also { SecureRandom().nextBytes(it) }
-        val kek = CredentialCrypto.deriveKek(passphrase, salt)
+        val kek = CredentialCrypto.deriveKek(passphrase, KdfParams.OWASP_MIN.copy(salt = salt))
         val dek = ByteArray(LocalSecretStore.DEK_SIZE).also { SecureRandom().nextBytes(it) }
         val header = LocalSecretStore.StoreHeader(
             StoreCodec.magic(),

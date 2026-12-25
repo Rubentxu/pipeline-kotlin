@@ -242,6 +242,9 @@ DECLARED_EXECUTABLES = {
     "scripts/check-process-exits.py": (
         "a guard of the gate: it reads the tree and starts nothing"
     ),
+    "scripts/check-unit-test-hygiene.py": (
+        "a guard of the gate: it reads the tree and starts nothing"
+    ),
     "scripts/check-signing-key-trust.py": (
         "a guard of the gate: it reads the declaration of the signing keys and "
         "starts nothing"

@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.sdk.http
 
+import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import java.net.http.HttpResponse
 import java.nio.ByteBuffer
 import java.security.MessageDigest
@@ -68,7 +69,7 @@ internal class BoundedBodySubscriber(
 ) : HttpResponse.BodySubscriber<BoundedBody> {
 
     private val digest: MessageDigest = try {
-        MessageDigest.getInstance("SHA-256")
+        Sha256.newDigest()
     } catch (e: NoSuchAlgorithmException) {
         throw IllegalStateException("SHA-256 is required by the platform", e)
     }
@@ -194,7 +195,7 @@ internal class BoundedBodySubscriber(
                 // copyOf(prefixSize) so the delivered array is exactly the retained
                 // bytes, not the capacity that happened to be allocated.
                 prefix = prefix.copyOf(prefixSize),
-                sha256 = digest.digest().toHex(),
+                sha256 = Sha256.finish(digest),
                 totalBytes = totalBytes,
                 truncated = totalBytes > maxMaterializedBytes,
             ),
@@ -226,22 +227,4 @@ internal class BoundedBodySubscriber(
         /** Small enough that a short body never allocates a megabyte, large enough to avoid churn. */
         const val INITIAL_PREFIX_CAPACITY: Int = 8 * 1024
     }
-}
-
-private val HEX = "0123456789abcdef".toCharArray()
-
-/**
- * Lower-case hex, written out rather than delegated to `String.format`.
- * `"%02x".format(byte)` is correct but allocates a `Formatter` per byte, and this
- * runs once per response over 32 bytes — cheap enough that the real argument is the
- * other one: a hand-written table cannot be surprised by locale.
-*/
-private fun ByteArray.toHex(): String {
-    val out = CharArray(size * 2)
-    for (i in indices) {
-        val value = this[i].toInt() and 0xFF
-        out[i * 2] = HEX[value ushr 4]
-        out[i * 2 + 1] = HEX[value and 0x0F]
-    }
-    return String(out)
 }

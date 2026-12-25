@@ -101,7 +101,7 @@ class GitCheckoutHardeningTest {
         val result = executor.execute(request("--upload-pack=touch /tmp/pwned"))
 
         assertTrue(result.isFailure, "the checkout accepted a remote that git would read as an option")
-        val message = result.exceptionOrNull()!!.message!!
+        val message = failureMessageOf(result)
         assertTrue(
             message.contains("option"),
             "the refusal must say that git would read the remote as an option; it said: $message",
@@ -129,7 +129,7 @@ class GitCheckoutHardeningTest {
             result.isFailure,
             "the checkout accepted a branch that git would read as an option",
         )
-        val message = result.exceptionOrNull()!!.message!!
+        val message = failureMessageOf(result)
         assertTrue(
             message.contains("branch"),
             "the refusal must say that the BRANCH is the option; it said: $message",
@@ -155,7 +155,7 @@ class GitCheckoutHardeningTest {
             result.isFailure,
             "the checkout accepted a transport it does not support",
         )
-        val message = result.exceptionOrNull()!!.message!!
+        val message = failureMessageOf(result)
         assertTrue(
             message.contains("allowed transports"),
             "the refusal must name the rule it applied; it said: $message",
@@ -180,7 +180,7 @@ class GitCheckoutHardeningTest {
             result.isFailure,
             "the checkout accepted a remote that carries a credential in its argv",
         )
-        val message = result.exceptionOrNull()!!.message!!
+        val message = failureMessageOf(result)
         assertFalse(
             message.contains("s3cr3t"),
             "the refusal repeated the credential it refused to publish; it said: $message",
@@ -392,6 +392,12 @@ class GitCheckoutHardeningTest {
     }
 
     private data class GitResult(val exitCode: Int, val output: String)
+
+    /** The message of the failure [result] ended in; a row with no failure message has nothing to assert on. */
+    private fun failureMessageOf(result: Result<*>): String {
+        val failure = checkNotNull(result.exceptionOrNull()) { "the checkout was expected to fail" }
+        return checkNotNull(failure.message) { "the failure was expected to carry a message" }
+    }
 
     /**
      * Runs the real git, because the question "does git accept this file?" has no

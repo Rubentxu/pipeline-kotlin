@@ -59,12 +59,13 @@ import java.util.concurrent.atomic.AtomicReference
  * case of the row is twice the margin, so the row always answers before the
  * class does.
  *
- * ## Why the clock is the monotonic one
+ * ## Why the bound is a latch timeout and not a clock reading
  *
- * The row measures an ELAPSED time, and [System.nanoTime] is the clock that
- * measures it: a clock that follows the hour of the machine can report an
- * elapsed time the row never had. The clock does not make a busy machine
- * schedule the thread; the MARGIN is what gives the thread its chance.
+ * The row waits on latches with MARGIN as the timeout: a latch that is not
+ * counted down within the margin has not read its answer, and the row
+ * aborts instead of answering about the machine. No clock of the machine
+ * is read; the timeout inside the latch wait is the whole bound, and the
+ * MARGIN is what gives the thread its chance.
  */
 private const val MARGIN_MILLIS = 15_000L
 
@@ -410,14 +411,13 @@ class ConfigurationProviderStartTest {
         // a JVM alive is a thread the next row has to wait for.
         thread.isDaemon = true
         thread.start()
-        val since = System.nanoTime()
         try {
             // The machine has to SCHEDULE the thread before the row can ask
             // anything: a machine that does not give the thread its first
             // instruction in time has not answered, and the row aborts instead of
             // answering about the machine.
-            awaitOrAbort(scheduled, "the machine did not schedule the thread", since)
-            awaitOrAbort(inside, "the start did not reach the provider", since)
+            awaitOrAbort(scheduled, "the machine did not schedule the thread")
+            awaitOrAbort(inside, "the start did not reach the provider")
 
             // The only slot of the budget is free while the first start waits: a second start,
             // which asks nobody, is accepted instead of being refused for lack of room.
@@ -437,7 +437,7 @@ class ConfigurationProviderStartTest {
         // answered. That is a machine that did not give the row its margin, so the
         // row did not measure, and the row says so instead of failing.
         val outcome = waiting.get()
-        assumeTrue(outcome != null, notMeasured("the thread had no answer", since))
+        assumeTrue(outcome != null, notMeasured("the thread had no answer"))
         assertInstanceOf(ServiceStartOutcome.Accepted::class.java, outcome)
     }
 
@@ -679,24 +679,22 @@ class ConfigurationProviderStartTest {
      * An aborted row is a row that did not measure: the reader of the receipt
      * repays it with a free machine, and it is never counted as a pass.
      */
-    private fun awaitOrAbort(latch: CountDownLatch, what: String, sinceNanos: Long) {
-        assumeTrue(latch.await(MARGIN_MILLIS, TimeUnit.MILLISECONDS), notMeasured(what, sinceNanos))
+    private fun awaitOrAbort(latch: CountDownLatch, what: String) {
+        assumeTrue(latch.await(MARGIN_MILLIS, TimeUnit.MILLISECONDS), notMeasured(what))
     }
 
     /**
      * The text of a row that could not read its answer in time.
      *
-     * It names the margin, the clock and the elapsed time, because the reader
-     * has to tell a machine that was too busy from a tree that is broken, and
-     * those three numbers are the evidence there is.
+     * It names the margin and the latch waited on with that timeout, because
+     * the reader has to tell a machine that was too busy from a tree that is
+     * broken, and a latch uncounted at the margin is the evidence there is.
      */
-    private fun notMeasured(what: String, sinceNanos: Long): String {
-        val elapsed = (System.nanoTime() - sinceNanos) / 1_000_000
-        return "$what within the margin of $MARGIN_MILLIS ms; the elapsed time was $elapsed ms, read " +
-            "with the monotonic clock System.nanoTime. The machine did not give the row its margin, so " +
+    private fun notMeasured(what: String): String =
+        "$what within the margin of $MARGIN_MILLIS ms, waited on a latch with that " +
+            "timeout. The machine did not give the row its margin, so " +
             "the row did not measure: the result is NOT MEASURED, and the row has to be paid again " +
             "with a free machine."
-    }
 
     private fun provenanceOf(vararg names: String) = RunConfigurationProvenance(
         provider = "ldap",

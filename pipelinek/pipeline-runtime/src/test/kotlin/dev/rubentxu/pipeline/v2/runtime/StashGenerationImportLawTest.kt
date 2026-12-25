@@ -8,7 +8,7 @@ import dev.rubentxu.pipeline.v2.events.EventSink
 import dev.rubentxu.pipeline.v2.events.StashCreated
 import dev.rubentxu.pipeline.v2.runtime.capture.RetainedStashStore
 import dev.rubentxu.pipeline.v2.runtime.capture.StashFileContent
-import dev.rubentxu.pipeline.v2.runtime.capture.StashGenerationId
+import dev.rubentxu.pipeline.v2.runtime.capture.RetainedStashGenerationId
 import dev.rubentxu.pipeline.v2.runtime.capture.StashGenerationRefusal
 import dev.rubentxu.pipeline.v2.runtime.capture.StashGenerationResult
 import dev.rubentxu.pipeline.v2.runtime.capture.StashGenerationStreamReadPort
@@ -97,10 +97,10 @@ class StashGenerationImportLawTest {
         return sink.appended.filterIsInstance<StashCreated>().last()
     }
 
-    private fun contentOf(id: StashGenerationId): StashGenerationResult.Content =
+    private fun contentOf(id: RetainedStashGenerationId): StashGenerationResult.Content =
         assertInstanceOf(StashGenerationResult.Content::class.java, store().open(id))
 
-    private fun refusalOf(id: StashGenerationId): StashGenerationRefusal =
+    private fun refusalOf(id: RetainedStashGenerationId): StashGenerationRefusal =
         assertInstanceOf(StashGenerationResult.Refused::class.java, store().open(id)).refusal
 
     // ── Reading a generation back ───────────────────────────────────────────────────────────
@@ -108,7 +108,7 @@ class StashGenerationImportLawTest {
     @Test
     fun `a generation replaced by a link after discovery cannot redirect a file read`() {
         stashIn("run-a", "bundle", mapOf("out/a" to "first"), RecordingSink())
-        val id = StashGenerationId("run-a", "bundle", 1)
+        val id = RetainedStashGenerationId("run-a", "bundle", 1)
         val generation = assertInstanceOf(StashGenerationStreamResult.Content::class.java, store().openGenerationStream(id))
         val directory = snapshotOf("run-a", "bundle", 1).parent
         val moved = tempDir.resolve("outside-generation")
@@ -124,7 +124,7 @@ class StashGenerationImportLawTest {
         stashIn("run-a", "bundle", mapOf("out/a" to "same", "out/b" to "original"), RecordingSink())
         Files.delete(workspaceOf("run-a").resolve("out/b"))
         stashIn("run-a", "other", mapOf("out/a" to "same"), RecordingSink())
-        val id = StashGenerationId("run-a", "bundle", 1)
+        val id = RetainedStashGenerationId("run-a", "bundle", 1)
         val generation = assertInstanceOf(StashGenerationStreamResult.Content::class.java, store().openGenerationStream(id))
         val location = snapshotOf("run-a", "bundle", 1).parent
         val original = tempDir.resolve("original-generation")
@@ -140,7 +140,7 @@ class StashGenerationImportLawTest {
     @Test
     fun `the generation keeps its original root when the path is replaced`() {
         stashIn("run-a", "bundle", mapOf("out/a" to "first"), RecordingSink())
-        val id = StashGenerationId("run-a", "bundle", 1)
+        val id = RetainedStashGenerationId("run-a", "bundle", 1)
         val generation = assertInstanceOf(StashGenerationStreamResult.Content::class.java, store().openGenerationStream(id))
         val original = tempDir.resolve("original-root")
         val external = tempDir.resolve("external-root")
@@ -161,9 +161,9 @@ class StashGenerationImportLawTest {
 
     @Test
     fun `a foreign module can implement the stream port`() {
-        val id = StashGenerationId("run-a", "bundle", 1)
+        val id = RetainedStashGenerationId("run-a", "bundle", 1)
         val provider = object : StashGenerationStreamReadPort {
-            override fun openGenerationStream(id: StashGenerationId): StashGenerationStreamResult =
+            override fun openGenerationStream(id: RetainedStashGenerationId): StashGenerationStreamResult =
                 StashGenerationStreamResult.Content(
                     id,
                     listOf(StashStreamFile("a", Sha256.ofText("x"), 1, false) { ByteArrayInputStream("x".toByteArray()) }),
@@ -180,7 +180,7 @@ class StashGenerationImportLawTest {
         repeat(1000) { Files.writeString(snapshot.resolve("out/extra-$it"), "x") }
         val result = assertInstanceOf(
             StashGenerationStreamResult.Refused::class.java,
-            store().openGenerationStream(StashGenerationId("run-a", "bundle", 1)),
+            store().openGenerationStream(RetainedStashGenerationId("run-a", "bundle", 1)),
         )
         assertInstanceOf(StashGenerationRefusal.Unreadable::class.java, result.refusal)
     }
@@ -188,7 +188,7 @@ class StashGenerationImportLawTest {
     @Test
     fun `incremental stash reads each retained file and detects corruption without changing the array contract`() {
         stashIn("run-a", "bundle", mapOf("out/a" to "first", "out/b" to "second"), RecordingSink())
-        val id = StashGenerationId("run-a", "bundle", 1)
+        val id = RetainedStashGenerationId("run-a", "bundle", 1)
         val generation = assertInstanceOf(StashGenerationStreamResult.Content::class.java, store().openGenerationStream(id))
         val files = generation.files.associateBy { it.relPath }
         val first = files.getValue("out/a")
@@ -224,7 +224,7 @@ class StashGenerationImportLawTest {
         assertEquals(1, first.generation, "the first stash of a name states generation 1")
         assertEquals(2, second.generation, "a restash states the next generation")
 
-        val generationOne = contentOf(StashGenerationId("run-a", "bundle", 1))
+        val generationOne = contentOf(RetainedStashGenerationId("run-a", "bundle", 1))
         val read = generationOne.files.associateBy { it.relPath }
         assertEquals(setOf("out/app.txt", "out/lib/x.txt"), read.keys)
         assertArrayEquals("first".toByteArray(), read.getValue("out/app.txt").bytes, "generation 1 is not rewritten")
@@ -236,7 +236,7 @@ class StashGenerationImportLawTest {
             generationOne.files.map { it.relPath to it.sha256 }.toSet(),
             "the read-back names exactly what the event of that capture named",
         )
-        val generationTwo = contentOf(StashGenerationId("run-a", "bundle", 2))
+        val generationTwo = contentOf(RetainedStashGenerationId("run-a", "bundle", 2))
         assertArrayEquals(
             "second".toByteArray(),
             generationTwo.files.single { it.relPath == "out/app.txt" }.bytes,
@@ -249,7 +249,7 @@ class StashGenerationImportLawTest {
         stashIn("run-a", "bundle", mapOf("out/app.txt" to "intact"), sink)
         Files.writeString(snapshotOf("run-a", "bundle", 1).resolve("out/app.txt"), "intakt")
 
-        val refusal = refusalOf(StashGenerationId("run-a", "bundle", 1))
+        val refusal = refusalOf(RetainedStashGenerationId("run-a", "bundle", 1))
 
         val diverged = assertInstanceOf(StashGenerationRefusal.Diverged::class.java, refusal)
         assertEquals("out/app.txt", diverged.relPath)
@@ -262,12 +262,12 @@ class StashGenerationImportLawTest {
         stashIn("run-a", "bundle", mapOf("out/app.txt" to "x"), sink)
 
         for (id in listOf(
-            StashGenerationId("run-a", "bundle", 2),
-            StashGenerationId("run-a", "other", 1),
-            StashGenerationId("run-z", "bundle", 1),
-            StashGenerationId("run-a", "..", 1),
-            StashGenerationId("..", "run-a", 1),
-            StashGenerationId("run-a", "bundle", 0),
+            RetainedStashGenerationId("run-a", "bundle", 2),
+            RetainedStashGenerationId("run-a", "other", 1),
+            RetainedStashGenerationId("run-z", "bundle", 1),
+            RetainedStashGenerationId("run-a", "..", 1),
+            RetainedStashGenerationId("..", "run-a", 1),
+            RetainedStashGenerationId("run-a", "bundle", 0),
         )) {
             assertInstanceOf(StashGenerationRefusal.UnknownGeneration::class.java, refusalOf(id), "$id")
         }
@@ -283,11 +283,11 @@ class StashGenerationImportLawTest {
 
         assertInstanceOf(
             StashGenerationRefusal.Unreadable::class.java,
-            refusalOf(StashGenerationId("run-a", "extra", 1)),
+            refusalOf(RetainedStashGenerationId("run-a", "extra", 1)),
         )
         assertInstanceOf(
             StashGenerationRefusal.Unreadable::class.java,
-            refusalOf(StashGenerationId("run-a", "missing", 1)),
+            refusalOf(RetainedStashGenerationId("run-a", "missing", 1)),
         )
     }
 
@@ -302,7 +302,7 @@ class StashGenerationImportLawTest {
         for (name in listOf("absent", "garbled")) {
             assertInstanceOf(
                 StashGenerationRefusal.Unreadable::class.java,
-                refusalOf(StashGenerationId("run-a", name, 1)),
+                refusalOf(RetainedStashGenerationId("run-a", name, 1)),
                 name,
             )
         }
@@ -325,7 +325,7 @@ class StashGenerationImportLawTest {
         stashIn("run-a", "bundle", mapOf("out/app.txt" to "payload", "out/bin/tool.sh" to "#!/bin/sh\necho hi\n"), sink)
         Files.setPosixFilePermissions(workspaceA.resolve("out/bin/tool.sh"), PosixFilePermissions.fromString("rwxr-xr-x"))
         stashIn("run-a", "bundle", emptyMap(), sink)
-        val exported = contentOf(StashGenerationId("run-a", "bundle", 2))
+        val exported = contentOf(RetainedStashGenerationId("run-a", "bundle", 2))
         val importDir = tempDir.resolve("import-bundle")
         StashImportManifest.write(importDir, "bundle", exported.files)
 
@@ -346,7 +346,7 @@ class StashGenerationImportLawTest {
             PosixFilePermission.OWNER_EXECUTE in Files.getPosixFilePermissions(workspaceB.resolve("out/app.txt")),
             "a file the import does not declare executable is not",
         )
-        val imported = contentOf(StashGenerationId("run-b", "bundle", 1))
+        val imported = contentOf(RetainedStashGenerationId("run-b", "bundle", 1))
         assertEquals(
             exported.files.map { it.relPath to it.sha256 }.toSet(),
             imported.files.map { it.relPath to it.sha256 }.toSet(),

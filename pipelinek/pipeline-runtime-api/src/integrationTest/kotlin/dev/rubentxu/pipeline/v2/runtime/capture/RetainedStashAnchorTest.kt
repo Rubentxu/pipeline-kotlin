@@ -35,7 +35,7 @@ class RetainedStashAnchorTest {
     @Test
     fun `missing generation is unknown and missing manifest is unreadable`() {
         val root = temp.resolve("control")
-        val id = StashGenerationId("run-a", "bundle", 1)
+        val id = RetainedStashGenerationId("run-a", "bundle", 1)
         val store = RetainedStashStore(root)
         fun refusal(): StashGenerationRefusal =
             assertInstanceOf(StashGenerationStreamResult.Refused::class.java, store.openGenerationStream(id)).refusal
@@ -61,7 +61,7 @@ class RetainedStashAnchorTest {
             Files.move(root, temp.resolve("original"))
             Files.move(external, root)
         }
-        val result = store.openGenerationStream(StashGenerationId("run-a", "bundle", 1))
+        val result = store.openGenerationStream(RetainedStashGenerationId("run-a", "bundle", 1))
         val refused = assertInstanceOf(StashGenerationStreamResult.Refused::class.java, result)
         assertInstanceOf(StashGenerationRefusal.Unreadable::class.java, refused.refusal)
     }
@@ -80,7 +80,7 @@ class RetainedStashAnchorTest {
     fun `fallback path reads verified files and refuses symlink and root swaps`() {
         val root = temp.resolve("fallback-control")
         createValidGeneration(root, "run-a", "bundle", 1, mapOf("out/a.txt" to "alpha", "out/sub/b.txt" to "beta"))
-        val id = StashGenerationId("run-a", "bundle", 1)
+        val id = RetainedStashGenerationId("run-a", "bundle", 1)
         val fallbackStore = RetainedStashStore(root, allowSecureDirectoryStream = false)
 
         val opened = assertInstanceOf(
@@ -108,7 +108,7 @@ class RetainedStashAnchorTest {
         val external = temp.resolve("fallback-external")
         createGeneration(root, listOf("a", "b"))
         createGeneration(external, listOf("a"))
-        val id = StashGenerationId("run-a", "bundle", 1)
+        val id = RetainedStashGenerationId("run-a", "bundle", 1)
 
         val swappingStore = RetainedStashStore(root, allowSecureDirectoryStream = false) {
             Files.move(root, temp.resolve("fallback-original"))

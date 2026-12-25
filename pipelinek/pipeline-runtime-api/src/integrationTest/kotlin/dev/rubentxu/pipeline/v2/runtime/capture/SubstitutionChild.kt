@@ -64,7 +64,7 @@ object SubstitutionChild {
             """{"kind":"stash-manifest","name":"bundle","generation":1,"files":[{"relPath":"out/a","sha256":"$digest","sizeBytes":4}]}""",
         )
         val opened = RetainedStashStore(root, allowSecureDirectoryStream = allowSecureDirectoryStream)
-            .openGenerationStream(StashGenerationId("run-a", "bundle", 1))
+            .openGenerationStream(RetainedStashGenerationId("run-a", "bundle", 1))
         if (opened !is StashGenerationStreamResult.Content) {
             outcomes["opened"] = "false"
             outcomes["outcome"] = Outcome.SILENT.name.lowercase()

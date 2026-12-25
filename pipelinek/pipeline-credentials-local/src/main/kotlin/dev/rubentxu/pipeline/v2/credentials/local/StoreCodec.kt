@@ -278,10 +278,17 @@ internal object StoreCodec {
     /**
      * The header the file carries.
      *
+     * The persisted KDF parameters are validated here, against the floor
+     * and against the admissible maximum, before the header is handed to
+     * anyone: a header that asks for less work than the floor allows, or
+     * for more work than a header may demand, is refused as tampered and
+     * never reaches a derivation.
+     *
      * @param bytes the bytes of the store file
      * @return the header
-     * @throws SecretStoreTamperException when the magic is not the store's, or
-     *   the version is one the store does not know
+     * @throws SecretStoreTamperException when the magic is not the store's, the
+     *   version is one the store does not know, or the persisted KDF
+     *   parameters are outside the admissible range
      */
     fun readHeader(bytes: ByteArray): StoreHeader {
         if (bytes.size < HEADER_SIZE) {
@@ -304,6 +311,19 @@ internal object StoreCodec {
         buf.get(salt)
         val wrappedDek = ByteArray(WRAPPED_DEK_SIZE)
         buf.get(wrappedDek)
+        val persisted = KdfParams(m, t, p, salt)
+        if (persisted.isBelowCurrentFloor()) {
+            throw SecretStoreTamperException(
+                "the persisted KDF parameters are below the minimum: " +
+                    "m=$m KiB, t=$t, p=$p asks for less work than the floor allows; the store is refused",
+            )
+        }
+        if (persisted.isAboveAdmissibleMaximum()) {
+            throw SecretStoreTamperException(
+                "the persisted KDF parameters exceed the admissible maximum: " +
+                    "m=$m KiB, t=$t, p=$p asks for more work than a header may demand; the store is refused",
+            )
+        }
         return StoreHeader(magic, version, m, t, p, salt, wrappedDek)
     }
 
@@ -337,9 +357,9 @@ internal object StoreCodec {
     fun newHeader(salt: ByteArray, wrappedDek: ByteArray): StoreHeader = StoreHeader(
         magic(),
         VERSION_CURRENT,
-        CredentialCrypto.OWASP_M,
-        CredentialCrypto.OWASP_T,
-        CredentialCrypto.OWASP_P,
+        KdfParams.OWASP_MIN.m,
+        KdfParams.OWASP_MIN.t,
+        KdfParams.OWASP_MIN.p,
         salt,
         wrappedDek,
     )

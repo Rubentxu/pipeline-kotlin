@@ -37,23 +37,40 @@ internal object CredentialCrypto {
     const val WRAPPED_DEK_SIZE = DEK_SIZE + 8
 
     /**
-     * The key that wraps the data key, derived from the passphrase.
+     * The key that wraps the data key, derived from the passphrase under
+     * [params].
+     *
+     * The parameters are used exactly as given: the caller hands in the
+     * values the store header persisted, so a store published at the floor
+     * derives at the floor and a store published above it derives above
+     * it. Parameters below the floor or above the admissible maximum are
+     * refused before any derivation runs.
      *
      * @param passphrase the passphrase of the store
-     * @param salt the salt the header carries
+     * @param params the parameters the header of the store persisted
      * @return the key-encryption key
+     * @throws IllegalArgumentException when the parameters are below the
+     *   floor or above the admissible maximum
      */
-    fun deriveKek(passphrase: CharArray, salt: ByteArray): ByteArray {
+    fun deriveKek(passphrase: CharArray, params: KdfParams): ByteArray {
+        require(!params.isBelowCurrentFloor()) {
+            "the KDF parameters are below the minimum: " +
+                "m=${params.m} KiB, t=${params.t}, p=${params.p} asks for less work than the floor allows"
+        }
+        require(!params.isAboveAdmissibleMaximum()) {
+            "the KDF parameters exceed the admissible maximum: " +
+                "m=${params.m} KiB, t=${params.t}, p=${params.p} asks for more work than a header may demand"
+        }
         // Argon2id = Argon2Parameters.ARGON2_id = 2 (BouncyCastle convention)
-        val params = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
-            .withMemoryAsKB(OWASP_M)
-            .withIterations(OWASP_T)
-            .withParallelism(OWASP_P)
-            .withSalt(salt)
+        val argon = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
+            .withMemoryAsKB(params.m)
+            .withIterations(params.t)
+            .withParallelism(params.p)
+            .withSalt(params.salt)
             .build()
 
         val generator = Argon2BytesGenerator()
-        generator.init(params)
+        generator.init(argon)
 
         val kek = ByteArray(DEK_SIZE)
         generator.generateBytes(passphrase, kek)

@@ -32,7 +32,7 @@ import java.util.concurrent.locks.ReentrantLock
 /**
  * Local credential store using envelope encryption.
  * ## Design (— rung ii)
- * - KEK derives from passphrase via Argon2id (OWASP floor: m≥19456 KiB, t≥2, p≥1)
+ * - KEK derives from passphrase via Argon2id under the parameters the header persists (floor: m≥19456 KiB, t≥2, p≥1)
  * - DEK is random 256-bit, wrapped by KEK (envelope tier ii)
  * Per-entry: with random 96-bit nonce + AAD
  * - AAD = magic ‖ version ‖ kdfParams ‖ credentialId (anti-rename/swap)
@@ -185,16 +185,17 @@ class LocalSecretStore(
 
     /**
      * Derives the key that wraps this store's data key, as a buffer this store
-     * owns.
+     * owns, under the parameters [header] persisted.
      *
      * Every derivation this store performs goes through here, so the counter
      * above counts all of them and not only the ones somebody remembered to
      * count. The key comes back in a buffer, because a key that nobody owns is
      * a key nobody wipes.
      */
-    private fun deriveKek(salt: ByteArray): SecretBuffer {
+    private fun deriveKek(header: StoreHeader): SecretBuffer {
         passphraseValidations.incrementAndGet()
-        return secret(CredentialCrypto.deriveKek(passphrase, salt))
+        val persisted = KdfParams(header.kdfM, header.kdfT, header.kdfP, header.kdfSalt)
+        return secret(CredentialCrypto.deriveKek(passphrase, persisted))
     }
 
     /**
@@ -260,7 +261,7 @@ class LocalSecretStore(
     private fun validatePassphrase(fileBytes: ByteArray) {
         if (passphraseAccepted) return
         val hdr = readHeader(fileBytes)
-        val kek = deriveKek(hdr.kdfSalt)
+        val kek = deriveKek(hdr)
         try {
             secret(CredentialCrypto.unwrapDek(kek.bytes(), hdr.wrappedDek)).wipe()
         } finally {
@@ -361,7 +362,7 @@ class LocalSecretStore(
         }
         val fileBytes = readStoreFile()
         val header = readHeader(fileBytes)
-        val kek = deriveKek(header.kdfSalt)
+        val kek = deriveKek(header)
         return Snapshot(header, fileBytes, kek)
     }
 
@@ -404,36 +405,6 @@ class LocalSecretStore(
         val entries: MutableMap<String, StoreEntry>,
         val migrated: Boolean,
     )
-
-    /**
-     * KDF parameters for Argon2id.
-     * Nested as LocalSecretStore.KdfParams so that LocalSecretStore.KdfParams.OWASP_MIN.m works.
-*/
-    data class KdfParams(
-        val m: Int,
-        val t: Int,
-        val p: Int,
-        val salt: ByteArray,
-    ) {
-        companion object {
-            val OWASP_MIN = KdfParams(OWASP_M, OWASP_T, OWASP_P, ByteArray(0))
-        }
-
-        override fun equals(other: Any?): Boolean {
-            if (this === other) return true
-            if (javaClass != other?.javaClass) return false
-            other as KdfParams
-            return m == other.m && t == other.t && p == other.p && salt.contentEquals(other.salt)
-        }
-
-        override fun hashCode(): Int {
-            var result = m
-            result = 31 * result + t
-            result = 31 * result + p
-            result = 31 * result + salt.contentHashCode()
-            return result
-        }
-    }
 
     companion object {
         /**
@@ -674,7 +645,7 @@ class LocalSecretStore(
         requireOpen()
         withExclusiveLock {
             val source = loadOrCreateHeader()
-            val kek = deriveKek(source.kdfSalt)
+            val kek = deriveKek(source)
             try {
                 // Load or generate DEK
                 val dek = secret(
@@ -1001,7 +972,7 @@ class LocalSecretStore(
 
             val fileBytes = readStoreFile()
             val source = readHeader(fileBytes)
-            val kek = deriveKek(source.kdfSalt)
+            val kek = deriveKek(source)
             try {
                 // Get DEK from header (reuse existing DEK)
                 val dek = secret(CredentialCrypto.unwrapDek(kek.bytes(), source.wrappedDek))

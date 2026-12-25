@@ -11,7 +11,7 @@ import dev.rubentxu.pipeline.v2.domain.step.artifact.MaterializationRequest
 import dev.rubentxu.pipeline.v2.domain.workspace.ExecutionLocation
 import dev.rubentxu.pipeline.v2.domain.workspace.WorkspaceLease
 import dev.rubentxu.pipeline.v2.runtime.capture.RetainedStashStore
-import dev.rubentxu.pipeline.v2.runtime.capture.StashGenerationId
+import dev.rubentxu.pipeline.v2.runtime.capture.RetainedStashGenerationId
 import dev.rubentxu.pipeline.v2.runtime.capture.StashGenerationRefusal
 import dev.rubentxu.pipeline.v2.runtime.capture.StashGenerationStreamResult
 import dev.rubentxu.pipeline.v2.runtime.durable.WorkspaceResolver
@@ -488,9 +488,9 @@ class StashOperationsAdapter(
         restoreRoot: Path,
         workspaceRoot: Path,
     ): StashResult {
-        val generationId = StashGenerationId(runIdString, input.name, resolved.generation)
+        val retainedGenerationId = RetainedStashGenerationId(runIdString, input.name, resolved.generation)
         val inventoriedFiles =
-            when (val opened = RetainedStashStore(controlDirRoot).openGenerationStream(generationId)) {
+            when (val opened = RetainedStashStore(controlDirRoot).openGenerationStream(retainedGenerationId)) {
                 is StashGenerationStreamResult.Refused -> {
                     val reason = "unstash '${input.name}' failed: ${describeGenerationRefusal(opened.refusal)}"
                     eventSink.append(stashFailedEvent(input.name, "unstash", reason))

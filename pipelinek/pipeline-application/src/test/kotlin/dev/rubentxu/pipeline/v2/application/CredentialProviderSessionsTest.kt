@@ -502,18 +502,14 @@ class CredentialProviderSessionsTest {
         CompletableFuture.supplyAsync({ sessions.ask(OWNER, provider, execution, credentialId, "string") }, executor)
 
     private fun awaitAsks(count: Int) {
-        val limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (sessions.pendingAsks() != count) {
-            if (System.nanoTime() > limit) fail<Unit>("expected $count pending asks, saw ${sessions.pendingAsks()}")
-            Thread.sleep(2)
+        if (!sessions.awaitPendingAsks(count)) {
+            fail<Unit>("expected $count pending asks, saw ${sessions.pendingAsks()}")
         }
     }
 
     private fun awaitWaitingPolls(count: Int) {
-        val limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (sessions.waitingPolls() != count) {
-            if (System.nanoTime() > limit) fail<Unit>("expected $count waiting polls, saw ${sessions.waitingPolls()}")
-            Thread.sleep(2)
+        if (!sessions.awaitWaitingPolls(count)) {
+            fail<Unit>("expected $count waiting polls, saw ${sessions.waitingPolls()}")
         }
     }
 

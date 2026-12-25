@@ -58,8 +58,9 @@ import org.junit.jupiter.api.Test
  * ## The guarantee
  * A registered secret does not survive in the record of a run. Every surface
  * that can hold a sentence — the content of an echo, the message of a failure,
- * the reason a stage was skipped, the URL of a remote — is masked before the
- * event reaches the sink that keeps it.
+ * the reason a stage was skipped, the URL of a remote, the detail a provider
+ * reported for a compensation, the URI an agent was resolved from — is masked
+ * before the event reaches the sink that keeps it.
  *
  * ## Why this is a census and not a sample
  * The list of surfaces is a property of the event taxonomy, not of one step: a
@@ -78,7 +79,34 @@ import org.junit.jupiter.api.Test
  * The typed value a step returns to the pipeline is not a surface of this
  * record: it is exact on purpose, and it reaches the pipeline in memory. This
  * census is about what the run KEEPS, not about what the pipeline RECEIVES.
-
+ *
+ * ## The non-surfaces, declared and justified
+ * Candidates are derived by TYPE: every plain-`String` field of every kind
+ * (directly, or as the element of a list) is presumed a surface until it is
+ * declared here not to be one, so a new free-text field is caught whatever it
+ * is named. The declared non-surfaces, by the reason each name is never prose:
+ * identity and correlation (`eventId`, `runId`, `ownerId`, `opId`, `id`,
+ * `targetId`, `sagaId`, `actionId`, `compensationId`, `compensationOpId`,
+ * `publicationId`) — scrubbing one would break the correlation it exists for;
+ * digests and revisions (`sha`, `sha256`, `previousSha`, `newSha`,
+ * `planFingerprint`) — hashes, verified by recomputation; names the script
+ * itself chooses and other events reference (`stageName`, `stepName`,
+ * `stepType`, `branch`, `branchName`, `stageOrStep`, `stepKey`, `name`,
+ * `label`, `agentLabel`, `slot`, `resource`, `resourceRef`, `submitter`,
+ * `reportName`) — identifiers, not sentences a process wrote; closed tokens
+ * (`outcome`, `state`, `stageOutcome`, `action`, `timeoutAction`, `operation`,
+ * `method`, `accepted`, `phase`, `policy`, `law`, `format`, `osName`) —
+ * vocabulary values, never a sentence; directive and registry vocabulary
+ * (`directiveKey`, `requirement`, `registryKind`, `emittedBy`); paths and
+ * locations (`scriptPath`, `changelogPath`, `path`, `previousPath`,
+ * `restoredTo`, `workspaceRoot`, `reportDir`, `targetPath`); and lists of
+ * identifiers (`directiveKeys`, `patterns`, `selectedConditions`,
+ * `skippedConditions`, `compensatedActions`, `entryPoints`). Fields nested
+ * inside entry lists carry the same identifier classes (paths, digests,
+ * names) and are not prose; the one nested prose field is a diagnostic's
+ * `message`, which the sink scrubs. A new `String` field that is none of the
+ * above is a surface by construction: entering it in the sink and in this
+ * census is the price of adding it, which is the point of the census.
  */
 class RedactingEventSinkSurfacesTest {
 
@@ -229,12 +257,19 @@ class RedactingEventSinkSurfacesTest {
          * One row per kind of the taxonomy that carries free text, with the secret
          * sitting in that free text and nowhere else.
          */
+        @Suppress("DEPRECATION") // AgentResolved has no producer but is part of the sealed hierarchy.
         val surfaces: List<Pair<String, DomainEvent>> = listOf(
+            "AgentResolved" to AgentResolved(
+                EVENT_ID, RUN_ID, 0L, NOW, "agent", remoteUri = SECRET,
+            ),
             "ArtifactArchiveFailed" to ArtifactArchiveFailed(
                 EVENT_ID, RUN_ID, 0L, NOW, reason = SECRET,
             ),
             "CatchErrorTriggered" to CatchErrorTriggered(
                 EVENT_ID, RUN_ID, 0L, NOW, "stage", null, CatchErrorBuildResult.Success, message = SECRET,
+            ),
+            "CompensationFinished" to CompensationFinished(
+                EVENT_ID, RUN_ID, 0L, NOW, "saga", "action", "compensation", "slot", "FAILED", detail = SECRET,
             ),
             "CompilationFinished" to CompilationFinished(
                 EVENT_ID, RUN_ID, 0L, NOW, CacheKey("k", CacheKey.V1),

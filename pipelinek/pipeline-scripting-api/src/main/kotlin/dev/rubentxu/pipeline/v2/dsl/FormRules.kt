@@ -76,7 +76,7 @@ internal object FormRules {
      * text is any text. A widget outside that is a capability the engine does not have, and a
      * field that asks for it is refused where it is declared.
      */
-    private fun honours(type: String, widget: FormWidget): Boolean = when (type) {
+    fun honours(type: String, widget: FormWidget): Boolean = when (type) {
         RunInputs.TYPE_BOOLEAN -> widget == FormWidget.TOGGLE
         RunInputs.TYPE_CHOICE -> widget == FormWidget.SELECT
         RunInputs.TYPE_DYNAMIC -> widget == FormWidget.SELECT

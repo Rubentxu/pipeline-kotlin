@@ -290,6 +290,51 @@ class PipelineFormTest {
     }
 
     @Test
+    fun `the published widget compatibility rule matches the DSL form rule for every pair`() {
+        val types = listOf(
+            RunInputs.TYPE_STRING,
+            RunInputs.TYPE_BOOLEAN,
+            RunInputs.TYPE_CHOICE,
+            RunInputs.TYPE_DYNAMIC,
+        )
+        for (type in types) {
+            for (widget in FormWidget.entries) {
+                val allowed = FormDescription.honoursWidget(type, widget)
+                val build = {
+                    pipeline {
+                        parameters {
+                            when (type) {
+                                RunInputs.TYPE_STRING -> string("p")
+                                RunInputs.TYPE_BOOLEAN -> boolean("p")
+                                RunInputs.TYPE_CHOICE -> choice("p", values = listOf("a", "b"))
+                                RunInputs.TYPE_DYNAMIC -> dynamic("p", providerId = "envs")
+                                else -> error("unexpected type $type")
+                            }
+                        }
+                        form {
+                            field("p", widget = widget)
+                        }
+                    }
+                }
+                if (allowed) {
+                    assertEquals(widget, build().form!!.fields.single().widget, "$type with $widget")
+                } else {
+                    val refusal = assertThrows(
+                        IllegalArgumentException::class.java,
+                        { build() },
+                        "expected '$type' with '$widget' to be refused",
+                    )
+                    assertTrue(
+                        refusal.message!!.contains("the-form-asks-for-a-widget-the-type-cannot-honour"),
+                        "unexpected refusal for $type with $widget: ${refusal.message}",
+                    )
+                }
+            }
+        }
+        assertFalse(FormDescription.honoursWidget("unknown", FormWidget.TEXT))
+    }
+
+    @Test
     fun `the section of the description is a section a standard reader ignores`() {
         val spec = pipeline {
             parameters {

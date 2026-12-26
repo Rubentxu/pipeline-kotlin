@@ -75,6 +75,15 @@ object FormDescription {
         }
     }
 
+    /**
+     * Whether a field edited with [widget] can hold a value of [type].
+     *
+     * Delegates to the single compatibility rule enforced when a form is declared, so manifest
+     * readers that describe a form and the DSL that accepts it cannot disagree about which
+     * widgets a parameter type can honour. A type this product does not know honours no widget.
+     */
+    fun honoursWidget(type: String, widget: FormWidget): Boolean = FormRules.honours(type, widget)
+
     private fun pageOf(page: FormPage, declared: Map<String, ParameterSpec>): JsonObject =
         buildJsonObject {
             put("id", JsonPrimitive(page.id))

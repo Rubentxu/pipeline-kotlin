@@ -1,6 +1,8 @@
 package dev.rubentxu.pipeline.v2.application
 
+import dev.rubentxu.pipeline.v2.domain.FormWidget
 import dev.rubentxu.pipeline.v2.domain.ParameterDefault
+import dev.rubentxu.pipeline.v2.domain.ParameterOptionSource
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.service.ServiceCodec
 import kotlinx.serialization.json.Json
@@ -216,6 +218,96 @@ class ParameterManifestTest {
     }
 
     @Test
+    fun `a guided manifest accepts only widgets compatible with the declared parameter type`() {
+        val contract = listOf(
+            ParameterSpec("SERVICE", "string"),
+            ParameterSpec("NOTE", "string", defaultValue = ParameterDefault.Text("line1\nline2"), description = "first\nsecond", required = false),
+            ParameterSpec("PUBLISH", "boolean", defaultValue = ParameterDefault.Flag(false), required = false),
+            ParameterSpec("STAGE", "choice", ParameterDefault.Text("dev"), listOf("dev", "prod"), required = false),
+            ParameterSpec("ENV", "dynamic", options = ParameterOptionSource("envs"), required = false),
+        )
+        val allowedWidgets = mapOf(
+            "SERVICE" to setOf("text", "textarea"),
+            "NOTE" to setOf("text", "textarea"),
+            "PUBLISH" to setOf("toggle"),
+            "STAGE" to setOf("select"),
+            "ENV" to setOf("select"),
+        )
+        val flat = assertInstanceOf(
+            ParameterManifestReading.Read::class.java,
+            ParameterManifest.read(ParameterManifest.encode(SCRIPT_SHA, contract, ENGINE_VERSION)),
+        )
+        for (spec in contract) {
+            for (widget in FormWidget.entries.map { it.name.lowercase() }) {
+                val text = singleFieldGuidedManifest(contract, spec.name, widget)
+                if (widget in allowedWidgets.getValue(spec.name)) {
+                    val read = assertInstanceOf(
+                        ParameterManifestReading.Read::class.java,
+                        ParameterManifest.read(text),
+                        "expected '${spec.type}' parameter '${spec.name}' to accept widget '$widget'",
+                    )
+                    assertEquals(flat.manifest.contractSha256, read.manifest.contractSha256)
+                    assertEquals(contract, read.manifest.contract)
+                } else {
+                    val refused = assertInstanceOf(
+                        ParameterManifestReading.Unreadable::class.java,
+                        ParameterManifest.read(text),
+                        "expected '${spec.type}' parameter '${spec.name}' to reject widget '$widget'",
+                    )
+                    assertTrue(spec.name in refused.detail, "refusal must name '${spec.name}': ${refused.detail}")
+                    assertTrue(widget in refused.detail, "refusal must name '$widget': ${refused.detail}")
+                    assertTrue(spec.type in refused.detail, "refusal must name '${spec.type}': ${refused.detail}")
+                }
+            }
+        }
+        val unknownTypeContract = listOf(ParameterSpec("MYSTERY", "mystery"))
+        assertRefusedNaming(singleFieldGuidedManifest(unknownTypeContract, "MYSTERY", "text"), "MYSTERY")
+    }
+
+    @Test
+    fun `an incompatible widget is rejected inside pages, groups and top-level fields`() {
+        val contract = listOf(ParameterSpec("PUBLISH", "boolean", ParameterDefault.Flag(false), required = false))
+        val document = documentOf(ParameterManifest.encode(SCRIPT_SHA, contract, ENGINE_VERSION))
+        val forms = listOf(
+            """{"schema":"pipelinek.form-ui/1","pages":[{"id":"p","groups":[],"fields":[{"name":"PUBLISH","widget":"textarea"}]}],"groups":[],"fields":[]}""",
+            """{"schema":"pipelinek.form-ui/1","pages":[],"groups":[{"id":"g","fields":[{"name":"PUBLISH","widget":"textarea"}]}],"fields":[]}""",
+            """{"schema":"pipelinek.form-ui/1","pages":[],"groups":[],"fields":[{"name":"PUBLISH","widget":"textarea"}]}""",
+        )
+        for (form in forms) {
+            val text = JsonObject(document + ("form" to Json.parseToJsonElement(form))).toString()
+            assertRefusedNaming(text, "PUBLISH")
+        }
+    }
+
+    @Test
+    fun `a guided textarea manifest preserves newlines, valid choices and execution digest`() {
+        val contract = listOf(
+            ParameterSpec("NOTE", "string", defaultValue = ParameterDefault.Text("alpha\nbeta"), description = "line one\nline two", required = false),
+            ParameterSpec("STAGE", "choice", ParameterDefault.Text("dev"), listOf("dev", "prod"), required = false),
+            ParameterSpec("ENV", "dynamic", options = ParameterOptionSource("envs"), required = false),
+        )
+        val form = """{"schema":"pipelinek.form-ui/1","pages":[],"groups":[],"fields":[""" +
+            """{"name":"NOTE","widget":"textarea"},""" +
+            """{"name":"STAGE","widget":"select"},""" +
+            """{"name":"ENV","widget":"select"}]}"""
+        val flat = assertInstanceOf(
+            ParameterManifestReading.Read::class.java,
+            ParameterManifest.read(ParameterManifest.encode(SCRIPT_SHA, contract, ENGINE_VERSION)),
+        )
+        val guided = assertInstanceOf(
+            ParameterManifestReading.Read::class.java,
+            ParameterManifest.read(
+                ParameterManifest.encode(SCRIPT_SHA, contract, ENGINE_VERSION, Json.parseToJsonElement(form).jsonObject),
+            ),
+        )
+        assertEquals(flat.manifest.contractSha256, guided.manifest.contractSha256)
+        assertEquals(ParameterDefault.Text("alpha\nbeta"), guided.manifest.contract[0].defaultValue)
+        assertEquals("line one\nline two", guided.manifest.contract[0].description)
+        assertEquals(listOf("dev", "prod"), guided.manifest.contract[1].choices)
+        assertEquals(ParameterOptionSource("envs"), guided.manifest.contract[2].options)
+    }
+
+    @Test
     fun `the digest of a script is the SHA-256 of its bytes`(@TempDir root: Path) {
         val script = root.resolve("empty.pipeline.kts")
         Files.write(script, ByteArray(0))
@@ -237,6 +329,14 @@ class ParameterManifestTest {
     private fun assertRefusedNaming(text: String, fault: String) {
         val refused = assertInstanceOf(ParameterManifestReading.Unreadable::class.java, ParameterManifest.read(text))
         assertTrue(fault in refused.detail, "the refusal does not name '$fault': ${refused.detail}")
+    }
+
+    private fun singleFieldGuidedManifest(contract: List<ParameterSpec>, name: String, widget: String): String {
+        val form = "{\"schema\":\"pipelinek.form-ui/1\",\"pages\":[" +
+            "{\"id\":\"one\",\"groups\":[],\"fields\":[{\"name\":\"$name\",\"widget\":\"$widget\"}]}]," +
+            "\"groups\":[],\"fields\":[]}"
+        val document = documentOf(ParameterManifest.encode(SCRIPT_SHA, contract, ENGINE_VERSION))
+        return JsonObject(document + ("form" to Json.parseToJsonElement(form))).toString()
     }
 
     /** The flat manifest of [contract] carrying a two-page presentation beside it. */

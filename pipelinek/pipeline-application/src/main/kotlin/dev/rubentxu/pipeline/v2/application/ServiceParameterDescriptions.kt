@@ -49,8 +49,10 @@ internal sealed interface ServiceParameterDescribing {
  *    `the-script-has-no-approved-manifest` otherwise.
  * 3. The manifest is at most [ParameterManifest.MAX_BYTES] and of this build's closed shape,
  *    with the one agreed `form` extension judged under its own closed keys beside the
- *    contract: `the-manifest-is-not-readable` otherwise. The presentation never enters the
- *    digest, so a guided manifest describes the same executable declaration as the flat one.
+ *    contract and each placed widget compatible with its parameter type via
+ *    [dev.rubentxu.pipeline.v2.dsl.FormDescription.honoursWidget]: `the-manifest-is-not-readable`
+ *    otherwise. The presentation never enters the digest, so a guided manifest describes the
+ *    same executable declaration as the flat one.
  * 4. Its contract is the one its digest names: `the-manifest-contract-does-not-match-its-digest`
  *    otherwise, which is a manifest edited by hand after it was written.
  * 5. Its declaration is one a start accepts, judged by [RunInputs.declarationRefusal]: the reason
@@ -61,6 +63,10 @@ internal sealed interface ServiceParameterDescribing {
  *
  * The checks that read the manifest come before the one that reads the script, so a script is
  * digested only when there is an approved declaration to compare it with.
+ *
+ * Describing reports an already-approved declaration without compiling the script; approving a
+ * script happens when the operator writes the manifest, and validating concrete parameter values
+ * happens when a run is admitted.
  */
 internal class ApprovedManifestDescriber(
     private val admission: ServiceStartAdmission,

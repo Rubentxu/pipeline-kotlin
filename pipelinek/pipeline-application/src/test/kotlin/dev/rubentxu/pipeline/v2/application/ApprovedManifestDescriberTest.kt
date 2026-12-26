@@ -79,6 +79,32 @@ class ApprovedManifestDescriberTest {
     }
 
     @Test
+    fun `a guided manifest with a widget incompatible with its parameter type is refused before describing`() {
+        val incompatible = listOf(
+            "string-toggle" to """{"schema":"pipelinek.form-ui/1","pages":[],"groups":[],"fields":[{"name":"target","widget":"toggle"}]}""",
+            "string-select" to """{"schema":"pipelinek.form-ui/1","pages":[],"groups":[],"fields":[{"name":"target","widget":"select"}]}""",
+            "boolean-textarea" to """{"schema":"pipelinek.form-ui/1","pages":[],"groups":[],"fields":[{"name":"publish","widget":"textarea"}]}""",
+            "choice-text" to """{"schema":"pipelinek.form-ui/1","pages":[],"groups":[],"fields":[{"name":"region","widget":"text"}]}""",
+            "dynamic-text" to """{"schema":"pipelinek.form-ui/1","pages":[],"groups":[],"fields":[{"name":"env","widget":"text"}]}""",
+        )
+        val contract = CONTRACT + listOf(
+            ParameterSpec("publish", "boolean", ParameterDefault.Flag(false), required = false),
+            ParameterSpec("env", "dynamic", options = dev.rubentxu.pipeline.v2.domain.ParameterOptionSource("envs"), required = false),
+        )
+        val script = Files.writeString(scripts.resolve(SCRIPT), BODY)
+        for ((label, form) in incompatible) {
+            val text = ParameterManifest.encode(
+                ParameterManifest.digestOf(script), contract, ENGINE_VERSION, Json.parseToJsonElement(form).jsonObject,
+            )
+            Files.writeString(scripts.resolve(SCRIPT + ParameterManifest.SUFFIX), text)
+            val result = describe(SCRIPT)
+            val refused = assertInstanceOf(ServiceParameterDescribing.Refused::class.java, result, label)
+            val refusal = assertInstanceOf(ServiceRefusal.DescribeParametersRefused::class.java, refused.refusal, label)
+            assertEquals("the-manifest-is-not-readable", refusal.reason, "$label: ${refusal.detail}")
+        }
+    }
+
+    @Test
     fun `a script that does not compile is described by its approved manifest, because nothing compiles it`() {
         approved(SCRIPT, "this is not ( kotlin", CONTRACT)
 

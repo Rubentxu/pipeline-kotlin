@@ -6,6 +6,7 @@ import dev.rubentxu.pipeline.v2.domain.ParameterOperand
 import dev.rubentxu.pipeline.v2.domain.ParameterOperator
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
 import dev.rubentxu.pipeline.v2.domain.digest.Sha256
+import dev.rubentxu.pipeline.v2.dsl.FormDescription
 import dev.rubentxu.pipeline.v2.service.ParameterContractCodec
 import dev.rubentxu.pipeline.v2.service.ServiceCodec
 import kotlinx.serialization.SerializationException
@@ -104,9 +105,12 @@ internal object ParameterManifest {
     /**
      * The manifest [text] is, or why it is none.
      *
-     * The reading checks the SHAPE and nothing else: whether the contract is the one its digest
-     * names, and whether the script is the one the manifest was approved for, is the business of
-     * whoever reads the manifest for a script.
+     * The reading checks the manifest shape and, when a `form` is present, its structure and
+     * widget-to-type compatibility against the contract via [FormDescription.honoursWidget].
+     * It does NOT approve or validate execution: verifying that the contract matches its digest
+     * and the script's bytes, checking [dev.rubentxu.pipeline.v2.dsl.RunInputs.declarationRefusal]
+     * and validating concrete parameter values for a run are the business of describing and
+     * execution admission respectively.
      */
     fun read(text: String): ParameterManifestReading {
         val document = try {
@@ -156,7 +160,7 @@ internal object ParameterManifest {
         }
         val form = when (val element = fields[FIELD_FORM]) {
             null -> null
-            is JsonObject -> when (val refusal = FormPresentationJudgment.refusalOf(element, contract.map { it.name }.toSet())) {
+            is JsonObject -> when (val refusal = FormPresentationJudgment.refusalOf(element, contract)) {
                 null -> element
                 else -> return ParameterManifestReading.Unreadable(refusal)
             }
@@ -203,11 +207,16 @@ internal object FormPresentationJudgment {
      * The design is judged against exactly what a reader of the presentation judges: the one
      * UI schema version this build reads, closed keys at the form, page, group and field
      * levels, every list present, page and group identities claimed once, every placed field
-     * declared by the contract, claimed once and asking for a widget this build draws, and
-     * every condition readable with its ordering literals base-ten integers. Each refusal
-     * names the field, key or schema at fault.
+     * declared by the contract, claimed once and asking for a widget this build draws that its
+     * declared parameter type can honour via [FormDescription.honoursWidget], and every
+     * condition readable with its ordering literals base-ten integers. Each refusal names the
+     * field, key or schema at fault.
+     *
+     * This judges presentation compatibility for describing a manifest only; it does not
+     * approve the script or validate runtime parameter values.
      */
-    fun refusalOf(form: JsonObject, declared: Set<String>): String? {
+    fun refusalOf(form: JsonObject, contract: List<ParameterSpec>): String? {
+        val declared = contract.associateBy { it.name }
         unknownKeyOf(form.keys, FORM_KEYS, ParameterManifest.FIELD_FORM)?.let { return it }
         val schema = form.text("schema") ?: return "the presentation form's 'schema' is not a text"
         if (schema != FORM_UI_SCHEMA) {
@@ -244,7 +253,7 @@ internal object FormPresentationJudgment {
     private fun fieldsRefusalOf(
         list: JsonArray,
         where: String,
-        declared: Set<String>,
+        declared: Map<String, ParameterSpec>,
         claimed: MutableSet<String>,
     ): String? {
         for ((index, entry) in list.withIndex()) {
@@ -253,13 +262,15 @@ internal object FormPresentationJudgment {
             unknownKeyOf(field.keys, FORM_FIELD_KEYS, at)?.let { return it }
             val name = field.text("name")?.takeIf { it.isNotBlank() }
                 ?: return "the field at $at names no parameter"
-            if (name !in declared) {
-                return "the presentation places the parameter '$name' at $at, which the contract does not declare"
-            }
+            val spec = declared[name]
+                ?: return "the presentation places the parameter '$name' at $at, which the contract does not declare"
             if (!claimed.add(name)) return "the presentation claims the parameter '$name' twice, at $at"
-            val widget = field.text("widget") ?: return "the field '$name' at $at asks for no widget"
-            if (widget !in FORM_WIDGETS) {
-                return "the field '$name' asks for the widget '$widget', which this build does not draw"
+            val widgetName = field.text("widget") ?: return "the field '$name' at $at asks for no widget"
+            val widget = FORM_WIDGETS[widgetName]
+                ?: return "the field '$name' asks for the widget '$widgetName', which this build does not draw"
+            if (!FormDescription.honoursWidget(spec.type, widget)) {
+                return "the field '$name' asks for the widget '$widgetName', and a parameter of the type " +
+                    "'${spec.type}' cannot be edited with it"
             }
             if (field.containsKey("label") && field.text("label") == null) {
                 return "the field '$name' at $at.label is not a text"
@@ -277,7 +288,7 @@ internal object FormPresentationJudgment {
     private fun groupsRefusalOf(
         list: JsonArray,
         where: String,
-        declared: Set<String>,
+        declared: Map<String, ParameterSpec>,
         claimed: MutableSet<String>,
         groupIds: MutableSet<String>,
     ): String? {
@@ -352,7 +363,7 @@ internal object FormPresentationJudgment {
     private val FORM_GROUP_KEYS: Set<String> = setOf("id", "title", "fields")
     private val FORM_FIELD_KEYS: Set<String> =
         setOf("name", "label", "widget", "required", "requiredWhen", "visibleWhen")
-    private val FORM_WIDGETS: Set<String> = FormWidget.entries.mapTo(HashSet()) { it.name.lowercase() }
+    private val FORM_WIDGETS: Map<String, FormWidget> = FormWidget.entries.associateBy { it.name.lowercase() }
     private val FORM_ORDERING_OPERATORS: Set<ParameterOperator> = setOf(
         ParameterOperator.LESS_THAN,
         ParameterOperator.LESS_OR_EQUAL,

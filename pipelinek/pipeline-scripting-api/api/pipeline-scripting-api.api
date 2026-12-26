@@ -73,6 +73,7 @@ public final class dev/rubentxu/pipeline/v2/dsl/FormDescription {
 	public static final field DECLARED_FORM Ljava/lang/String;
 	public static final field INSTANCE Ldev/rubentxu/pipeline/v2/dsl/FormDescription;
 	public static final field UI_SCHEMA Ljava/lang/String;
+	public final fun honoursWidget (Ljava/lang/String;Ldev/rubentxu/pipeline/v2/domain/FormWidget;)Z
 	public final fun uiSchemaOf (Ljava/util/List;Ldev/rubentxu/pipeline/v2/domain/FormDescriptor;)Lkotlinx/serialization/json/JsonObject;
 }
 

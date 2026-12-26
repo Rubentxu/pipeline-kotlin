@@ -23,10 +23,10 @@ What it refuses, with the reason on stderr and a nonzero exit status:
   - a report whose declared counters contradict its contained `<testsuite>` or
     `<testcase>` elements (for example a `<failure>` or `<error>` child when
     the header declares `0`, a skipped mismatch, or a testcase count mismatch);
-  - a report with invalid structure (nested `<testsuites>`, `<testcase>` outside
-    `<testsuite>`, outcome element outside `<testcase>`, `<testsuite>` or
-    `<testcase>` nested inside `<testcase>`, or multiple outcomes on a single
-    `<testcase>`).
+  - a report with invalid structure (namespaced elements, nested `<testsuites>`,
+    `<testcase>` outside `<testsuite>`, outcome element outside `<testcase>`,
+    `<testsuite>` or `<testcase>` nested inside `<testcase>`, or multiple
+    outcomes on a single `<testcase>`).
 
 A counter that is ABSENT is an absence and not a zero: a zero is a claim about
 the run, and an attribute that is not there makes no claim at all. So an
@@ -154,6 +154,25 @@ def _check_counter_bounds(counters: dict[str, int], label: str) -> str | None:
     return None
 
 
+def _local_tag(tag: str) -> str:
+    """Strip XML namespace Clark notation to obtain the local element name."""
+    if tag.startswith("{") and "}" in tag:
+        return tag.split("}", 1)[1]
+    return tag
+
+
+def _reject_namespaced_tags(root: ET.Element) -> str | None:
+    """Refuse namespaced XML elements so Clark-notation tags cannot bypass checks."""
+    for elem in root.iter():
+        if elem.tag.startswith("{"):
+            local = _local_tag(elem.tag)
+            return (
+                f"namespaced element <{local}> ({elem.tag}) is not allowed "
+                "in a JUnit report"
+            )
+    return None
+
+
 def _reject_smuggled_tags(elem: ET.Element) -> str | None:
     """Refuse structural JUnit elements hidden inside unrelated wrappers."""
     for desc in elem.iter():
@@ -274,6 +293,10 @@ def read_report_typed(
             f"and this one is <{root.tag}>",
             UNDECLARED,
         )
+
+    ns_reason = _reject_namespaced_tags(root)
+    if ns_reason is not None:
+        return None, ns_reason, UNDECLARED
 
     declared, reason = _validate_suite(root, is_root=True)
     if declared is None:

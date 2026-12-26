@@ -393,6 +393,98 @@ class CoherenceLaw(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("OK 1 3 3 0 0 1 0 sample", result.stdout.strip())
 
+    def test_namespaced_failure_inside_testcase_is_refused(self):
+        """A default-namespaced <failure xmlns=...> must not bypass outcome checks."""
+        result = self.run_case(
+            "ns_failure_case",
+            '<testsuite tests="1" failures="0" errors="0" skipped="0">'
+            '<testcase name="a"><failure xmlns="urn:x" message="hidden"/></testcase>'
+            "</testsuite>",
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("NO_COUNTERS sample", result.stdout.strip())
+        self.assertIn("namespaced", result.stderr)
+        self.assertIn("failure", result.stderr)
+
+    def test_namespaced_error_inside_testcase_is_refused(self):
+        """A prefixed <j:error xmlns:j=...> must not bypass outcome checks."""
+        result = self.run_case(
+            "ns_error_case",
+            '<testsuite tests="1" failures="0" errors="0" skipped="0">'
+            '<testcase name="a"><j:error xmlns:j="urn:x" message="hidden"/></testcase>'
+            "</testsuite>",
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("NO_COUNTERS sample", result.stdout.strip())
+        self.assertIn("namespaced", result.stderr)
+        self.assertIn("error", result.stderr)
+
+    def test_namespaced_failure_inside_wrapper_is_refused(self):
+        """A namespaced <j:failure> smuggled inside a wrapper tag must be refused."""
+        result = self.run_case(
+            "ns_failure_wrapper",
+            '<testsuite tests="1" failures="0" errors="0" skipped="0">'
+            '<wrapper><j:failure xmlns:j="urn:x"/></wrapper>'
+            '<testcase name="a"/>'
+            "</testsuite>",
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("NO_COUNTERS sample", result.stdout.strip())
+        self.assertIn("namespaced", result.stderr)
+        self.assertIn("failure", result.stderr)
+
+    def test_namespaced_nested_testsuite_is_refused(self):
+        """A namespaced nested <j:testsuite> must not hide failing suite counters."""
+        result = self.run_case(
+            "ns_nested_suite",
+            '<testsuite tests="1" failures="0" errors="0" skipped="0">'
+            '<j:testsuite xmlns:j="urn:x" tests="1" failures="1" errors="0" skipped="0"/>'
+            "</testsuite>",
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("NO_COUNTERS sample", result.stdout.strip())
+        self.assertIn("namespaced", result.stderr)
+        self.assertIn("testsuite", result.stderr)
+
+    def test_wrapped_failure_inside_testcase_is_refused(self):
+        """A <failure> nested inside a wrapper element within <testcase> is counted as failure."""
+        result = self.run_case(
+            "wrapped_failure_in_case",
+            '<testsuite tests="1" failures="0" errors="0" skipped="0">'
+            '<testcase name="a"><wrapper><failure/></wrapper></testcase>'
+            "</testsuite>",
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("NO_COUNTERS sample", result.stdout.strip())
+        self.assertIn("failures=0", result.stderr)
+        self.assertIn("failures=1", result.stderr)
+
+    def test_smuggled_failure_inside_system_out_is_refused(self):
+        """A <failure> element inside <system-out> under <testsuite> must be refused."""
+        result = self.run_case(
+            "smuggled_failure_sysout",
+            '<testsuite tests="1" failures="0" errors="0" skipped="0">'
+            "<system-out><failure/></system-out>"
+            '<testcase name="a"/>'
+            "</testsuite>",
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("NO_COUNTERS sample", result.stdout.strip())
+        self.assertIn("<failure>", result.stderr)
+        self.assertIn("<system-out>", result.stderr)
+
+    def test_multiple_outcomes_on_single_testcase_is_refused(self):
+        """A single <testcase> declaring more than one outcome element must be refused."""
+        result = self.run_case(
+            "multiple_outcomes_case",
+            '<testsuite tests="1" failures="1" errors="0" skipped="0">'
+            '<testcase name="a"><failure/><error/></testcase>'
+            "</testsuite>",
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("NO_COUNTERS sample", result.stdout.strip())
+        self.assertIn("more than one outcome", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

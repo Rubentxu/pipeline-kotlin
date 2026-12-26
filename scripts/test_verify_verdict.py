@@ -165,6 +165,45 @@ class FilteredVerdictLaw(unittest.TestCase):
         self.assertIn("PASS (subset)", output)
         self.assertIn("modules the filter selected out: unit=0 integration=1", output)
 
+    def test_filtered_prefix_mismatch_accreditation_is_refused(self):
+        """Accreditation for :m:integrationTest2 must not accredit :m:integrationTest."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "scripts").mkdir()
+            (root / "scripts" / "verify-all.sh").write_text(lanes_only(), encoding="utf-8")
+            shutil.copy(REPO / "scripts" / "read-junit-reports.py", root / "scripts")
+            module = root / "pipelinek" / "m"
+            for source in ("test", "integrationTest"):
+                place = module / "src" / source / "A.kt"
+                place.parent.mkdir(parents=True, exist_ok=True)
+                place.touch()
+            build = root / "pipelinek" / "gradlew"
+            build.write_text(
+                "#!/bin/sh\n"
+                'echo "PIPELINEK_EMPTY_SELECTION :m:integrationTest2"\n'
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            build.chmod(0o755)
+            subprocess.run(["git", "init", "-qb", "main"], cwd=directory, check=True)
+            ident = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
+            subprocess.run(["git", *ident, "commit", "-q", "--allow-empty", "-m", "test: synthetic"], cwd=directory, check=True)
+            unit_report = module / "build" / "test-results" / "test" / "TEST-A.xml"
+            unit_report.parent.mkdir(parents=True, exist_ok=True)
+            unit_report.write_text('<testsuite tests="2" failures="0" errors="0" skipped="0"/>', encoding="utf-8")
+            (module / "build" / "test-results" / "integrationTest").mkdir(parents=True, exist_ok=True)
+            result = subprocess.run(
+                ["bash", "scripts/verify-all.sh", "--stage", "4", "--test", "Foo"],
+                cwd=directory,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            output = result.stdout + result.stderr
+            self.assertEqual(1, result.returncode, output)
+            self.assertIn("FAIL", output)
+            self.assertIn("stage=4", output)
+
 
 if __name__ == "__main__":
     unittest.main()

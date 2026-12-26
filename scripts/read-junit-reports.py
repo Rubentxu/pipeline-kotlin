@@ -19,12 +19,24 @@ What it refuses, with the reason on stderr and a nonzero exit status:
   - a report whose root is not `<testsuite>` nor `<testsuites>`;
   - a report whose root does not declare one of the four counters;
   - a counter that is declared with a value that is not a whole number, or that
-    is negative.
+    is negative;
+  - a report whose declared counters contradict its contained `<testsuite>` or
+    `<testcase>` elements (for example a `<failure>` or `<error>` child when
+    the header declares `0`, a skipped mismatch, or a testcase count mismatch);
+  - a report with invalid structure (nested `<testsuites>`, `<testcase>` outside
+    `<testsuite>`, outcome element outside `<testcase>`, `<testsuite>` or
+    `<testcase>` nested inside `<testcase>`, or multiple outcomes on a single
+    `<testcase>`).
 
 A counter that is ABSENT is an absence and not a zero: a zero is a claim about
 the run, and an attribute that is not there makes no claim at all. So an
 absent counter is refused, naming the file and the attribute, rather than read
 as a zero.
+
+An aggregate-only report (no `<testcase>` elements and no nested `<testsuite>`
+elements) is accepted when its root declares all four valid, mutually
+consistent counters. When `<testcase>` or nested `<testsuite>` detail IS
+present, every declared counter must match that detail exactly.
 
 The reader measures the reports of a build lane. The authority for a report a
 user hands to the pipeline is the product's own parser, in the module that
@@ -82,6 +94,12 @@ COUNTERS = ("tests", "failures", "errors", "skipped")
 # The elements that can be the root of a JUnit report.
 ROOTS = ("testsuite", "testsuites")
 
+# Outcome child elements inside <testcase>, mapped to their counter name.
+OUTCOMES = {"failure": "failures", "error": "errors", "skipped": "skipped"}
+
+# Structural tags that must not be smuggled inside unrelated wrapper elements.
+STRUCTURAL_TAGS = frozenset((*ROOTS, "testcase", *OUTCOMES))
+
 # A whole number, written as digits. The pattern is closed so that a value
 # like "1_0" or "+3" is not accepted as a number by accident.
 WHOLE = re.compile(r"[0-9]+")
@@ -100,6 +118,144 @@ UNREADABLE = "unreadable"
 UNDECLARED = "undeclared"
 
 
+def _parse_counters(
+    elem: ET.Element, *, require_all: bool, label: str
+) -> tuple[dict[str, int | None] | None, str | None]:
+    """Parse the four JUnit counters declared as attributes on elem."""
+    declared: dict[str, int | None] = {}
+    for name in COUNTERS:
+        raw = elem.get(name)
+        if raw is None:
+            if require_all:
+                return None, f'{label} declares no "{name}" counter'
+            declared[name] = None
+            continue
+        text = raw.strip()
+        if NEGATIVE.fullmatch(text):
+            return (
+                None,
+                f'{label} declares "{name}={raw}", which is negative',
+            )
+        if not WHOLE.fullmatch(text):
+            return (
+                None,
+                f'{label} declares "{name}={raw}", which is not a whole number',
+            )
+        declared[name] = int(text)
+    return declared, None
+
+
+def _check_counter_bounds(counters: dict[str, int], label: str) -> str | None:
+    """Verify internal arithmetic consistency among the four counters."""
+    if counters["skipped"] > counters["tests"]:
+        return f'{label} declares more "skipped" than "tests"'
+    if counters["failures"] + counters["errors"] > counters["tests"] - counters["skipped"]:
+        return f"{label} declares more failed than executed tests"
+    return None
+
+
+def _reject_smuggled_tags(elem: ET.Element) -> str | None:
+    """Refuse structural JUnit elements hidden inside unrelated wrappers."""
+    for desc in elem.iter():
+        if desc is elem:
+            continue
+        if desc.tag in STRUCTURAL_TAGS:
+            return (
+                f"a <{desc.tag}> element cannot be nested inside <{elem.tag}>"
+            )
+    return None
+
+
+def _validate_testcase(case: ET.Element) -> tuple[str | None, str | None]:
+    """Return the counter name for a single testcase's outcome, or None if passed."""
+    outcome: str | None = None
+    for desc in case.iter():
+        if desc is case:
+            continue
+        if desc.tag in ("testsuite", "testsuites", "testcase"):
+            return None, f"a <{desc.tag}> element cannot be nested inside a <testcase>"
+        if desc.tag in OUTCOMES:
+            if outcome is not None:
+                return None, "a <testcase> declares more than one outcome"
+            outcome = OUTCOMES[desc.tag]
+    return outcome, None
+
+
+def _validate_suite(
+    elem: ET.Element, *, is_root: bool
+) -> tuple[dict[str, int] | None, str | None]:
+    """Validate declared counters against contained suites and testcases."""
+    label = "the root" if is_root else f"<{elem.tag}>"
+    declared, err = _parse_counters(elem, require_all=is_root, label=label)
+    if err is not None or declared is None:
+        return None, err
+
+    if is_root:
+        root_counters = {name: int(declared[name]) for name in COUNTERS}  # type: ignore[arg-type]
+        err = _check_counter_bounds(root_counters, label)
+        if err is not None:
+            return None, err
+
+    detail = {name: 0 for name in COUNTERS}
+    child_suites = 0
+    direct_cases = 0
+
+    for child in elem:
+        if child.tag == "testsuites":
+            return None, "a <testsuites> element may only be the root of a JUnit report"
+        if child.tag == "testsuite":
+            child_totals, err = _validate_suite(child, is_root=False)
+            if err is not None or child_totals is None:
+                return None, err
+            for name in COUNTERS:
+                detail[name] += child_totals[name]
+            child_suites += 1
+        elif child.tag == "testcase":
+            if elem.tag == "testsuites":
+                return None, "a <testcase> element must belong to a <testsuite>"
+            outcome, err = _validate_testcase(child)
+            if err is not None:
+                return None, err
+            detail["tests"] += 1
+            if outcome is not None:
+                detail[outcome] += 1
+            direct_cases += 1
+        elif child.tag in OUTCOMES:
+            return None, f"a <{child.tag}> element must belong to a <testcase>"
+        else:
+            err = _reject_smuggled_tags(child)
+            if err is not None:
+                return None, err
+
+    has_detail = child_suites > 0 or direct_cases > 0
+    if not has_detail:
+        for name in COUNTERS:
+            if declared[name] is None:
+                return (
+                    None,
+                    f'{label} declares no "{name}" counter and contains no detail',
+                )
+        resolved = {name: int(declared[name]) for name in COUNTERS}  # type: ignore[arg-type]
+        err = _check_counter_bounds(resolved, label)
+        if err is not None:
+            return None, err
+        return resolved, None
+
+    # Compare outcomes before total tests so failure/error/skipped contradictions
+    # are always named even when the total count also disagrees.
+    mismatches: list[str] = []
+    for name in ("failures", "errors", "skipped", "tests"):
+        value = declared[name]
+        if value is not None and value != detail[name]:
+            mismatches.append(
+                f'"{name}={value}" contradicting contained {name}={detail[name]}'
+            )
+    if mismatches:
+        return None, f'{label} declares ' + "; ".join(mismatches)
+
+    return detail, None
+
+
 def read_report_typed(
     path: str,
 ) -> tuple[dict[str, int] | None, str | None, str | None]:
@@ -112,36 +268,16 @@ def read_report_typed(
         return None, f"the report cannot be read: {error}", UNREADABLE
 
     if root.tag not in ROOTS:
-        return None, (
+        return (
+            None,
             "the root of a JUnit report must be <testsuite> or <testsuites>, "
             f"and this one is <{root.tag}>",
             UNDECLARED,
         )
 
-    declared: dict[str, int] = {}
-    for name in COUNTERS:
-        raw = root.get(name)
-        if raw is None:
-            return None, f'the root declares no "{name}" counter', UNDECLARED
-        text = raw.strip()
-        if NEGATIVE.fullmatch(text):
-            return (
-                None,
-                f'the root declares "{name}={raw}", which is negative',
-                UNDECLARED,
-            )
-        if not WHOLE.fullmatch(text):
-            return (
-                None,
-                f'the root declares "{name}={raw}", which is not a whole number',
-                UNDECLARED,
-            )
-        declared[name] = int(text)
-
-    if declared["skipped"] > declared["tests"]:
-        return None, 'the root declares more "skipped" than "tests"', UNDECLARED
-    if declared["failures"] + declared["errors"] > declared["tests"] - declared["skipped"]:
-        return None, 'the root declares more failed than executed tests', UNDECLARED
+    declared, reason = _validate_suite(root, is_root=True)
+    if declared is None:
+        return None, reason, UNDECLARED
     return declared, None, None
 
 

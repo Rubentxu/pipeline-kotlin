@@ -1355,6 +1355,15 @@ census_reports() {
     printf '%s\n' "$verdict"
 }
 
+# Whether a filtered lane log explicitly accredits an empty selection for the
+# given Gradle task path (for example `:module:test`). An absent report is
+# allowed only when the filtered run itself recorded zero matched tests for
+# that exact task; NOTHING_RAN is never treated as an empty selection.
+task_empty_selection_accredited() {
+    local task_path="$1" stage_log="$2"
+    [[ -f "$stage_log" ]] && grep -Fxq "PIPELINEK_EMPTY_SELECTION $task_path" "$stage_log"
+}
+
 # The rows of a lane that did not measure, named by the class and the name the
 # report gives them.
 #
@@ -1386,18 +1395,42 @@ name_unmeasured_rows() {
 #
 # The gate writes the ONE script that says otherwise and hands it to Gradle,
 # so the module that holds no matching test contributes NOTHING instead of
-# failing the run. The guarantee that a lane which ran nothing is a failure
-# stays in the gate: the census counts what ran, and a filtered run that ran
-# nothing at all is refused with the reason.
+# failing the run. Each task that executes with zero matched tests prints an
+# explicit accreditation line so the gate can tell a proven empty selection
+# apart from a missing report. A task with no JUnit XML on disk is not reused
+# as UP-TO-DATE so the current run emits its own accreditation line.
+# The guarantee that a lane which ran nothing is a failure stays in the gate:
+# NOTHING_RAN is always refused, and a filtered run that ran nothing at all is
+# refused with the reason.
 filter_init_script=""
 if [[ ${#test_filters[@]} -gt 0 ]]; then
     filter_init_script="$log_dir/filter.init.gradle"
     cat > "$filter_init_script" <<'GRADLE'
 import org.gradle.api.tasks.testing.Test
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 gradle.allprojects { project ->
     project.tasks.withType(Test).configureEach { test ->
         test.filter.failOnNoMatchingTests = false
+        def sawSuite = new AtomicBoolean(false)
+        def sawTests = new AtomicLong(0L)
+        def taskPath = test.path
+        test.outputs.upToDateWhen {
+            def out = test.reports.junitXml.outputLocation.asFile.orNull
+            out != null && out.isDirectory() && out.listFiles()?.any { it.name.startsWith("TEST-") && it.name.endsWith(".xml") }
+        }
+        test.afterSuite { desc, result ->
+            if (desc.parent == null) {
+                sawSuite.set(true)
+                sawTests.set(result.testCount)
+            }
+        }
+        test.doLast {
+            if (!sawSuite.get() || sawTests.get() == 0L) {
+                println("PIPELINEK_EMPTY_SELECTION ${taskPath}")
+            }
+        }
     }
 }
 GRADLE
@@ -1466,14 +1499,13 @@ if want_stage 3; then
         for m in "${modules_with_unit_tests[@]}"; do
             module_selected "$(gradle_path_of "$m")" || continue
             census_verdict="$(census_reports "$m" unit "$m/build/test-results/test" "$stage3_started_ns")" || {
-                # A filter that names no test in this module leaves NO report
-                # behind: the module was asked and it holds nothing the filter
-                # reaches. That is not a green over nothing — it is the filter
-                # naming the modules it does not cover — so in a filtered run
-                # it is counted apart and not refused. WITHOUT a filter the
-                # same two shapes ARE a green over nothing, and they are
-                # refused below.
-                if [[ ${#test_filters[@]} -gt 0 && "$census_verdict" != NO_COUNTERS* && "$census_verdict" != UNREADABLE* ]]; then
+                # A filter that matches no test in this module leaves NO report
+                # behind, and absence is allowed ONLY when the filtered run
+                # explicitly accredited that exact task as an empty selection.
+                # NOTHING_RAN means reports exist and executed no test, which
+                # is never an empty selection and is always refused below.
+                if [[ ${#test_filters[@]} -gt 0 && "$census_verdict" == NO_REPORT* ]] \
+                    && task_empty_selection_accredited "$(gradle_path_of "$m"):test" "$log_dir/stage3.log"; then
                     selected_out_unit_modules+=("$m")
                     continue
                 fi
@@ -1639,10 +1671,12 @@ if want_stage 4; then
         for m in "${modules_with_integration_tests[@]}"; do
             module_selected "$(gradle_path_of "$m")" || continue
             census_verdict="$(census_reports "$m" integration "$m/build/test-results/integrationTest" "$stage4_started_ns")" || {
-                # The same reading as the unit lane: a filter that names no
-                # test in this module leaves no report behind, and that is the
-                # filter naming the modules it does not cover.
-                if [[ ${#test_filters[@]} -gt 0 && "$census_verdict" != NO_COUNTERS* && "$census_verdict" != UNREADABLE* ]]; then
+                # The same reading as the unit lane: absence under a filter is
+                # allowed ONLY when the filtered run explicitly accredited that
+                # exact task as an empty selection. NOTHING_RAN is never an
+                # empty selection and is always refused below.
+                if [[ ${#test_filters[@]} -gt 0 && "$census_verdict" == NO_REPORT* ]] \
+                    && task_empty_selection_accredited "$(gradle_path_of "$m"):integrationTest" "$log_dir/stage4.log"; then
                     selected_out_integration_modules+=("$m")
                     continue
                 fi

@@ -238,5 +238,161 @@ class ReaderLaw(unittest.TestCase):
         )
 
 
+class CoherenceLaw(unittest.TestCase):
+    """Guarantee: declared counters can never hide contradicting testcase or suite detail."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+
+    def run_case(self, name: str, body: str):
+        directory = self.base / name
+        put(directory, "TEST-A.xml", body)
+        return census(directory)
+
+    def test_failure_with_header_zero_is_refused(self):
+        """A <failure> testcase must never pass even when header failures=0."""
+        result = self.run_case(
+            "failure_header_zero",
+            '<testsuite tests="2" failures="0" errors="0" skipped="0">'
+            '<testcase name="a"><failure message="boom"/></testcase>'
+            '<testcase name="b"/>'
+            "</testsuite>",
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("NO_COUNTERS sample", result.stdout.strip())
+        self.assertIn("failures=0", result.stderr)
+        self.assertIn("failures=1", result.stderr)
+
+    def test_error_with_header_zero_is_refused(self):
+        """An <error> testcase must never pass even when header errors=0."""
+        result = self.run_case(
+            "error_header_zero",
+            '<testsuite tests="2" failures="0" errors="0" skipped="0">'
+            '<testcase name="a"><error message="crash"/></testcase>'
+            '<testcase name="b"/>'
+            "</testsuite>",
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("NO_COUNTERS sample", result.stdout.strip())
+        self.assertIn("errors=0", result.stderr)
+        self.assertIn("errors=1", result.stderr)
+
+    def test_skipped_case_with_header_zero_is_refused(self):
+        """A <skipped> testcase must contradict a header declaring skipped=0."""
+        result = self.run_case(
+            "skipped_header_zero",
+            '<testsuite tests="2" failures="0" errors="0" skipped="0">'
+            '<testcase name="a"><skipped/></testcase>'
+            '<testcase name="b"/>'
+            "</testsuite>",
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("NO_COUNTERS sample", result.stdout.strip())
+        self.assertIn("skipped=0", result.stderr)
+        self.assertIn("skipped=1", result.stderr)
+
+    def test_header_skipped_without_skipped_case_is_refused(self):
+        """A header declaring skipped=1 must contradict testcases with zero skipped."""
+        result = self.run_case(
+            "header_skipped_mismatch",
+            '<testsuite tests="2" failures="0" errors="0" skipped="1">'
+            '<testcase name="a"/>'
+            '<testcase name="b"/>'
+            "</testsuite>",
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("NO_COUNTERS sample", result.stdout.strip())
+        self.assertIn("skipped=1", result.stderr)
+        self.assertIn("skipped=0", result.stderr)
+
+    def test_testcase_count_fewer_than_declared_is_refused(self):
+        """Fewer <testcase> elements than declared tests must be refused."""
+        result = self.run_case(
+            "count_fewer",
+            '<testsuite tests="3" failures="0" errors="0" skipped="0">'
+            '<testcase name="a"/>'
+            '<testcase name="b"/>'
+            "</testsuite>",
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("NO_COUNTERS sample", result.stdout.strip())
+        self.assertIn("tests=3", result.stderr)
+        self.assertIn("tests=2", result.stderr)
+
+    def test_testcase_count_more_than_declared_is_refused(self):
+        """More <testcase> elements than declared tests must be refused."""
+        result = self.run_case(
+            "count_more",
+            '<testsuite tests="1" failures="0" errors="0" skipped="0">'
+            '<testcase name="a"/>'
+            '<testcase name="b"/>'
+            "</testsuite>",
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("NO_COUNTERS sample", result.stdout.strip())
+        self.assertIn("tests=1", result.stderr)
+        self.assertIn("tests=2", result.stderr)
+
+    def test_nested_testsuites_outer_zero_inner_failure_is_refused(self):
+        """Outer <testsuites failures=0> must not hide an inner failing <testsuite>."""
+        result = self.run_case(
+            "nested_outer_zero",
+            '<testsuites tests="2" failures="0" errors="0" skipped="0">'
+            '<testsuite name="s1" tests="2" failures="1" errors="0" skipped="0">'
+            '<testcase name="a"><failure/></testcase>'
+            '<testcase name="b"/>'
+            "</testsuite>"
+            "</testsuites>",
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("NO_COUNTERS sample", result.stdout.strip())
+        self.assertIn("failures=0", result.stderr)
+        self.assertIn("failures=1", result.stderr)
+
+    def test_nested_testsuites_inner_zero_case_failure_is_refused(self):
+        """Inner <testsuite failures=0> must not hide a failing <testcase> beneath it."""
+        result = self.run_case(
+            "nested_inner_zero",
+            '<testsuites tests="2" failures="1" errors="0" skipped="0">'
+            '<testsuite name="s1" tests="2" failures="0" errors="0" skipped="0">'
+            '<testcase name="a"><failure/></testcase>'
+            '<testcase name="b"/>'
+            "</testsuite>"
+            "</testsuites>",
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("NO_COUNTERS sample", result.stdout.strip())
+        self.assertIn("failures=0", result.stderr)
+        self.assertIn("failures=1", result.stderr)
+
+    def test_nested_testsuites_consistent_is_accepted(self):
+        """Consistent nested <testsuites> with matching <testcase> rows must pass."""
+        result = self.run_case(
+            "nested_consistent",
+            '<testsuites tests="3" failures="0" errors="0" skipped="0">'
+            '<testsuite name="s1" tests="2" failures="0" errors="0" skipped="0">'
+            '<testcase name="a"/>'
+            '<testcase name="b"/>'
+            "</testsuite>"
+            '<testsuite name="s2" tests="1" failures="0" errors="0" skipped="0">'
+            '<testcase name="c"/>'
+            "</testsuite>"
+            "</testsuites>",
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("OK 1 3 3 0 0 1 0 sample", result.stdout.strip())
+
+    def test_aggregate_only_testsuites_format_is_accepted(self):
+        """Documented aggregate-only <testsuites> with no detail must remain accepted."""
+        result = self.run_case(
+            "aggregate_only_testsuites",
+            '<testsuites tests="3" failures="0" errors="0" skipped="0"/>',
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("OK 1 3 3 0 0 1 0 sample", result.stdout.strip())
+
+
 if __name__ == "__main__":
     unittest.main()

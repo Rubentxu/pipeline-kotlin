@@ -1,6 +1,6 @@
-// GENERATED-DIVERGENTE from pipelinek-fabric-examples/pipelines/petclinic-maven.pipeline.kts at 79623b1 — do not edit the body by hand; regenerate with tools/petclinic-source.py sync (body pinned divergente in tools/petclinic-source.pin.json)
-// A real Maven project is built, tested, published and raised in an ephemeral staging.
-// Minimum engine: PipelineK main after the 0.109.0 release, built from source (0.109.0 train; this tree's main is the compatible version); the published 0.109.0 runtime does not compile this script (required/range/paramValue).
+// GENERATED-DIVERGENTE from pipelinek-fabric-examples/pipelines/petclinic-maven.pipeline.kts at 05b7237 — do not edit the body by hand; regenerate with tools/petclinic-source.py sync (body pinned divergente in tools/petclinic-source.pin.json)
+
+// Minimum engine: PipelineK 0.110.0 or later (required/range/paramValue, publishJUnitReports with failOnFailure, and verifyCoverage); 0.109.0 rejects this script at compile time.
 pipeline {
     // The parameters the pipeline declares it accepts: the name, the type and, for the two numbers, the range.
     parameters {
@@ -16,6 +16,124 @@ pipeline {
         string("STAGING_SERVICE", required = false)
         string("STAGING_PORT", required = false) { range(1, 65535) }
     }
+
+    // The value of a declared parameter: the one the run carries, or the one the deployment left.
+    fun parameterText(value: ParameterValue, fallback: String?): String? = when (value) {
+        is ParameterValue.Text -> value.value
+        is ParameterValue.Choice -> value.value
+        is ParameterValue.Flag -> value.value.toString()
+        ParameterValue.Absent -> fallback
+        ParameterValue.Inactive -> null
+    }
+
+    // Decides a required suite after the native JUnit publication has captured and judged its XML.
+    fun requiredVerdictScript(suite: String): String = """
+        set -eu
+        . "${'$'}LAB_DIR/env.sh"
+        verdict_file="${'$'}LAB_DIR/verdicts/$suite.status"
+        if [ ! -f "${'$'}verdict_file" ]; then
+          echo "$suite-verdict=FAILED reason=missing-maven-status" >&2
+          exit 1
+        fi
+        suite_status=""
+        xml_present=""
+        copy_failed=""
+        extra=""
+        read -r suite_status xml_present copy_failed extra < "${'$'}verdict_file" || true
+        case "${'$'}suite_status" in
+          ''|*[!0-9]*)
+            echo "$suite-verdict=FAILED reason=invalid-verdict-state $suite-maven-status=${'$'}suite_status $suite-xml=${'$'}xml_present $suite-copy-failed=${'$'}copy_failed" >&2
+            exit 1
+            ;;
+        esac
+        case "${'$'}copy_failed" in
+          0|1) ;;
+          *)
+            echo "$suite-verdict=FAILED reason=invalid-verdict-state $suite-maven-status=${'$'}suite_status $suite-xml=${'$'}xml_present $suite-copy-failed=${'$'}copy_failed" >&2
+            exit 1
+            ;;
+        esac
+        if [ -n "${'$'}extra" ] || { [ "${'$'}xml_present" != "yes" ] && [ "${'$'}xml_present" != "no" ]; }; then
+          echo "$suite-verdict=FAILED reason=invalid-verdict-state $suite-maven-status=${'$'}suite_status $suite-xml=${'$'}xml_present $suite-copy-failed=${'$'}copy_failed" >&2
+          exit 1
+        fi
+        if [ "${'$'}copy_failed" -ne 0 ]; then
+          echo "$suite-verdict=FAILED reason=copy-failed $suite-maven-status=${'$'}suite_status $suite-xml=${'$'}xml_present $suite-copy-failed=${'$'}copy_failed" >&2
+          exit 1
+        fi
+        if [ "${'$'}xml_present" = "yes" ] && [ "${'$'}suite_status" != "0" ]; then
+          echo "$suite-verdict=FAILED reason=maven-exit-contradicts-xml $suite-maven-status=${'$'}suite_status $suite-xml=${'$'}xml_present" >&2
+          exit 1
+        fi
+        if [ "${'$'}xml_present" = "no" ] && [ "${'$'}suite_status" != "0" ]; then
+          echo "Maven failed. See the preceding output." >&2
+          echo "$suite-verdict=FAILED reason=maven-failed-without-xml $suite-maven-status=${'$'}suite_status $suite-xml=${'$'}xml_present" >&2
+          exit 1
+        fi
+        if [ "${'$'}xml_present" = "no" ]; then
+          echo "$suite-verdict=FAILED reason=no-xml-report $suite-maven-status=${'$'}suite_status $suite-xml=${'$'}xml_present" >&2
+          exit 1
+        fi
+        echo "$suite-verdict=JUDGED_BY_XML reason=none $suite-maven-status=0 $suite-xml=yes"
+    """.trimIndent()
+
+    // Decides containers after the optional native publication so present XML is judged before any NOT_RUN.
+    fun containersVerdictScript(): String = """
+        set -eu
+        . "${'$'}LAB_DIR/env.sh"
+        verdict_file="${'$'}LAB_DIR/verdicts/containers.status"
+        if [ ! -f "${'$'}verdict_file" ]; then
+          echo "containers-verdict=FAILED reason=missing-verdict-state" >&2
+          exit 1
+        fi
+        status=""
+        xml_present=""
+        copy_failed=""
+        containers_engine=""
+        extra=""
+        read -r status xml_present copy_failed containers_engine extra < "${'$'}verdict_file" || true
+        case "${'$'}status" in
+          ''|*[!0-9]*)
+            echo "containers-verdict=FAILED reason=invalid-verdict-state containers-maven-status=${'$'}status containers-xml=${'$'}xml_present containers-copy-failed=${'$'}copy_failed containers-engine=${'$'}containers_engine" >&2
+            exit 1
+            ;;
+        esac
+        case "${'$'}copy_failed" in
+          0|1) ;;
+          *)
+            echo "containers-verdict=FAILED reason=invalid-verdict-state containers-maven-status=${'$'}status containers-xml=${'$'}xml_present containers-copy-failed=${'$'}copy_failed containers-engine=${'$'}containers_engine" >&2
+            exit 1
+            ;;
+        esac
+        if [ -n "${'$'}extra" ] || { [ "${'$'}xml_present" != "yes" ] && [ "${'$'}xml_present" != "no" ]; } || { [ "${'$'}containers_engine" != "present" ] && [ "${'$'}containers_engine" != "absent" ]; }; then
+          echo "containers-verdict=FAILED reason=invalid-verdict-state containers-maven-status=${'$'}status containers-xml=${'$'}xml_present containers-copy-failed=${'$'}copy_failed containers-engine=${'$'}containers_engine" >&2
+          exit 1
+        fi
+        if [ "${'$'}copy_failed" -ne 0 ]; then
+          echo "containers-verdict=FAILED reason=copy-failed containers-maven-status=${'$'}status containers-xml=${'$'}xml_present containers-copy-failed=${'$'}copy_failed containers-engine=${'$'}containers_engine" >&2
+          exit 1
+        fi
+        if [ "${'$'}xml_present" = "yes" ] && [ "${'$'}status" != "0" ]; then
+          echo "containers-verdict=FAILED reason=maven-exit-contradicts-xml containers-maven-status=${'$'}status containers-xml=${'$'}xml_present containers-engine=${'$'}containers_engine" >&2
+          exit 1
+        fi
+        if [ "${'$'}xml_present" = "no" ] && [ "${'$'}status" != "0" ]; then
+          echo "Maven failed. See the preceding output." >&2
+          echo "containers-verdict=FAILED reason=maven-failed-without-xml containers-maven-status=${'$'}status containers-xml=${'$'}xml_present containers-engine=${'$'}containers_engine" >&2
+          exit 1
+        fi
+        if [ "${'$'}xml_present" = "no" ] && [ "${'$'}containers_engine" = "present" ]; then
+          echo "the containers suite wrote no surefire XML" >&2
+          echo "containers-verdict=FAILED reason=no-xml-report containers-maven-status=${'$'}status containers-xml=${'$'}xml_present containers-engine=${'$'}containers_engine" >&2
+          exit 1
+        fi
+        if [ "${'$'}xml_present" = "no" ] && [ "${'$'}containers_engine" = "absent" ] && [ "${'$'}status" = "0" ]; then
+          echo "containers=NOT_RUN reason=no-container-engine"
+          echo "containers-verdict=NOT_RUN reason=no-container-engine containers-maven-status=0 containers-xml=no containers-engine=absent"
+        else
+          echo "containers-verdict=JUDGED_BY_XML reason=none containers-maven-status=0 containers-xml=yes containers-engine=${'$'}containers_engine"
+        fi
+    """.trimIndent()
 
     stages {
         stage("prepare") {
@@ -52,13 +170,13 @@ pipeline {
             sh("""
                 set -eu
                 . "${'$'}LAB_DIR/env.sh"
+                workspace="${'$'}PWD"
                 cd "${'$'}LAB_DIR/project"
                 # (0) Isolate this attempt before Maven runs. Surefire does not clear
                 # target/surefire-reports between invocations, so an earlier suite's
-                # TEST-*.xml would be copied below and counted as this suite's. Move
-                # whatever an earlier suite or attempt left in the source directory
-                # or in the destination — never delete it: it stays under
-                # stale-reports/ for inspection.
+                # TEST-*.xml would be staged below and counted as this suite's. Move
+                # whatever an earlier suite or attempt left in the source or staged
+                # directories — never delete it: it stays under stale-reports/.
                 stale_reports="${'$'}LAB_DIR/stale-reports/unit"
                 mkdir -p "${'$'}stale_reports"
                 stale_attempt=${'$'}(mktemp -d "${'$'}stale_reports/attempt.XXXXXXXX")
@@ -66,89 +184,47 @@ pipeline {
                   mv target/surefire-reports "${'$'}stale_attempt/surefire-reports"
                 fi
                 destination_index=0
-                for staged in "${'$'}LAB_DIR/reports/unit"; do
+                for staged in "${'$'}LAB_DIR/reports/unit" "${'$'}workspace/surefire-reports/unit"; do
                   destination_index=${'$'}((destination_index + 1))
                   if [ -d "${'$'}staged" ] && [ -n "${'$'}(ls -A "${'$'}staged")" ]; then
                     mv "${'$'}staged" "${'$'}stale_attempt/destination-${'$'}destination_index"
                   fi
                 done
-                mkdir -p "${'$'}LAB_DIR/reports/unit"
-                # Capture the Maven status instead of letting the error exit
-                # kill the stage at this line: the reports of a red attempt
-                # are the evidence of the failure, so whatever XML this
-                # attempt produced is copied below BEFORE the exit code is
-                # propagated. Maven runs in the open: its output is the
-                # console's, and the verdict is read from the XML below.
-                maven_status=0
-                ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="!*IntegrationTests" -DfailIfNoTests=false || maven_status=${'$'}?
-                # The verdict is read from the XML by structure (python3), never from the log.
+                mkdir -p "${'$'}LAB_DIR/reports/unit" "${'$'}workspace/surefire-reports/unit"
+                mkdir -p "${'$'}LAB_DIR/verdicts"
+                rm -f "${'$'}LAB_DIR/verdicts/unit.status"
+                # Run Maven in the open and stage every produced XML into both
+                # LAB_DIR/reports/unit and workspace-relative surefire-reports/unit
+                # before the native JUnit publication captures and judges it.
+                suite_status=0
+                ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="!*IntegrationTests" -DfailIfNoTests=false || suite_status=${'$'}?
                 xml_present=no
-                for report in "${'$'}LAB_DIR/project"/target/surefire-reports/TEST-*.xml; do
-                  [ -f "${'$'}report" ] && xml_present=yes
-                done
-                xml_counts=$(python3 - "${'$'}LAB_DIR/project/target/surefire-reports" <<'PY'
-                import glob, os, sys
-                from xml.etree import ElementTree as ET
-                totals = [0, 0, 0, 0]
-                for path in sorted(glob.glob(os.path.join(sys.argv[1], 'TEST-*.xml'))):
-                  try:
-                    root = ET.parse(path).getroot()
-                    if root.tag.rsplit('}', 1)[-1] != 'testsuite':
-                      raise ValueError('root is not testsuite: ' + root.tag)
-                    counts = [int(root.attrib.get(name, '0') or '0') for name in ('tests', 'failures', 'errors', 'skipped')]
-                  except Exception as exc:
-                    print('unparseable surefire report ' + path + ': ' + str(exc), file=sys.stderr)
-                    sys.exit(1)
-                  for i, count in enumerate(counts):
-                    totals[i] += count
-                print(*totals)
-                PY
-                ) || xml_counts=invalid
-                if [ "${'$'}xml_counts" != "invalid" ] && [ "${'$'}xml_present" = "yes" ]; then
-                  set -- ${'$'}xml_counts
-                  echo unit-tests=${'$'}1 unit-failures=${'$'}2 unit-errors=${'$'}3 unit-skipped=${'$'}4
-                fi
                 copy_failed=0
                 for report in "${'$'}LAB_DIR/project"/target/surefire-reports/TEST-*.xml; do
                   if [ -f "${'$'}report" ]; then
+                    xml_present=yes
                     cp "${'$'}report" "${'$'}LAB_DIR/reports/unit/" || copy_failed=1
+                    cp "${'$'}report" "${'$'}workspace/surefire-reports/unit/" || copy_failed=1
                   fi
                 done
                 if [ "${'$'}copy_failed" -ne 0 ]; then
                   echo "JUnit copy failed" >&2
                 fi
-                if [ "${'$'}maven_status" -ne 0 ]; then
-                  exit "${'$'}maven_status"
-                fi
-                if [ "${'$'}copy_failed" -ne 0 ]; then
-                  exit 1
-                fi
-                if [ "${'$'}xml_counts" = "invalid" ]; then
-                  echo "the unit suite report is not readable XML" >&2
-                  exit 1
-                fi
-                if [ "${'$'}xml_present" = "no" ]; then
-                  echo "the unit suite wrote no surefire XML" >&2
-                  exit 1
-                fi
-                if [ "${'$'}2" != "0" ] || [ "${'$'}3" != "0" ] || [ "${'$'}4" = "${'$'}1" ]; then
-                  echo "the unit suite failed" >&2
-                  exit 1
-                fi
-                if [ "${'$'}1" = "0" ]; then
-                  echo "the unit suite ran no test at all" >&2
-                  exit 1
-                fi
+                printf '%s %s %s\n' "${'$'}suite_status" "${'$'}xml_present" "${'$'}copy_failed" > "${'$'}LAB_DIR/verdicts/unit.status"
+                echo unit-maven-status=${'$'}suite_status unit-xml=${'$'}xml_present unit-copy-failed=${'$'}copy_failed
             """.trimIndent())
+            publishJUnitReports("surefire-reports/unit/TEST-*.xml", failOnFailure = true)
+            sh(requiredVerdictScript("unit"))
         }
         stage("integration") {
             sh("""
                 set -eu
                 . "${'$'}LAB_DIR/env.sh"
+                workspace="${'$'}PWD"
                 cd "${'$'}LAB_DIR/project"
                 # (0) Isolate this attempt before Maven runs, as in the unit suite:
                 # move the previous suite's surefire reports aside — never delete
-                # them — so only this run's XML can be staged and counted here.
+                # them — so only this run's XML can be staged and published here.
                 stale_reports="${'$'}LAB_DIR/stale-reports/integration"
                 mkdir -p "${'$'}stale_reports"
                 stale_attempt=${'$'}(mktemp -d "${'$'}stale_reports/attempt.XXXXXXXX")
@@ -156,86 +232,47 @@ pipeline {
                   mv target/surefire-reports "${'$'}stale_attempt/surefire-reports"
                 fi
                 destination_index=0
-                for staged in "${'$'}LAB_DIR/reports/integration"; do
+                for staged in "${'$'}LAB_DIR/reports/integration" "${'$'}workspace/surefire-reports/integration"; do
                   destination_index=${'$'}((destination_index + 1))
                   if [ -d "${'$'}staged" ] && [ -n "${'$'}(ls -A "${'$'}staged")" ]; then
                     mv "${'$'}staged" "${'$'}stale_attempt/destination-${'$'}destination_index"
                   fi
                 done
-                mkdir -p "${'$'}LAB_DIR/reports/integration"
-                # Capture the Maven status and copy this attempt's XML before
-                # propagating any exit code, as in the unit suite.
-                maven_status=0
-                ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="PetClinicIntegrationTests,CrashControllerIntegrationTests" -DfailIfNoTests=false || maven_status=${'$'}?
-                # The verdict is read from the XML by structure (python3), never from the log.
+                mkdir -p "${'$'}LAB_DIR/reports/integration" "${'$'}workspace/surefire-reports/integration"
+                mkdir -p "${'$'}LAB_DIR/verdicts"
+                rm -f "${'$'}LAB_DIR/verdicts/integration.status"
+                # Record Maven status, XML presence, and copy health before the native
+                # JUnit publication captures and judges this attempt's XML.
+                suite_status=0
+                ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="PetClinicIntegrationTests,CrashControllerIntegrationTests" -DfailIfNoTests=false || suite_status=${'$'}?
                 xml_present=no
-                for report in "${'$'}LAB_DIR/project"/target/surefire-reports/TEST-*.xml; do
-                  [ -f "${'$'}report" ] && xml_present=yes
-                done
-                xml_counts=$(python3 - "${'$'}LAB_DIR/project/target/surefire-reports" <<'PY'
-                import glob, os, sys
-                from xml.etree import ElementTree as ET
-                totals = [0, 0, 0, 0]
-                for path in sorted(glob.glob(os.path.join(sys.argv[1], 'TEST-*.xml'))):
-                  try:
-                    root = ET.parse(path).getroot()
-                    if root.tag.rsplit('}', 1)[-1] != 'testsuite':
-                      raise ValueError('root is not testsuite: ' + root.tag)
-                    counts = [int(root.attrib.get(name, '0') or '0') for name in ('tests', 'failures', 'errors', 'skipped')]
-                  except Exception as exc:
-                    print('unparseable surefire report ' + path + ': ' + str(exc), file=sys.stderr)
-                    sys.exit(1)
-                  for i, count in enumerate(counts):
-                    totals[i] += count
-                print(*totals)
-                PY
-                ) || xml_counts=invalid
-                if [ "${'$'}xml_counts" != "invalid" ] && [ "${'$'}xml_present" = "yes" ]; then
-                  set -- ${'$'}xml_counts
-                  echo integration-tests=${'$'}1 integration-failures=${'$'}2 integration-errors=${'$'}3 integration-skipped=${'$'}4
-                fi
                 copy_failed=0
                 for report in "${'$'}LAB_DIR/project"/target/surefire-reports/TEST-*.xml; do
                   if [ -f "${'$'}report" ]; then
+                    xml_present=yes
                     cp "${'$'}report" "${'$'}LAB_DIR/reports/integration/" || copy_failed=1
+                    cp "${'$'}report" "${'$'}workspace/surefire-reports/integration/" || copy_failed=1
                   fi
                 done
                 if [ "${'$'}copy_failed" -ne 0 ]; then
                   echo "JUnit copy failed" >&2
                 fi
-                if [ "${'$'}maven_status" -ne 0 ]; then
-                  exit "${'$'}maven_status"
-                fi
-                if [ "${'$'}copy_failed" -ne 0 ]; then
-                  exit 1
-                fi
-                if [ "${'$'}xml_counts" = "invalid" ]; then
-                  echo "the integration suite report is not readable XML" >&2
-                  exit 1
-                fi
-                if [ "${'$'}xml_present" = "no" ]; then
-                  echo "the integration suite wrote no surefire XML" >&2
-                  exit 1
-                fi
-                if [ "${'$'}2" != "0" ] || [ "${'$'}3" != "0" ] || [ "${'$'}4" = "${'$'}1" ]; then
-                  echo "the integration suite failed" >&2
-                  exit 1
-                fi
-                if [ "${'$'}1" = "0" ]; then
-                  echo "the integration suite ran no test at all" >&2
-                  exit 1
-                fi
+                printf '%s %s %s\n' "${'$'}suite_status" "${'$'}xml_present" "${'$'}copy_failed" > "${'$'}LAB_DIR/verdicts/integration.status"
+                echo integration-maven-status=${'$'}suite_status integration-xml=${'$'}xml_present integration-copy-failed=${'$'}copy_failed
             """.trimIndent())
+            publishJUnitReports("surefire-reports/integration/TEST-*.xml", failOnFailure = true)
+            sh(requiredVerdictScript("integration"))
         }
         stage("containers") {
             sh("""
                 set -eu
                 . "${'$'}LAB_DIR/env.sh"
+                workspace="${'$'}PWD"
                 cd "${'$'}LAB_DIR/project"
                 # (0) Isolate this attempt before Maven runs, as in the unit suite:
                 # move the earlier suites' surefire reports aside — never delete
                 # them — so only this run's XML (possibly none, without a container
-                # engine) can be staged and counted here.
+                # engine) can be staged and published here.
                 stale_reports="${'$'}LAB_DIR/stale-reports/containers"
                 mkdir -p "${'$'}stale_reports"
                 stale_attempt=${'$'}(mktemp -d "${'$'}stale_reports/attempt.XXXXXXXX")
@@ -243,13 +280,15 @@ pipeline {
                   mv target/surefire-reports "${'$'}stale_attempt/surefire-reports"
                 fi
                 destination_index=0
-                for staged in "${'$'}LAB_DIR/reports/containers"; do
+                for staged in "${'$'}LAB_DIR/reports/containers" "${'$'}workspace/surefire-reports/containers"; do
                   destination_index=${'$'}((destination_index + 1))
                   if [ -d "${'$'}staged" ] && [ -n "${'$'}(ls -A "${'$'}staged")" ]; then
                     mv "${'$'}staged" "${'$'}stale_attempt/destination-${'$'}destination_index"
                   fi
                 done
-                mkdir -p "${'$'}LAB_DIR/reports/containers"
+                mkdir -p "${'$'}LAB_DIR/reports/containers" "${'$'}workspace/surefire-reports/containers"
+                mkdir -p "${'$'}LAB_DIR/verdicts"
+                rm -f "${'$'}LAB_DIR/verdicts/containers.status"
                 containers_engine=absent
                 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then containers_engine=present; fi
                 if [ -n "${'$'}{DOCKER_HOST:-}" ]; then containers_engine=present; fi
@@ -257,88 +296,27 @@ pipeline {
                   [ -S "${'$'}socket" ] && containers_engine=present
                 done
                 echo containers-engine=${'$'}containers_engine
-                # Capture the Maven status and copy this attempt's XML before
-                # propagating any exit code or verdict, as in the unit
-                # suite. An attempt that produced no XML — this suite
-                # without a container engine — copies nothing here and is
-                # told apart below from a copy that could not be made.
-                maven_status=0
-                ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="MySqlIntegrationTests" -DfailIfNoTests=false || maven_status=${'$'}?
+                # Record facts only; never fail or declare NOT_RUN before the native
+                # publication captures and judges any TEST-*.xml this attempt wrote.
+                status=0
+                ./mvnw -B -ntp -Dmaven.repo.local="${'$'}LAB_DIR/m2" test -Dtest="MySqlIntegrationTests" -DfailIfNoTests=false || status=${'$'}?
+                xml_present=no
                 copy_failed=0
                 for report in "${'$'}LAB_DIR/project"/target/surefire-reports/TEST-*.xml; do
                   if [ -f "${'$'}report" ]; then
+                    xml_present=yes
                     cp "${'$'}report" "${'$'}LAB_DIR/reports/containers/" || copy_failed=1
+                    cp "${'$'}report" "${'$'}workspace/surefire-reports/containers/" || copy_failed=1
                   fi
                 done
                 if [ "${'$'}copy_failed" -ne 0 ]; then
                   echo "JUnit copy failed" >&2
                 fi
-                # (3) The verdict is read from the XML by structure (python3); the engine absence is probed above, not grepped from a log.
-                # A non-zero exit or a red XML always fails; only a green exit with every test skipped (or no XML) and no engine is NOT_RUN.
-                xml_present=no
-                for report in "${'$'}LAB_DIR/reports/containers"/TEST-*.xml; do
-                  [ -f "${'$'}report" ] && xml_present=yes
-                done
-                xml_counts=$(python3 - "${'$'}LAB_DIR/reports/containers" <<'PY'
-                import glob, os, sys
-                from xml.etree import ElementTree as ET
-                totals = [0, 0, 0, 0]
-                for path in sorted(glob.glob(os.path.join(sys.argv[1], 'TEST-*.xml'))):
-                  try:
-                    root = ET.parse(path).getroot()
-                    if root.tag.rsplit('}', 1)[-1] != 'testsuite':
-                      raise ValueError('root is not testsuite: ' + root.tag)
-                    counts = [int(root.attrib.get(name, '0') or '0') for name in ('tests', 'failures', 'errors', 'skipped')]
-                  except Exception as exc:
-                    print('unparseable surefire report ' + path + ': ' + str(exc), file=sys.stderr)
-                    sys.exit(1)
-                  for i, count in enumerate(counts):
-                    totals[i] += count
-                print(*totals)
-                PY
-                ) || xml_counts=invalid
-                xml_valid=yes
-                if [ "${'$'}xml_counts" = "invalid" ]; then xml_valid=no; fi
-                xml_tests=0; xml_failures=0; xml_errors=0; xml_skipped=0
-                if [ "${'$'}xml_valid" = "yes" ]; then
-                  set -- ${'$'}xml_counts
-                  xml_tests=${'$'}1; xml_failures=${'$'}2; xml_errors=${'$'}3; xml_skipped=${'$'}4
-                fi
-                suite=FAILED
-                reason=no-xml-report
-                verdict=0
-                if [ "${'$'}maven_status" -ne 0 ]; then
-                  reason=suite-failed
-                  verdict=${'$'}maven_status
-                elif [ "${'$'}copy_failed" -ne 0 ]; then
-                  reason=copy-failed
-                  verdict=1
-                elif [ "${'$'}xml_valid" = "no" ]; then
-                  reason=unparseable-xml-report
-                  verdict=1
-                elif [ "${'$'}xml_present" = "yes" ]; then
-                  echo containers-tests=${'$'}xml_tests containers-failures=${'$'}xml_failures containers-errors=${'$'}xml_errors containers-skipped=${'$'}xml_skipped
-                  if [ "${'$'}xml_failures" != "0" ] || [ "${'$'}xml_errors" != "0" ]; then
-                    reason=suite-failed; verdict=1
-                  elif [ "${'$'}xml_tests" = "0" ]; then
-                    reason=no-tests-in-report; verdict=1
-                  elif [ "${'$'}xml_skipped" = "${'$'}xml_tests" ]; then
-                    suite=NOT_RUN
-                    if [ "${'$'}containers_engine" = "absent" ]; then reason=no-container-engine; else reason=the-suite-skipped-its-tests; fi
-                  else
-                    suite=RAN; reason=none
-                  fi
-                elif [ "${'$'}containers_engine" = "absent" ]; then
-                  suite=NOT_RUN; reason=no-container-engine
-                else
-                  reason=no-xml-report; verdict=1
-                fi
-                echo containers-maven-status=${'$'}maven_status containers-xml=${'$'}xml_present containers-xml-valid=${'$'}xml_valid containers-engine=${'$'}containers_engine containers-suite=${'$'}suite containers-reason=${'$'}reason
-                if [ "${'$'}verdict" -ne 0 ]; then
-                  echo "the suite of the containers failed" >&2
-                  exit "${'$'}verdict"
-                fi
+                printf '%s %s %s %s\n' "${'$'}status" "${'$'}xml_present" "${'$'}copy_failed" "${'$'}containers_engine" > "${'$'}LAB_DIR/verdicts/containers.status"
+                echo containers-maven-status=${'$'}status containers-xml=${'$'}xml_present containers-copy-failed=${'$'}copy_failed containers-engine=${'$'}containers_engine
             """.trimIndent())
+            publishJUnitReports("surefire-reports/containers/TEST-*.xml", required = false, failOnFailure = true)
+            sh(containersVerdictScript())
         }
         stage("package") {
             sh("""
@@ -354,35 +332,25 @@ pipeline {
             """.trimIndent())
         }
         stage("coverage") {
-            sh("""
-                set -eu
-                report="${'$'}LAB_DIR/project/target/site/jacoco/jacoco.xml"
-                counts=$(python3 - "${'$'}report" <<'PY'
-                import sys
-                from xml.etree import ElementTree as ET
-                root = ET.parse(sys.argv[1]).getroot()
-                counters = [e for e in root.iter('counter') if e.attrib.get('type') == 'LINE']
-                if not counters:
-                  print('the report of the coverage holds no line', file=sys.stderr)
-                  sys.exit(1)
-                last = counters[-1]
-                print(last.attrib.get('missed', '0') + ' ' + last.attrib.get('covered', '0'))
-                PY
-                )
-                set -- ${'$'}counts
-                missed=${'$'}1; covered=${'$'}2
-                total=${'$'}(( missed + covered ))
-                if [ "${'$'}total" = "0" ]; then
-                  echo "the report of the coverage holds no line" >&2
-                  exit 1
-                fi
-                percent=${'$'}((( covered * 100 ) / total ))
-                echo coverage=${'$'}percent threshold=${'$'}COVERAGE_MIN
-                if [ "${'$'}percent" -lt "${'$'}COVERAGE_MIN" ]; then
-                  echo "the coverage is under the floor the template declares" >&2
-                  exit 1
-                fi
-            """.trimIndent())
+            val rawCoverageMin = parameterText(paramValue("COVERAGE_MIN"), env("COVERAGE_MIN"))
+            val coverageMin = rawCoverageMin?.toIntOrNull()?.takeIf { it in 0..100 }
+            if (coverageMin == null) {
+                sh("""
+                    set -eu
+                    echo "refused: COVERAGE_MIN must be a whole percent between 0 and 100" >&2
+                    exit 2
+                """.trimIndent())
+            } else {
+                sh("""
+                    set -eu
+                    # verifyCoverage reads only a workspace-relative path, and LAB_DIR may be
+                    # absolute or outside the workspace, so copy the report here byte-for-byte.
+                    mkdir -p coverage-report
+                    cp "${'$'}LAB_DIR/project/target/site/jacoco/jacoco.xml" coverage-report/jacoco.xml
+                    echo coverage-report=coverage-report/jacoco.xml
+                """.trimIndent())
+                verifyCoverage(report = "coverage-report/jacoco.xml", minPercent = coverageMin)
+            }
         }
         stage("artifacts") {
             sh("""

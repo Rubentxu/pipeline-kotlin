@@ -1,28 +1,30 @@
 #!/usr/bin/env python3
-"""A failing suite of the worked-out example keeps its reports openable.
+"""Verify the native JUnit and JaCoCo verdict contracts of the worked-out PetClinic example.
 
-Each test stage of the example runs under an interpreter that exits on the
-first error. A red suite used to die at the Maven line: the report sat in the
-project's results directory and never reached the directory the build serves,
-so the failure could not be opened. The stage now captures the command
-status, reads the counts from the XML the attempt wrote, copies whatever
-reports the attempt produced, and only then propagates the failure. Maven
-runs in the open and no log of it is kept or read.
+Each test stage extracts the real shell blocks, step order, and DSL declarations
+directly from `examples/ci-cd/petclinic/petclinic.pipeline.kts` (never from a
+copied script), runs the extracted shell steps in isolated temp directories with
+fake `./mvnw` / `docker` binaries, and models `CorePublishJUnitReportsStep`'s
+XML-first verdict contract (capture first, red/zero/invalid fail, optional
+no-match returns ABSENT). Standard library only, no network, no product boot.
 
-The cases hold the shapes apart: a failure with a report, a failure with no
-report at all, a failure whose report carries no counts, a green run with
-no report at all, a retry over the files of an earlier attempt, a copy that
-cannot be made, and a suite that ran no test because the machine holds no
-container engine. The last two are different absences and the stage must
-not confuse them: a report that is present and cannot be copied is an
-incidence, while a suite that produced nothing copies nothing and says so
-by its own line. Whether an engine is there is probed by the stage (a stub
-`docker` first in PATH, no `DOCKER_HOST`, no engine socket), never grepped
-from what Maven printed.
-
-The stage fragments are the ones the example declares, extracted as text and
-run with a substituted build tool, so the law measures the shell the example
-ships and not a copy of it. Nothing here starts the product.
+Guarantees protected:
+  * Provenance header stays `GENERATED-DIVERGENTE ... at 05b7237` and line 3
+    retains the `// Minimum engine:` notice naming `0.110.0`, `failOnFailure`,
+    and `verifyCoverage`.
+  * Manual JaCoCo descendant counter parsing and manual Surefire root counter
+    parsing with default zeros are absent from the script.
+  * Each test stage stages XML into both `LAB_DIR/reports/<suite>/` and
+    workspace-relative `surefire-reports/<suite>/` (even on Maven failure),
+    isolates stale reports without deleting them, clears stale status files,
+    calls native `publishJUnitReports(..., failOnFailure = true)`, and only
+    then enforces the saved Maven status and copy health.
+  * `containers` never declares `NOT_RUN` before optional publication captures
+    and judges any present XML, and never treats a copy error, Maven failure, or
+    missing XML with a probed engine as `NOT_RUN`.
+  * `coverage` refuses missing/non-numeric/out-of-range `COVERAGE_MIN` without
+    a silent fallback and copies `jacoco.xml` to workspace-relative
+    `coverage-report/jacoco.xml` before calling native `verifyCoverage`.
 
 Run: python3 scripts/test_petclinic_example.py
 """
@@ -30,339 +32,599 @@ Run: python3 scripts/test_petclinic_example.py
 from __future__ import annotations
 
 import os
+import re
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 EXAMPLE = REPO / "examples" / "ci-cd" / "petclinic" / "petclinic.pipeline.kts"
 SUITES = ("unit", "integration", "containers")
 
-STUB = """#!/bin/bash
-case "$STUB_CASE" in
-  fail_xml)
-    mkdir -p target/surefire-reports
-    printf '<testsuite name="Sample" tests="1" failures="1" errors="0" skipped="0"><testcase name="sample"><failure message="boom"/></testcase></testsuite>' > target/surefire-reports/TEST-Sample.xml
-    echo OK_Sample
-    echo ERR_Sample >&2
-    echo "[INFO] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0"
-    exit 1
-    ;;
-  fail_xml_errorlog)
-    mkdir -p target/surefire-reports
-    printf '<testsuite name="Sample"><testcase name="sample"><failure message="boom"/></testcase></testsuite>' > target/surefire-reports/TEST-Sample.xml
-    echo OK_Sample
-    echo ERR_Sample >&2
-    echo "[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0"
-    exit 1
-    ;;
-  fail_no_xml)
-    echo OK_Sample
-    echo ERR_Sample >&2
-    echo "[INFO] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0"
-    exit 1
-    ;;
-  fail_no_counts)
-    echo "BUILD FAILURE"
-    exit 1
-    ;;
-  pass_xml)
-    mkdir -p target/surefire-reports
-    printf '<testsuite name="Sample" tests="1" failures="0" errors="0" skipped="0"><testcase name="sample"/></testsuite>' > target/surefire-reports/TEST-Sample.xml
-    echo OK_Sample
-    echo ERR_Sample >&2
-    echo "[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0"
-    exit 0
-    ;;
-  skip_no_engine_xml)
-    mkdir -p target/surefire-reports
-    printf '<testsuite name="Sample" tests="1" failures="0" errors="0" skipped="1"><testcase name="sample"><skipped/></testcase></testsuite>' > target/surefire-reports/TEST-Sample.xml
-    echo "Could not find a valid Docker environment. Please check configuration."
-    echo "[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 1"
-    exit 0
-    ;;
-  skip_no_engine_no_xml)
-    echo "Could not find a valid Docker environment. Please check configuration."
-    echo "[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 1"
-    exit 0
-    ;;
-  skip_warning_xml)
-    mkdir -p target/surefire-reports
-    printf '<testsuite name="Sample" tests="1" failures="0" errors="0" skipped="1"><testcase name="sample"><skipped/></testcase></testsuite>' > target/surefire-reports/TEST-Sample.xml
-    echo "[WARNING] Tests run: 1, Failures: 0, Errors: 0, Skipped: 1"
-    exit 0
-    ;;
-  skip_warning_docker_xml)
-    mkdir -p target/surefire-reports
-    printf '<testsuite name="Sample" tests="1" failures="0" errors="0" skipped="1"><testcase name="sample"><skipped/></testcase></testsuite>' > target/surefire-reports/TEST-Sample.xml
-    echo "Could not find a valid Docker environment. Please check configuration."
-    echo "[WARNING] Tests run: 1, Failures: 0, Errors: 0, Skipped: 1"
-    exit 0
-    ;;
-  fail_docker_xml)
-    mkdir -p target/surefire-reports
-    printf '<testsuite name="Sample" tests="1" failures="1" errors="0" skipped="0"><testcase name="sample"><failure message="boom"/></testcase></testsuite>' > target/surefire-reports/TEST-Sample.xml
-    echo "Could not find a valid Docker environment. Please check configuration."
-    echo "[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0"
-    exit 1
-    ;;
-  skip_warning_no_xml)
-    echo "[WARNING] Tests run: 1, Failures: 0, Errors: 0, Skipped: 1"
-    exit 0
-    ;;
-  pass_no_xml)
-    echo "[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0"
-    exit 0
-    ;;
-  fail_multiline_docker)
-    mkdir -p target/surefire-reports
-    printf '<testsuite name="Sample" tests="1"\n failures="1" errors="0" skipped="0"><testcase name="sample"><failure message="boom"/></testcase></testsuite>' > target/surefire-reports/TEST-Sample.xml
-    echo "Could not find a valid Docker environment. Please check configuration."
-    echo "[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0"
-    exit 0
-    ;;
-  green_exit_no_xml)
-    echo "Could not find a valid Docker environment. Please check configuration."
-    echo "[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0"
-    exit 0
-    ;;
-  unparseable_xml)
-    mkdir -p target/surefire-reports
-    printf '<testsuite name="Sample" tests=' > target/surefire-reports/TEST-Sample.xml
-    echo "[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0"
-    exit 0
-    ;;
-esac
-echo "unknown stub case" >&2
-exit 2
-"""
+HEADER_RE = re.compile(
+    r"^// GENERATED-DIVERGENTE from pipelinek-fabric-examples/pipelines/petclinic-maven\.pipeline\.kts at ([0-9a-f]{7,40}) — "
+)
+
+GREEN_XML = '<testsuite name="OkTest" tests="1" failures="0" errors="0" skipped="0"><testcase name="ok"/></testsuite>'
+RED_XML = '<testsuite name="RedTest" tests="1" failures="1" errors="0" skipped="0"><testcase name="boom"><failure/></testcase></testsuite>'
+SKIPPED_XML = '<testsuite name="SkipTest" tests="1" failures="0" errors="0" skipped="1"><testcase name="skip"><skipped/></testcase></testsuite>'
+ZERO_XML = '<testsuite name="ZeroTest" tests="0" failures="0" errors="0" skipped="0"/>'
+INVALID_XML = '<testsuite name="Broken"><unclosed>'
 
 
-def stage_fragment(source: str, suite: str) -> str:
-    raw = source.split(f'stage("{suite}") {{', 1)[1].split('"""', 2)[1]
-    raw = raw.replace("${'$'}", "$")
-    return textwrap.dedent(raw)
+def extract_brace_block(text: str, marker: str) -> str:
+    """Return the contents of the balanced `{ ... }` block starting at `marker`."""
+    idx = text.find(marker)
+    if idx < 0:
+        raise AssertionError(f"marker not found in pipeline: {marker!r}")
+    brace = text.find("{", idx + len(marker) - 1)
+    if brace < 0:
+        raise AssertionError(f"opening brace not found after: {marker!r}")
+    depth = 0
+    in_raw = False
+    in_str = False
+    in_comment = False
+    i = brace
+    n = len(text)
+    while i < n:
+        if in_comment:
+            if text[i] == "\n":
+                in_comment = False
+            i += 1
+            continue
+        if in_raw:
+            if text.startswith('"""', i):
+                in_raw = False
+                i += 3
+                continue
+            i += 1
+            continue
+        if in_str:
+            if text[i] == "\\":
+                i += 2
+                continue
+            if text[i] == '"':
+                in_str = False
+            i += 1
+            continue
+        if text.startswith("//", i):
+            in_comment = True
+            i += 2
+            continue
+        if text.startswith('"""', i):
+            in_raw = True
+            i += 3
+            continue
+        if text[i] == '"':
+            in_str = True
+            i += 1
+            continue
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[brace + 1 : i]
+        i += 1
+    raise AssertionError(f"unbalanced braces for marker: {marker!r}")
 
 
-DOCKER_STUB = """#!/bin/sh
-if [ "${1:-}" = "info" ] && [ "${STUB_ENGINE:-present}" = "present" ]; then
-  exit 0
-fi
-exit 1
-"""
+def unquote_kotlin_raw(raw: str, replacements: dict[str, str] | None = None) -> str:
+    """Evaluate a Kotlin raw string `\"\"\"...\"\"\".trimIndent()` with substitutions."""
+    body = textwrap.dedent(raw)
+    if body.startswith("\n"):
+        body = body[1:]
+    body = body.replace("${'$'}", "$")
+    if replacements:
+        for key, value in replacements.items():
+            if re.fullmatch(r"\$[A-Za-z_][A-Za-z0-9_]*", key):
+                body = re.sub(re.escape(key) + r"(?![A-Za-z0-9_])", value, body)
+            else:
+                body = body.replace(key, value)
+    return body
 
 
-class PetclinicExampleLaw(unittest.TestCase):
+def extract_all_raw_strings(block: str) -> list[str]:
+    result: list[str] = []
+    pos = 0
+    while True:
+        start = block.find('"""', pos)
+        if start < 0:
+            break
+        end = block.find('"""', start + 3)
+        if end < 0:
+            raise AssertionError("unterminated raw string in block")
+        result.append(block[start + 3 : end])
+        pos = end + 3
+    return result
+
+
+def extract_function_script(text: str, signature: str, replacements: dict[str, str] | None = None) -> str:
+    idx = text.find(signature)
+    if idx < 0:
+        raise AssertionError(f"function not found: {signature!r}")
+    raws = extract_all_raw_strings(text[idx:])
+    if not raws:
+        raise AssertionError(f"raw string not found for function: {signature!r}")
+    return unquote_kotlin_raw(raws[0], replacements)
+
+
+def extract_stage_execute_script(stage_block: str) -> str:
+    raws = extract_all_raw_strings(stage_block)
+    if not raws:
+        raise AssertionError("raw string not found in stage block")
+    return unquote_kotlin_raw(raws[0])
+
+
+def native_publish_junit(
+    workspace: Path,
+    suite: str,
+    required: bool,
+    fail_on_failure: bool,
+) -> tuple[str, list[dict[str, int]]]:
+    """Mirror CorePublishJUnitReportsStep's XML-first contract on workspace-staged reports."""
+    reports = sorted((workspace / "surefire-reports" / suite).glob("TEST-*.xml"))
+    if not reports:
+        if required:
+            return "FAIL_MISSING", []
+        return "ABSENT", []
+
+    parsed: list[dict[str, int]] = []
+    for path in reports:
+        raw = path.read_bytes()
+        if not raw:
+            return "FAIL_INVALID", []
+        try:
+            root = ET.fromstring(raw)
+        except ET.ParseError:
+            return "FAIL_INVALID", []
+        tag = root.tag.rsplit("}", 1)[-1]
+        if tag not in ("testsuite", "testsuites"):
+            return "FAIL_INVALID", []
+        suites = [root] if tag == "testsuite" else [el for el in root.iter() if el.tag.rsplit("}", 1)[-1] == "testsuite"]
+        if not suites:
+            suites = [root]
+        tests = failures = errors = skipped = 0
+        for el in suites:
+            try:
+                tests += int(el.attrib.get("tests", "0"))
+                failures += int(el.attrib.get("failures", "0"))
+                errors += int(el.attrib.get("errors", "0"))
+                skipped += int(el.attrib.get("skipped", "0"))
+            except ValueError:
+                return "FAIL_INVALID", []
+        parsed.append({"tests": tests, "failures": failures, "errors": errors, "skipped": skipped})
+
+    if fail_on_failure:
+        total_tests = sum(item["tests"] for item in parsed)
+        failed = sum(item["failures"] + item["errors"] for item in parsed)
+        if failed > 0:
+            return "FAIL_TESTS", parsed
+        if total_tests == 0:
+            return "FAIL_ZERO_TESTS", parsed
+    return "PUBLISHED_OK", parsed
+
+
+def write_executable(path: Path, body: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def make_env(
+    tmp: Path,
+    maven_exit: int,
+    xml_files: dict[str, str] | None,
+    docker_present: bool,
+    docker_host: str = "",
+    stale_xml: bool = False,
+    stale_status: str | None = None,
+) -> tuple[Path, Path, Path, dict[str, str]]:
+    workspace = tmp / "ws"
+    lab_dir = tmp / "lab"
+    project = lab_dir / "project"
+    fake_bin = tmp / "bin"
+    workspace.mkdir(parents=True)
+    project.mkdir(parents=True)
+    fake_bin.mkdir(parents=True)
+
+    # Provide only controlled utilities so host docker does not leak into the test.
+    for cmd in ("sh", "mkdir", "mktemp", "mv", "rm", "cp", "printf", "readlink", "dirname", "basename", "cat", "ls"):
+        found = shutil.which(cmd)
+        if found:
+            link = fake_bin / cmd
+            if not link.exists():
+                os.symlink(found, link)
+
+    if docker_present:
+        write_executable(fake_bin / "docker", "#!/bin/sh\nexit 0\n")
+
+    if stale_xml:
+        for stale_dir in (
+            project / "target" / "surefire-reports",
+            lab_dir / "reports" / "unit",
+            lab_dir / "reports" / "integration",
+            lab_dir / "reports" / "containers",
+            workspace / "surefire-reports" / "unit",
+            workspace / "surefire-reports" / "integration",
+            workspace / "surefire-reports" / "containers",
+        ):
+            stale_dir.mkdir(parents=True, exist_ok=True)
+            (stale_dir / "TEST-Stale.xml").write_text(RED_XML, encoding="utf-8")
+
+    if stale_status is not None:
+        verdict_dir = lab_dir / "verdicts"
+        verdict_dir.mkdir(parents=True, exist_ok=True)
+        for name in SUITES:
+            (verdict_dir / f"{name}.status").write_text(stale_status + "\n", encoding="utf-8")
+
+    (lab_dir / "env.sh").write_text(":\n", encoding="utf-8")
+
+    xml_writer_lines = []
+    if xml_files:
+        xml_writer_lines.append("mkdir -p target/surefire-reports")
+        for filename, content in xml_files.items():
+            xml_writer_lines.append(f"cat > target/surefire-reports/{filename} <<'XML'\n{content}\nXML")
+    mvnw_body = "#!/bin/sh\n" + "\n".join(xml_writer_lines) + f"\nexit {maven_exit}\n"
+    write_executable(project / "mvnw", mvnw_body)
+
+    env = {
+        "PATH": str(fake_bin),
+        "HOME": str(tmp),
+        "LAB_DIR": str(lab_dir),
+    }
+    if docker_host:
+        env["DOCKER_HOST"] = docker_host
+    return workspace, lab_dir, project, env
+
+
+def run_sh(script: str, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["sh", "-c", script],
+        cwd=str(cwd),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+
+
+class PetclinicExampleContractTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.source = EXAMPLE.read_text(encoding="utf-8")
+        cls.lines = cls.source.splitlines()
 
-    def run_stage(self, suite, case, before=None, engine="present"):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            lab = root / "lab"
-            project = lab / "project"
-            project.mkdir(parents=True)
-            (lab / "env.sh").write_text(":\n", encoding="utf-8")
-            wrapper = project / "mvnw"
-            wrapper.write_text(STUB, encoding="utf-8")
-            wrapper.chmod(0o755)
-            bin_dir = root / "bin"
-            bin_dir.mkdir()
-            docker = bin_dir / "docker"
-            docker.write_text(DOCKER_STUB, encoding="utf-8")
-            docker.chmod(0o755)
-            if before is not None:
-                before(lab, project)
-            env = {
-                "HOME": tmp,
-                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-                "TMPDIR": tmp,
-                "LAB_DIR": str(lab),
-                "STUB_CASE": case,
-                "STUB_ENGINE": engine,
-            }
-            result = subprocess.run(
-                ["bash", "-c", stage_fragment(self.source, suite)],
-                env=env,
-                cwd=root,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                timeout=60,
-            )
-            dest = lab / "reports" / suite
-            copied = sorted(p.name for p in dest.glob("TEST-*.xml")) if dest.is_dir() else []
-            stale = sorted(
-                p.name for p in (lab / "stale-reports" / suite).rglob("TEST-*.xml")
-            )
-            return result.returncode, result.stdout, copied, stale
+    def test_provenance_header_and_minimum_engine_notice_on_line_3(self) -> None:
+        match = HEADER_RE.match(self.lines[0])
+        self.assertIsNotNone(match, f"line 1 is not a valid GENERATED-DIVERGENTE header: {self.lines[0]!r}")
+        self.assertEqual(match.group(1), "05b7237")
+        self.assertTrue(
+            self.lines[2].startswith("// Minimum engine:"),
+            f"line 3 must hold the // Minimum engine: notice, got: {self.lines[2]!r}",
+        )
+        for token in ("0.110.0", "verifyCoverage", "failOnFailure"):
+            self.assertIn(token, self.lines[2])
 
-    def test_failure_with_report_keeps_it_openable(self):
-        for suite in SUITES:
-            with self.subTest(suite=suite):
-                code, out, copied, _ = self.run_stage(suite, "fail_xml")
-                self.assertNotEqual(code, 0)
-                self.assertEqual(copied, ["TEST-Sample.xml"])
-                if suite == "containers":
-                    # A Maven that died is FAILED by its code before any count
-                    # is read, as the canonical recipe decides it.
-                    self.assertNotIn("containers-tests=", out)
-                    self.assertIn("containers-reason=suite-failed", out)
-                else:
-                    self.assertIn(f"{suite}-tests=1", out)
-                    self.assertIn(f"{suite}-failures=1", out)
-                self.assertEqual(out.count("OK_Sample"), 1)
-                self.assertEqual(out.count("ERR_Sample"), 1)
-                self.assertNotIn("JUnit copy failed", out)
-
-    def test_failure_with_a_report_missing_its_counts_still_propagates(self):
-        # The XML carries no count attributes: read by structure they are zero,
-        # whatever the log line at ERROR level said. Maven's code still
-        # propagates and the report is still kept.
-        code, out, copied, _ = self.run_stage("unit", "fail_xml_errorlog")
-        self.assertNotEqual(code, 0)
-        self.assertEqual(copied, ["TEST-Sample.xml"])
-        self.assertIn("unit-tests=0", out)
-        self.assertIn("unit-failures=0", out)
-
-    def test_failure_without_report_is_absence_not_copy_incidence(self):
-        for suite in SUITES:
-            with self.subTest(suite=suite):
-                code, out, copied, _ = self.run_stage(suite, "fail_no_xml")
-                self.assertNotEqual(code, 0)
-                self.assertEqual(copied, [])
-                self.assertNotIn(f"{suite}-tests=", out)
-                self.assertNotIn("JUnit copy failed", out)
-
-    def test_failure_without_any_report_still_propagates(self):
-        code, out, copied, _ = self.run_stage("unit", "fail_no_counts")
-        self.assertNotEqual(code, 0)
-        self.assertEqual(copied, [])
-        self.assertIn("BUILD FAILURE", out)
-        self.assertNotIn("JUnit copy failed", out)
-        self.assertNotIn("unit-tests=", out)
-
-    def test_a_green_suite_without_xml_fails_instead_of_passing(self):
-        for suite in ("unit", "integration"):
-            with self.subTest(suite=suite):
-                code, out, copied, _ = self.run_stage(suite, "pass_no_xml")
-                self.assertNotEqual(code, 0)
-                self.assertEqual(copied, [])
-                self.assertIn(f"the {suite} suite wrote no surefire XML", out)
-                self.assertNotIn("JUnit copy failed", out)
-
-    def test_passing_suite_copies_and_stays_green(self):
-        for suite in SUITES:
-            with self.subTest(suite=suite):
-                code, out, copied, _ = self.run_stage(suite, "pass_xml")
-                self.assertEqual(code, 0)
-                self.assertEqual(copied, ["TEST-Sample.xml"])
-                self.assertIn(f"{suite}-tests=1", out)
-
-    def test_retry_over_earlier_files_counts_only_this_attempt(self):
-        def before(lab, project):
-            old_dest = lab / "reports" / "unit"
-            old_dest.mkdir(parents=True)
-            (old_dest / "TEST-Antiguo.xml").write_text("<testsuite/>", encoding="utf-8")
-            old_source = project / "target" / "surefire-reports"
-            old_source.mkdir(parents=True)
-            (old_source / "TEST-Viejo.xml").write_text("<testsuite/>", encoding="utf-8")
-
-        code, out, copied, stale = self.run_stage("unit", "fail_xml", before)
-        self.assertNotEqual(code, 0)
-        self.assertEqual(copied, ["TEST-Sample.xml"])
-        self.assertEqual(stale, ["TEST-Antiguo.xml", "TEST-Viejo.xml"])
-
-    def test_present_report_that_cannot_be_copied_is_an_incidence(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            lab = root / "lab"
-            project = lab / "project"
-            project.mkdir(parents=True)
-            (lab / "env.sh").write_text(":\n", encoding="utf-8")
-            wrapper = project / "mvnw"
-            wrapper.write_text(STUB, encoding="utf-8")
-            wrapper.chmod(0o755)
-            dest = lab / "reports" / "unit"
-            dest.mkdir(parents=True)
-            dest.chmod(0o500)
-            try:
-                env = {
-                    "HOME": tmp,
-                    "PATH": os.environ["PATH"],
-                    "TMPDIR": tmp,
-                    "LAB_DIR": str(lab),
-                    "STUB_CASE": "pass_xml",
-                }
-                result = subprocess.run(
-                    ["bash", "-c", stage_fragment(self.source, "unit")],
-                    env=env,
-                    cwd=root,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    timeout=60,
-                )
-            finally:
-                dest.chmod(0o700)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("JUnit copy failed", result.stdout)
-            self.assertIn("unit-tests=1", result.stdout)
-
-    def test_no_container_engine_is_absence_with_its_reason(self):
-        code, out, copied, _ = self.run_stage("containers", "skip_no_engine_xml", engine="absent")
-        self.assertEqual(code, 0)
-        self.assertEqual(copied, ["TEST-Sample.xml"])
-        self.assertIn("containers-suite=NOT_RUN containers-reason=no-container-engine", out)
-        self.assertNotIn("JUnit copy failed", out)
-
-        code, out, copied, _ = self.run_stage("containers", "skip_no_engine_no_xml", engine="absent")
-        self.assertEqual(code, 0)
-        self.assertEqual(copied, [])
-        self.assertIn("containers-suite=NOT_RUN containers-reason=no-container-engine", out)
-        self.assertNotIn("JUnit copy failed", out)
-
-    def test_skipped_and_absent_engine_verdicts_match_the_canonical_recipe(self):
-        # The verdict is read from the XML by structure and the engine is
-        # probed, never grepped from a log: a red attempt is never annulled,
-        # a green run with no XML fails while an engine is present, and with
-        # no engine probed it is the accredited omission — whatever the log
-        # line the stub also prints said.
-        cases = [
-            ("skip_warning_xml", "present", "containers-suite=NOT_RUN containers-reason=the-suite-skipped-its-tests"),
-            ("skip_warning_docker_xml", "absent", "containers-suite=NOT_RUN containers-reason=no-container-engine"),
-            ("fail_docker_xml", "absent", "containers-suite=FAILED containers-reason=suite-failed"),
-            ("pass_no_xml", "present", "containers-suite=FAILED containers-reason=no-xml-report"),
-            ("skip_warning_no_xml", "present", "containers-suite=FAILED containers-reason=no-xml-report"),
-            ("fail_multiline_docker", "absent", "containers-suite=FAILED containers-reason=suite-failed"),
-            ("green_exit_no_xml", "absent", "containers-suite=NOT_RUN containers-reason=no-container-engine"),
-            ("unparseable_xml", "present", "containers-suite=FAILED containers-reason=unparseable-xml-report"),
+    def test_no_manual_xml_or_legacy_counter_parsing_remains(self) -> None:
+        forbidden = [
+            "xml.etree",
+            "ElementTree",
+            "last = counters[-1]",
+            "counters = [e for e in root.iter('counter')",
+            "root.attrib.get(name, '0')",
+            "summary.sh",
+            "junitResults",
+            "grep -o '<counter",
+            "<testsuite[^>]*",
         ]
-        for case, engine, verdict in cases:
-            with self.subTest(case=case):
-                code, out, _, _ = self.run_stage("containers", case, engine=engine)
-                self.assertEqual(code == 0, "NOT_RUN" in verdict)
-                self.assertIn(verdict, out)
-        code, out, copied, _ = self.run_stage("containers", "skip_warning_xml")
-        self.assertEqual(code, 0)
-        self.assertIn("containers-skipped=1", out)
-        self.assertEqual(copied, ["TEST-Sample.xml"])
-        _, out, _, _ = self.run_stage("containers", "pass_no_xml")
-        self.assertIn("containers-xml=no containers-xml-valid=yes", out)
-        _, out, _, _ = self.run_stage("containers", "fail_multiline_docker", engine="absent")
-        self.assertIn("containers-xml-valid=yes", out)
-        self.assertIn("containers-failures=1", out)
-        _, out, _, _ = self.run_stage("containers", "unparseable_xml")
-        self.assertIn("containers-xml-valid=no", out)
-        self.assertIn("unparseable surefire report", out)
+        for needle in forbidden:
+            with self.subTest(needle=needle):
+                self.assertNotIn(needle, self.source)
+
+    def test_coverage_uses_native_verify_coverage_and_fails_closed_on_invalid_floor(self) -> None:
+        block = extract_brace_block(self.source, 'stage("coverage")')
+        self.assertIn('verifyCoverage(report = "coverage-report/jacoco.xml", minPercent = coverageMin)', block)
+        self.assertNotIn("scopeKind", block)
+        self.assertNotIn("required = false", block)
+        self.assertIn("takeIf { it in 0..100 }", block)
+        self.assertNotIn("?: 0", block)
+        self.assertNotIn("?: 60", block)
+
+        raws = extract_all_raw_strings(block)
+        self.assertEqual(len(raws), 2, "expected invalid-floor refusal script and jacoco copy script")
+        refusal_script = unquote_kotlin_raw(raws[0])
+        copy_script = unquote_kotlin_raw(raws[1])
+
+        with tempfile.TemporaryDirectory(prefix="petclinic-cov-") as raw_tmp:
+            tmp = Path(raw_tmp)
+            ws, lab_dir, project, env = make_env(tmp, maven_exit=0, xml_files=None, docker_present=False)
+            refuse_res = run_sh(refusal_script, ws, env)
+            self.assertEqual(refuse_res.returncode, 2)
+            self.assertIn("COVERAGE_MIN", refuse_res.stderr)
+
+            jacoco = project / "target" / "site" / "jacoco" / "jacoco.xml"
+            jacoco.parent.mkdir(parents=True)
+            payload = '<report name="sample"><counter type="LINE" missed="2" covered="8"/></report>'
+            jacoco.write_text(payload, encoding="utf-8")
+            copy_res = run_sh(copy_script, ws, env)
+            self.assertEqual(copy_res.returncode, 0, copy_res.stderr)
+            self.assertEqual((ws / "coverage-report" / "jacoco.xml").read_text(encoding="utf-8"), payload)
+
+    def test_stage_step_ordering_and_no_premature_exit_or_not_run(self) -> None:
         for suite in ("unit", "integration"):
             with self.subTest(suite=suite):
-                code, _, _, _ = self.run_stage(suite, "skip_warning_xml")
-                self.assertNotEqual(code, 0)
+                block = extract_brace_block(self.source, f'stage("{suite}")')
+                pub_needle = f'publishJUnitReports("surefire-reports/{suite}/TEST-*.xml", failOnFailure = true)'
+                ver_needle = f'sh(requiredVerdictScript("{suite}"))'
+                i_pub = block.find(pub_needle)
+                i_ver = block.find(ver_needle)
+                self.assertGreater(i_pub, 0)
+                self.assertGreater(i_ver, i_pub)
+                exec_script = extract_stage_execute_script(block)
+                body = "\n".join(line for line in exec_script.splitlines() if not line.lstrip().startswith("#"))
+                self.assertNotIn("NOT_RUN", body)
+                self.assertIsNone(re.search(r"^\s*exit\s+[0-9]", body, re.MULTILINE))
+
+        cont_block = extract_brace_block(self.source, 'stage("containers")')
+        i_pub = cont_block.find(
+            'publishJUnitReports("surefire-reports/containers/TEST-*.xml", required = false, failOnFailure = true)'
+        )
+        i_ver = cont_block.find("sh(containersVerdictScript())")
+        self.assertGreater(i_pub, 0)
+        self.assertGreater(i_ver, i_pub)
+        exec_script = extract_stage_execute_script(cont_block)
+        body = "\n".join(line for line in exec_script.splitlines() if not line.lstrip().startswith("#"))
+        self.assertNotIn("NOT_RUN", body)
+        self.assertIsNone(re.search(r"^\s*exit\s+[0-9]", body, re.MULTILINE))
+
+    def _run_required_case(
+        self,
+        suite: str,
+        maven_exit: int,
+        xml_files: dict[str, str] | None,
+        want_pub: str,
+        want_verdict_rc: int | None,
+        want_needle: str,
+        stale_xml: bool = False,
+        stale_status: str | None = None,
+    ) -> None:
+        block = extract_brace_block(self.source, f'stage("{suite}")')
+        with tempfile.TemporaryDirectory(prefix=f"petclinic-{suite}-") as raw_tmp:
+            tmp = Path(raw_tmp)
+            ws, lab_dir, _, env = make_env(
+                tmp,
+                maven_exit=maven_exit,
+                xml_files=xml_files,
+                docker_present=False,
+                stale_xml=stale_xml,
+                stale_status=stale_status,
+            )
+            exec_script = extract_stage_execute_script(block)
+            exec_res = run_sh(exec_script, ws, env)
+            self.assertEqual(exec_res.returncode, 0, f"execute failed: {exec_res.stderr}")
+
+            expected_files = sorted(xml_files.keys()) if xml_files else []
+            lab_copied = sorted(p.name for p in (lab_dir / "reports" / suite).glob("TEST-*.xml"))
+            ws_copied = sorted(p.name for p in (ws / "surefire-reports" / suite).glob("TEST-*.xml"))
+            self.assertEqual(lab_copied, expected_files)
+            self.assertEqual(ws_copied, expected_files)
+
+            if stale_xml:
+                moved_src = list((lab_dir / "stale-reports" / suite).glob("attempt.*/surefire-reports/TEST-Stale.xml"))
+                moved_lab = list((lab_dir / "stale-reports" / suite).glob("attempt.*/destination-1/TEST-Stale.xml"))
+                moved_ws = list((lab_dir / "stale-reports" / suite).glob("attempt.*/destination-2/TEST-Stale.xml"))
+                self.assertTrue(moved_src, "stale source XML was not archived")
+                self.assertTrue(moved_lab, "stale LAB_DIR XML was not archived")
+                self.assertTrue(moved_ws, "stale workspace XML was not archived")
+
+            pub_status, receipts = native_publish_junit(ws, suite, required=True, fail_on_failure=True)
+            self.assertEqual(pub_status, want_pub, f"receipts={receipts}")
+
+            if want_verdict_rc is None:
+                self.assertIn(want_needle, exec_res.stdout + exec_res.stderr)
+                return
+
+            verdict_script = extract_function_script(
+                self.source,
+                "fun requiredVerdictScript(suite: String): String =",
+                {"$suite": suite},
+            )
+            ver_res = run_sh(verdict_script, ws, env)
+            combined = ver_res.stdout + ver_res.stderr
+            self.assertEqual(ver_res.returncode, want_verdict_rc, combined)
+            self.assertIn(want_needle, combined)
+
+    def test_required_suites_xml_first_verdict_matrix(self) -> None:
+        for suite in ("unit", "integration"):
+            cases = [
+                ("green_exit_0", 0, {"TEST-Ok.xml": GREEN_XML}, "PUBLISHED_OK", 0, f"{suite}-verdict=JUDGED_BY_XML", False, None),
+                ("red_exit_1", 1, {"TEST-Red.xml": RED_XML}, "FAIL_TESTS", None, f"{suite}-maven-status=1 {suite}-xml=yes", False, None),
+                ("red_exit_0", 0, {"TEST-Red.xml": RED_XML}, "FAIL_TESTS", None, f"{suite}-maven-status=0 {suite}-xml=yes", False, None),
+                ("green_exit_1", 1, {"TEST-Ok.xml": GREEN_XML}, "PUBLISHED_OK", 1, "reason=maven-exit-contradicts-xml", False, None),
+                ("all_skipped_exit_0", 0, {"TEST-Skip.xml": SKIPPED_XML}, "PUBLISHED_OK", 0, f"{suite}-verdict=JUDGED_BY_XML", False, None),
+                ("zero_exit_0", 0, {"TEST-Zero.xml": ZERO_XML}, "FAIL_ZERO_TESTS", None, f"{suite}-maven-status=0 {suite}-xml=yes", False, None),
+                ("invalid_exit_0", 0, {"TEST-Bad.xml": INVALID_XML}, "FAIL_INVALID", None, f"{suite}-maven-status=0 {suite}-xml=yes", False, None),
+                ("missing_exit_0", 0, None, "FAIL_MISSING", None, f"{suite}-maven-status=0 {suite}-xml=no", False, None),
+                ("missing_exit_1", 1, None, "FAIL_MISSING", None, f"{suite}-maven-status=1 {suite}-xml=no", False, None),
+                ("stale_isolated", 1, {"TEST-Ok.xml": GREEN_XML}, "PUBLISHED_OK", 1, "reason=maven-exit-contradicts-xml", True, "0 yes 0"),
+            ]
+            for label, maven_exit, xml_files, want_pub, want_rc, needle, stale_xml, stale_status in cases:
+                with self.subTest(suite=suite, case=label):
+                    self._run_required_case(suite, maven_exit, xml_files, want_pub, want_rc, needle, stale_xml, stale_status)
+
+    def test_required_suites_fail_closed_on_missing_or_corrupt_status(self) -> None:
+        for suite in ("unit", "integration"):
+            with tempfile.TemporaryDirectory(prefix=f"petclinic-{suite}-bad-") as raw_tmp:
+                tmp = Path(raw_tmp)
+                ws, lab_dir, _, env = make_env(tmp, maven_exit=0, xml_files=None, docker_present=False)
+                verdict_script = extract_function_script(
+                    self.source,
+                    "fun requiredVerdictScript(suite: String): String =",
+                    {"$suite": suite},
+                )
+                missing = run_sh(verdict_script, ws, env)
+                self.assertEqual(missing.returncode, 1)
+                self.assertIn("reason=missing-maven-status", missing.stderr)
+
+                vfile = lab_dir / "verdicts" / f"{suite}.status"
+                vfile.parent.mkdir(parents=True, exist_ok=True)
+                for bad in ("0 yes 0 extra", "0 yes 2", "x yes 0", "0 maybe 0"):
+                    with self.subTest(suite=suite, state=bad):
+                        vfile.write_text(bad + "\n", encoding="utf-8")
+                        res = run_sh(verdict_script, ws, env)
+                        self.assertEqual(res.returncode, 1)
+                        self.assertIn("reason=invalid-verdict-state", res.stderr)
+
+    def _run_containers_case(
+        self,
+        maven_exit: int,
+        xml_files: dict[str, str] | None,
+        docker_present: bool,
+        want_pub: str,
+        want_verdict_rc: int | None,
+        want_needle: str,
+        forbid_verdict_not_run: bool = False,
+        docker_host: str = "",
+        stale_xml: bool = False,
+        stale_status: str | None = None,
+    ) -> None:
+        block = extract_brace_block(self.source, 'stage("containers")')
+        with tempfile.TemporaryDirectory(prefix="petclinic-containers-") as raw_tmp:
+            tmp = Path(raw_tmp)
+            ws, lab_dir, _, env = make_env(
+                tmp,
+                maven_exit=maven_exit,
+                xml_files=xml_files,
+                docker_present=docker_present,
+                docker_host=docker_host,
+                stale_xml=stale_xml,
+                stale_status=stale_status,
+            )
+            exec_script = extract_stage_execute_script(block)
+            exec_res = run_sh(exec_script, ws, env)
+            self.assertEqual(exec_res.returncode, 0, f"execute failed: {exec_res.stderr}")
+            self.assertNotIn("NOT_RUN", exec_res.stdout + exec_res.stderr)
+
+            expected_files = sorted(xml_files.keys()) if xml_files else []
+            self.assertEqual(sorted(p.name for p in (lab_dir / "reports" / "containers").glob("TEST-*.xml")), expected_files)
+            self.assertEqual(sorted(p.name for p in (ws / "surefire-reports" / "containers").glob("TEST-*.xml")), expected_files)
+
+            if stale_xml:
+                self.assertTrue(list((lab_dir / "stale-reports" / "containers").glob("attempt.*/surefire-reports/TEST-Stale.xml")))
+                self.assertTrue(list((lab_dir / "stale-reports" / "containers").glob("attempt.*/destination-1/TEST-Stale.xml")))
+                self.assertTrue(list((lab_dir / "stale-reports" / "containers").glob("attempt.*/destination-2/TEST-Stale.xml")))
+
+            pub_status, receipts = native_publish_junit(ws, "containers", required=False, fail_on_failure=True)
+            self.assertEqual(pub_status, want_pub, f"receipts={receipts}")
+
+            if want_verdict_rc is None:
+                self.assertIn(want_needle, exec_res.stdout + exec_res.stderr)
+                return
+
+            verdict_script = extract_function_script(
+                self.source,
+                "fun containersVerdictScript(): String =",
+            )
+            ver_res = run_sh(verdict_script, ws, env)
+            combined = ver_res.stdout + ver_res.stderr
+            if forbid_verdict_not_run:
+                self.assertNotIn("NOT_RUN", combined)
+            self.assertEqual(ver_res.returncode, want_verdict_rc, combined)
+            self.assertIn(want_needle, combined)
+
+    def test_containers_xml_first_verdict_matrix(self) -> None:
+        cases = [
+            ("control_1a_no_xml_exit_1_absent", 1, None, False, "ABSENT", 1, "reason=maven-failed-without-xml", True, "", False, None),
+            ("control_1b_no_xml_exit_1_present", 1, None, True, "ABSENT", 1, "reason=maven-failed-without-xml", True, "", False, None),
+            ("control_2a_no_xml_exit_0_docker_present", 0, None, True, "ABSENT", 1, "reason=no-xml-report", True, "", False, None),
+            ("control_2b_no_xml_exit_0_docker_host", 0, None, False, "ABSENT", 1, "reason=no-xml-report", True, "unix:///run/user/1000/podman/podman.sock", False, None),
+            ("control_3_no_xml_exit_0_absent", 0, None, False, "ABSENT", 0, "containers=NOT_RUN reason=no-container-engine", False, "", False, None),
+            ("surefire_1_pass", 0, {"TEST-MySql.xml": GREEN_XML}, True, "PUBLISHED_OK", 0, "containers-verdict=JUDGED_BY_XML", True, "", False, None),
+            ("surefire_2_failure", 1, {"TEST-MySql.xml": RED_XML}, True, "FAIL_TESTS", None, "containers-maven-status=1 containers-xml=yes", False, "", False, None),
+            ("surefire_3_failure_no_docker", 1, {"TEST-MySql.xml": RED_XML}, False, "FAIL_TESTS", None, "containers-maven-status=1 containers-xml=yes containers-copy-failed=0 containers-engine=absent", False, "", False, None),
+            ("surefire_4_all_skipped", 0, {"TEST-MySql.xml": SKIPPED_XML}, False, "PUBLISHED_OK", 0, "containers-verdict=JUDGED_BY_XML", True, "", False, None),
+            ("surefire_5_no_docker", 0, None, False, "ABSENT", 0, "containers=NOT_RUN reason=no-container-engine", False, "", False, None),
+            ("contradiction_green_exit_1_present", 1, {"TEST-MySql.xml": GREEN_XML}, True, "PUBLISHED_OK", 1, "reason=maven-exit-contradicts-xml", True, "", False, None),
+            ("contradiction_green_exit_1_absent", 1, {"TEST-MySql.xml": GREEN_XML}, False, "PUBLISHED_OK", 1, "reason=maven-exit-contradicts-xml", True, "", False, None),
+            ("contradiction_green_exit_0_absent", 0, {"TEST-MySql.xml": GREEN_XML}, False, "PUBLISHED_OK", 0, "containers-verdict=JUDGED_BY_XML", True, "", False, None),
+            ("contradiction_red_exit_0_absent", 0, {"TEST-MySql.xml": RED_XML}, False, "FAIL_TESTS", None, "containers-maven-status=0 containers-xml=yes containers-copy-failed=0 containers-engine=absent", False, "", False, None),
+            ("invalid_zero_exit_0_absent", 0, {"TEST-MySql.xml": ZERO_XML}, False, "FAIL_ZERO_TESTS", None, "containers-maven-status=0 containers-xml=yes containers-copy-failed=0 containers-engine=absent", False, "", False, None),
+            ("invalid_malformed_exit_0_absent", 0, {"TEST-MySql.xml": INVALID_XML}, False, "FAIL_INVALID", None, "containers-maven-status=0 containers-xml=yes containers-copy-failed=0 containers-engine=absent", False, "", False, None),
+            ("stale_isolated", 1, {"TEST-MySql.xml": GREEN_XML}, False, "PUBLISHED_OK", 1, "reason=maven-exit-contradicts-xml", True, "", True, "0 no 0 absent"),
+        ]
+        for (
+            label, maven_exit, xml_files, docker_present, want_pub, want_rc,
+            needle, forbid_not_run, docker_host, stale_xml, stale_status,
+        ) in cases:
+            with self.subTest(case=label):
+                self._run_containers_case(
+                    maven_exit, xml_files, docker_present, want_pub, want_rc,
+                    needle, forbid_not_run, docker_host, stale_xml, stale_status,
+                )
+
+    def test_containers_fail_closed_on_missing_or_corrupt_status(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="petclinic-containers-bad-") as raw_tmp:
+            tmp = Path(raw_tmp)
+            ws, lab_dir, _, env = make_env(tmp, maven_exit=0, xml_files=None, docker_present=False)
+            verdict_script = extract_function_script(self.source, "fun containersVerdictScript(): String =")
+            missing = run_sh(verdict_script, ws, env)
+            self.assertEqual(missing.returncode, 1)
+            self.assertIn("reason=missing-verdict-state", missing.stderr)
+
+            vfile = lab_dir / "verdicts" / "containers.status"
+            vfile.parent.mkdir(parents=True, exist_ok=True)
+            for bad in ("0 no 0 maybe", "0 no 2 absent", "0 no 0 absent extra", "x no 0 absent"):
+                with self.subTest(state=bad):
+                    vfile.write_text(bad + "\n", encoding="utf-8")
+                    res = run_sh(verdict_script, ws, env)
+                    self.assertEqual(res.returncode, 1)
+                    self.assertIn("reason=invalid-verdict-state", res.stderr)
+
+    def test_copy_failure_fails_closed_without_false_not_run(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("root bypasses chmod 0500 read-only directory check")
+        for suite in ("unit", "containers"):
+            for target_kind in ("lab", "workspace"):
+                with self.subTest(suite=suite, target=target_kind):
+                    block = extract_brace_block(self.source, f'stage("{suite}")')
+                    with tempfile.TemporaryDirectory(prefix=f"petclinic-copy-{suite}-") as raw_tmp:
+                        tmp = Path(raw_tmp)
+                        ws, lab_dir, _, env = make_env(
+                            tmp, maven_exit=0, xml_files={"TEST-Ok.xml": GREEN_XML}, docker_present=False
+                        )
+                        locked = (lab_dir / "reports" / suite) if target_kind == "lab" else (ws / "surefire-reports" / suite)
+                        locked.mkdir(parents=True, exist_ok=True)
+                        locked.chmod(0o500)
+                        try:
+                            exec_res = run_sh(extract_stage_execute_script(block), ws, env)
+                        finally:
+                            locked.chmod(0o700)
+                        self.assertEqual(exec_res.returncode, 0, exec_res.stderr)
+                        self.assertIn("JUnit copy failed", exec_res.stderr)
+                        self.assertIn(f"{suite}-copy-failed=1", exec_res.stdout)
+
+                        if suite == "unit":
+                            verdict_script = extract_function_script(
+                                self.source,
+                                "fun requiredVerdictScript(suite: String): String =",
+                                {"$suite": "unit"},
+                            )
+                        else:
+                            verdict_script = extract_function_script(
+                                self.source,
+                                "fun containersVerdictScript(): String =",
+                            )
+                        ver_res = run_sh(verdict_script, ws, env)
+                        self.assertEqual(ver_res.returncode, 1)
+                        self.assertIn("reason=copy-failed", ver_res.stderr)
+                        self.assertNotIn("NOT_RUN", ver_res.stdout + ver_res.stderr)
 
 
 if __name__ == "__main__":

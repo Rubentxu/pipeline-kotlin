@@ -35,6 +35,15 @@ The scenarios are the promotion's partial truths:
     binds the exact manifest and the admission it was published under.
   - A bundle byte differing from the manifest: NOT DONE before Central
     is asked; nothing sent — a different byte prevents promotion.
+  - Prepare mode, candidate authorized by its artifact (candidate,
+    version and manifest digest bound): PREPARED with no GA consulted —
+    and a following promote reuses the prepared receipt and consumer
+    without posting again.
+  - Prepare mode without a bound authorization (another candidate, or
+    another manifest digest): NOT DONE before Central; nothing sent —
+    and no GitHub verdict is accepted as its substitute.
+  - Prepare mode against an ambiguous Portal answer: NOT PREPARED, the
+    receipt stands UNCERTAIN, and a resume posts nothing again.
 
 The cold consumer double measures the gate's journal, not a compilation:
 the real consumer is scripts/release/verify-cold-consumer.sh, run by the
@@ -76,7 +85,12 @@ class FakePortal(ThreadingHTTPServer):
         self.status_plan = [(200, json.dumps(
             {"deploymentId": DEPLOYMENT_ID, "deploymentState": "PUBLISHED"}).encode())]
         self.status_calls = 0
+        self.upload_body = DEPLOYMENT_ID.encode()
         self.lock = threading.Lock()
+
+    def set_upload_body(self, body):
+        with self.lock:
+            self.upload_body = body
 
     def set_status_plan(self, plan):
         with self.lock:
@@ -124,7 +138,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.rfile.read(int(self.headers.get("Content-Length", 0)))
         self.server.posts.append({"path": path.path})
-        self._send(201, DEPLOYMENT_ID.encode(), "text/plain")
+        self._send(201, self.server.upload_body, "text/plain")
 
 
 def status_body(status):
@@ -257,6 +271,55 @@ class PromotionClosureTest(unittest.TestCase):
         if mirror is not None:
             self.mirror_verdict.write_text(mirror)
             args += ["--mirror-verdict", str(self.mirror_verdict)]
+        return subprocess.run(args, cwd=self.root, env=env,
+                              capture_output=True, text=True, timeout=timeout)
+
+    def write_prepare_authorization(self, candidate=CANDIDATE, manifest_digest=None):
+        if manifest_digest is None:
+            manifest_digest = hashlib.sha256(self.manifest.read_bytes()).hexdigest()
+        self.prepare_authorization = self.root / "prepare-authorization.txt"
+        self.prepare_authorization.write_text(
+            f"prepare-authorization: AUTHORIZED candidate_id=sha256:{candidate} "
+            f"version={VERSION} manifest_sha256={manifest_digest}\n")
+        return self.prepare_authorization
+
+    def run_prepare(self, candidate=CANDIDATE, with_github=False, timeout=120,
+                    rewrite_auth=True):
+        if rewrite_auth:
+            authorization = self.write_prepare_authorization(candidate)
+        else:
+            authorization = self.prepare_authorization
+        env = {
+            "PATH": os.environ["PATH"],
+            "HOME": self.tmp.name,
+            "TMPDIR": str(self.scratch),
+            "NO_PROXY": "*",
+            "SONATYPE_USERNAME": "canary-user-" + secrets.token_hex(6),
+            "SONATYPE_PASSWORD": secrets.token_hex(12),
+            "COLD_COUNTER_FILE": str(self.counter),
+            "COLD_MODE_FILE": str(self.cold_mode),
+        }
+        args = [
+            "bash", str(self.root / "scripts/release/close-promotion.sh"),
+            "--mode", "prepare",
+            "--candidate-id", f"sha256:{candidate}",
+            "--version", VERSION,
+            "--prepare-authorization", str(authorization),
+            "--bundle", str(self.bundle),
+            "--verdict", str(self.verdict),
+            "--manifest", str(self.manifest),
+            "--url", f"{self.base}/api/v1/publisher/upload",
+            "--repository", f"{self.base}/repo/",
+            "--central-receipt", str(self.central_receipt),
+            "--journal", str(self.journal),
+            "--consumer-receipt", str(self.consumer_receipt),
+            "--out", str(self.out),
+            "--timeout-seconds", "10",
+            "--poll-interval-seconds", "1",
+            "--verify-timeout-seconds", "10",
+        ]
+        if with_github:
+            args += ["--github-verdict", str(self.github_verdict)]
         return subprocess.run(args, cwd=self.root, env=env,
                               capture_output=True, text=True, timeout=timeout)
 
@@ -418,6 +481,123 @@ class PromotionClosureTest(unittest.TestCase):
         self.assertIn("promotion: NOT DONE", verdict)
         self.assertIn("central: CONFLICT", verdict)
         self.assertEqual(len(self.portal.posts), 1)
+
+    def test_prepare_authorized_prepares_without_ga(self):
+        self.portal.set_status_plan([(200, status_body("PUBLISHED"))])
+        result = self.run_prepare()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        verdict = self.verdict_text()
+        self.assertIn("promotion: PREPARED", verdict)
+        self.assertIn("mode: prepare", verdict)
+        self.assertIn("github-release: NOT_REQUIRED", verdict)
+        self.assertIn("prepare-authorization: AUTHORIZED", verdict)
+        self.assertIn("central: PUBLISHED_VERIFIED", verdict)
+        self.assertIn("cold-consumer: PASS", verdict)
+        self.assertEqual(len(self.portal.posts), 1)
+        self.assertEqual(self.cold_invocations(), 1)
+
+    def test_prepare_then_promote_reuses_receipt_and_consumer(self):
+        self.portal.set_status_plan([(200, status_body("PUBLISHED"))])
+        prepared = self.run_prepare()
+        self.assertEqual(prepared.returncode, 0, prepared.stdout + prepared.stderr)
+        self.assertIn("promotion: PREPARED", self.verdict_text())
+        self.assertEqual(len(self.portal.posts), 1)
+
+        promoted = self.run_gate()
+        self.assertEqual(promoted.returncode, 0, promoted.stdout + promoted.stderr)
+        verdict = self.verdict_text()
+        self.assertIn("promotion: DONE", verdict)
+        self.assertIn("mode: promote", verdict)
+        self.assertIn("github-release: PUBLISHED", verdict)
+        self.assertIn("prepare-authorization: NOT_REQUIRED", verdict)
+        self.assertEqual(len(self.portal.posts), 1,
+                         "promoting reuses the prepared deployment; it never posts again")
+        self.assertEqual(self.cold_invocations(), 1,
+                         "the cold consumer ran once, at prepare time")
+
+    def test_prepare_resume_reuses_deployment(self):
+        self.portal.set_status_plan([(200, status_body("PUBLISHED"))])
+        first = self.run_prepare()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        second = self.run_prepare()
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertIn("promotion: PREPARED", self.verdict_text())
+        self.assertEqual(len(self.portal.posts), 1,
+                         "a resumed prepare reuses the same deployment")
+        self.assertEqual(self.cold_invocations(), 1)
+
+    def test_prepare_authorization_for_other_candidate_posts_nothing(self):
+        self.portal.set_status_plan([(200, status_body("PUBLISHED"))])
+        self.write_prepare_authorization(candidate=OTHER_CANDIDATE)
+        result = self.run_prepare(rewrite_auth=False)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        verdict = self.verdict_text()
+        self.assertIn("promotion: NOT DONE", verdict)
+        self.assertIn("prepare-authorization: REFUSED", verdict)
+        self.assertIn("central: NOT_RUN", verdict)
+        self.assertEqual(self.portal.posts, [])
+        self.assertEqual(self.cold_invocations(), 0)
+
+    def test_prepare_authorization_for_other_manifest_posts_nothing(self):
+        self.portal.set_status_plan([(200, status_body("PUBLISHED"))])
+        self.write_prepare_authorization(manifest_digest="e" * 64)
+        result = self.run_prepare(rewrite_auth=False)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        verdict = self.verdict_text()
+        self.assertIn("prepare-authorization: REFUSED", verdict)
+        self.assertIn("central: NOT_RUN", verdict)
+        self.assertEqual(self.portal.posts, [])
+        self.assertEqual(self.cold_invocations(), 0)
+
+    def test_prepare_with_github_verdict_is_usage_error(self):
+        result = self.run_prepare(with_github=True)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(self.portal.posts, [])
+
+    def test_promote_with_prepare_authorization_is_usage_error(self):
+        authorization = self.write_prepare_authorization()
+        result = self.run_gate()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        env = {
+            "PATH": os.environ["PATH"],
+            "HOME": self.tmp.name,
+            "TMPDIR": str(self.scratch),
+            "NO_PROXY": "*",
+        }
+        mixed = subprocess.run(
+            ["bash", str(self.root / "scripts/release/close-promotion.sh"),
+             "--candidate-id", f"sha256:{CANDIDATE}",
+             "--version", VERSION,
+             "--github-verdict", str(self.github_verdict),
+             "--prepare-authorization", str(authorization),
+             "--bundle", str(self.bundle),
+             "--verdict", str(self.verdict),
+             "--manifest", str(self.manifest),
+             "--url", f"{self.base}/api/v1/publisher/upload",
+             "--repository", f"{self.base}/repo/",
+             "--central-receipt", str(self.root / "other-receipt.json"),
+             "--journal", str(self.root / "other-journal.txt"),
+             "--out", str(self.root / "other-out.txt")],
+            cwd=self.root, env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(mixed.returncode, 2, mixed.stdout + mixed.stderr)
+        self.assertEqual(len(self.portal.posts), 1)
+
+    def test_prepare_ambiguous_answer_stands_uncertain_and_never_reposts(self):
+        self.portal.set_status_plan([(200, status_body("PUBLISHED"))])
+        self.portal.set_upload_body(b"")
+        first = self.run_prepare()
+        self.assertNotEqual(first.returncode, 0, first.stdout + first.stderr)
+        verdict = self.verdict_text()
+        self.assertIn("promotion: NOT DONE", verdict)
+        self.assertEqual(len(self.portal.posts), 1)
+        receipt = json.loads(self.central_receipt.read_text())
+        self.assertEqual(receipt["status"], "UNCERTAIN")
+        self.assertEqual(self.cold_invocations(), 0)
+
+        second = self.run_prepare()
+        self.assertNotEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertEqual(len(self.portal.posts), 1,
+                         "an ambiguous answer forbids another automatic submission")
 
     def test_bundle_byte_differing_from_manifest_is_not_done_without_post(self):
         self.portal.set_status_plan([(200, status_body("PUBLISHED"))])

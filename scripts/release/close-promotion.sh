@@ -41,6 +41,44 @@
 #   not measure a row has not passed it: NOT DONE is also the answer when
 #   the measurement could not be made.
 #
+# PREPARE AND PROMOTE: TWO AUTHORIZATIONS, TWO VERDICTS
+#
+#   Preparing a candidate and promoting its channel are different acts,
+#   authorized by different facts, and this script carries both under one
+#   --mode:
+#
+#     --mode prepare: an explicit authorization artifact
+#       (--prepare-authorization) binds the signed candidate by its
+#       candidate_id, its version and the digest of the Maven manifest that
+#       names it — the fingerprint of the exact bytes. That artifact alone
+#       authorizes uploading the candidate to Central and verifying it
+#       there (publication, complete inventory, signatures, download, and
+#       the cold consumer below). It declares no GA and advances no
+#       channel: its verdict word is PREPARED, never DONE. The GitHub
+#       release verdict is not consulted in this mode at all — a draft,
+#       or any other GitHub release state, never authorizes preparing.
+#
+#     --mode promote (the default): the existing close. The GitHub verdict
+#       must identify this version PUBLISHED with prerelease=0 — observed
+#       public GA — before Central is asked, and the Central receipt and
+#       cold-consumer journal the preparation left behind are reused, so
+#       promoting never uploads twice. Its verdict word is DONE.
+#
+#   The two artifacts are mutually exclusive: prepare refuses a
+#   --github-verdict and promote refuses a --prepare-authorization, both as
+#   usage errors, so no run can be read as authorized by the wrong fact.
+#   Everything past authorization — the uploader's durable intent and
+#   single submission, the bound receipt, the journalled consumer — is
+#   the same machinery in both modes: an ambiguous Portal answer leaves
+#   the recorded intent standing and forbids another automatic submission,
+#   and a resume reuses the same deployment instead of posting again.
+#
+#   A consumer of the receipts (the release harness) reads the words as
+#   they are written: PREPARED means the candidate is verified on Central
+#   and consumable by coordinates, and nothing more — no channel, tag or
+#   `latest` advances on PREPARED; only DONE, with observed GA behind it,
+#   closes the promotion.
+#
 # THE MIRROR KEEPS ITS OWN VERDICT
 #
 #   The GitHub Packages mirror serves the same bytes under the same
@@ -88,7 +126,9 @@
 #
 # Usage:
 #   close-promotion.sh --candidate-id <sha256:...> --version <v> \
-#       --github-verdict <file> --bundle <dir> --verdict <file> \
+#       --mode <prepare|promote> \
+#       (--github-verdict <file> | --prepare-authorization <file>) \
+#       --bundle <dir> --verdict <file> \
 #       --manifest <file> --url <portal upload url> \
 #       --repository <central repository url> --central-receipt <file> \
 #       --journal <file> --out <verdict file> \
@@ -97,22 +137,34 @@
 #       [--timeout-seconds <n>] [--poll-interval-seconds <n>] \
 #       [--verify-timeout-seconds <n>]
 #
+# --mode promote (the default) requires --github-verdict and refuses
+# --prepare-authorization; --mode prepare requires
+# --prepare-authorization and refuses --github-verdict. The authorization
+# artifact's first line names what it authorizes, bound to the bytes:
+#   prepare-authorization: AUTHORIZED candidate_id=sha256:<hex> \
+#       version=<v> manifest_sha256=<hex>
+# where manifest_sha256 is the digest of the --manifest file itself.
+#
 # --candidate-id binds every row: the receipt must name it, the manifest
 # must be its publication, and the cold consumer must resolve its version.
 # A receipt that names another candidate is another publication's receipt,
 # and reusing it would close THIS promotion with ANOTHER promotion's proof.
 #
-# Exit codes: 0 = DONE (GitHub published, Central verified, cold consumer
-# passed; the mirror's verdict declared either way); 1 = NOT DONE, with the
-# red row named in the verdict; 2 = usage error.
+# Exit codes: 0 = DONE in promote mode (GitHub published, Central
+# verified, cold consumer passed; the mirror's verdict declared either
+# way) or PREPARED in prepare mode (candidate authorized by its artifact,
+# Central verified, cold consumer passed — no GA declared); 1 = NOT DONE,
+# with the red row named in the verdict; 2 = usage error.
 
 set -Eeuo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
+MODE="promote"
 CANDIDATE_ID=""
 VERSION=""
 GITHUB_VERDICT=""
+PREPARE_AUTHORIZATION=""
 BUNDLE=""
 VERDICT=""
 MANIFEST=""
@@ -138,9 +190,11 @@ usage() {
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --mode)                  MODE="${2:-}"; shift 2 ;;
         --candidate-id)          CANDIDATE_ID="${2:-}"; shift 2 ;;
         --version)               VERSION="${2:-}"; shift 2 ;;
         --github-verdict)        GITHUB_VERDICT="${2:-}"; shift 2 ;;
+        --prepare-authorization) PREPARE_AUTHORIZATION="${2:-}"; shift 2 ;;
         --bundle)                BUNDLE="${2:-}"; shift 2 ;;
         --verdict)               VERDICT="${2:-}"; shift 2 ;;
         --manifest)              MANIFEST="${2:-}"; shift 2 ;;
@@ -163,12 +217,43 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-if [[ -z "$CANDIDATE_ID" || -z "$VERSION" || -z "$GITHUB_VERDICT" || -z "$BUNDLE" \
+if [[ -z "$CANDIDATE_ID" || -z "$VERSION" || -z "$BUNDLE" \
    || -z "$VERDICT" || -z "$MANIFEST" || -z "$PORTAL_URL" || -z "$REPOSITORY_URL" \
    || -z "$CENTRAL_RECEIPT" || -z "$JOURNAL" || -z "$OUT_FILE" ]]; then
-    printf 'close-promotion: --candidate-id, --version, --github-verdict, --bundle, --verdict, --manifest, --url, --repository, --central-receipt, --journal and --out are all required\n' >&2
+    printf 'close-promotion: --candidate-id, --version, --bundle, --verdict, --manifest, --url, --repository, --central-receipt, --journal and --out are all required\n' >&2
     usage
 fi
+
+# The mode decides which fact authorizes the run, and the other fact's
+# artifact is refused outright: a prepare that also carried a GitHub
+# verdict could be misread as GA-authorized, and a promote that also
+# carried a candidate authorization could be misread as needing none.
+case "$MODE" in
+    promote)
+        if [[ -z "$GITHUB_VERDICT" ]]; then
+            printf 'close-promotion: --mode promote requires --github-verdict (the observed public GA)\n' >&2
+            usage
+        fi
+        if [[ -n "$PREPARE_AUTHORIZATION" ]]; then
+            printf 'close-promotion: --mode promote refuses --prepare-authorization; a candidate authorization authorizes preparing, never promoting\n' >&2
+            usage
+        fi
+        ;;
+    prepare)
+        if [[ -z "$PREPARE_AUTHORIZATION" ]]; then
+            printf 'close-promotion: --mode prepare requires --prepare-authorization (the explicit authorization of this signed candidate)\n' >&2
+            usage
+        fi
+        if [[ -n "$GITHUB_VERDICT" ]]; then
+            printf 'close-promotion: --mode prepare refuses --github-verdict; preparing is authorized by the candidate artifact alone, and no GitHub release state — draft included — authorizes it\n' >&2
+            usage
+        fi
+        ;;
+    *)
+        printf 'close-promotion: --mode must be prepare or promote, got %s\n' "$MODE" >&2
+        usage
+        ;;
+esac
 
 # CandidateId serializes as sha256:<hex>. Accept both that canonical form
 # and a bare legacy digest at the boundary, comparing only the digest.
@@ -195,7 +280,10 @@ done
 # measured: a missing bundle, verdict or manifest is an operator error to
 # name, not a NOT DONE to write around. The verdicts' CONTENT is judged
 # below, and judged as rows of the promotion, not as usage.
-for required in "$GITHUB_VERDICT" "$VERDICT" "$MANIFEST"; do
+REQUIRED_FILES=("$VERDICT" "$MANIFEST")
+[[ "$MODE" != "promote" ]] || REQUIRED_FILES=("$GITHUB_VERDICT" "${REQUIRED_FILES[@]}")
+[[ "$MODE" != "prepare" ]] || REQUIRED_FILES=("$PREPARE_AUTHORIZATION" "${REQUIRED_FILES[@]}")
+for required in "${REQUIRED_FILES[@]}"; do
     if [[ ! -f "$required" ]]; then
         printf 'close-promotion: the file %s does not exist, so nothing can be judged against it\n' "$required" >&2
         exit 2
@@ -291,6 +379,7 @@ trap 'rm -rf -- "$SCRATCH"' EXIT
 # DONE promotion never reads as a promotion whose every channel passed.
 
 GITHUB_STATE="NOT_RUN"
+AUTH_STATE="NOT_RUN"
 CENTRAL_STATE="NOT_RUN"
 CENTRAL_DETAIL=""
 COLD_STATE="NOT_RUN"
@@ -312,7 +401,9 @@ finish() {
     local done_word="$1" code="$2"
     {
         printf 'promotion: %s candidate_id=%s version=%s\n' "$done_word" "$CANDIDATE_ID" "$VERSION"
+        printf 'mode: %s\n' "$MODE"
         printf 'github-release: %s\n' "$GITHUB_STATE"
+        printf 'prepare-authorization: %s\n' "$AUTH_STATE"
         printf 'central: %s%s\n' "$CENTRAL_STATE" "${CENTRAL_DETAIL:+ $CENTRAL_DETAIL}"
         printf 'cold-consumer: %s%s\n' "$COLD_STATE" "${COLD_DETAIL:+ $COLD_DETAIL}"
         printf 'mirror: %s (independent verdict; does not decide DONE)\n' "$MIRROR_STATE"
@@ -321,29 +412,42 @@ finish() {
     cat "$OUT_FILE"
     if [[ "$done_word" == "DONE" ]]; then
         printf 'close-promotion: DONE — GitHub published, Central verified, cold consumer passed (mirror: %s)\n' "$MIRROR_STATE"
+    elif [[ "$done_word" == "PREPARED" ]]; then
+        printf 'close-promotion: PREPARED — candidate authorized, Central verified, cold consumer passed; no GA declared and no channel advanced (mirror: %s)\n' "$MIRROR_STATE"
     else
         printf 'close-promotion: NOT DONE — %s\n' "$REASON" >&2
     fi
     exit "$code"
 }
 
-# ── 1. the GitHub release ─────────────────────────────────────────────────────
+# ── 1. authorization: observed GA (promote) or the candidate artifact ───────
 #
-# The verdict of publish-github-release.sh, read as it was written: its
-# first line names the tag it published. A promotion whose GitHub release
-# is not published is incomplete before Central is even asked — publishing
-# the version to Central first would put the consumable bytes ahead of the
-# release that names them, in that order and on purpose.
+# Promote: the verdict of publish-github-release.sh, read as it was
+# written: its first line names the tag it published. A promotion whose
+# GitHub release is not published is incomplete before Central is even
+# asked — publishing the version to Central first would put the consumable
+# bytes ahead of the release that names them, in that order and on purpose.
+# Only the stable GitHub verdict for this version may authorize promoting.
+#
+# Prepare: the GitHub verdict is not consulted at all. What authorizes
+# preparing is the explicit authorization artifact, bound to this
+# candidate, this version and the digest of this manifest — checked after
+# the manifest binding below, where that digest is measured. A draft (or
+# its absence) says nothing either way, by construction.
 
-# Only the stable GitHub verdict for this version may authorize the next step.
-if awk -v tag="tag=v$VERSION" 'NR == 1 { ok = ($1 == "github-release:" &&
-        $2 == "PUBLISHED" && $3 == tag && $4 == "prerelease=0") }
-        END { exit !ok }' "$GITHUB_VERDICT"; then
-    GITHUB_STATE="PUBLISHED"
+if [[ "$MODE" == "promote" ]]; then
+    AUTH_STATE="NOT_REQUIRED"
+    if awk -v tag="tag=v$VERSION" 'NR == 1 { ok = ($1 == "github-release:" &&
+            $2 == "PUBLISHED" && $3 == tag && $4 == "prerelease=0") }
+            END { exit !ok }' "$GITHUB_VERDICT"; then
+        GITHUB_STATE="PUBLISHED"
+    else
+        GITHUB_STATE="NOT_PUBLISHED"
+        REASON="the GitHub verdict does not identify this published stable version; the promotion stops before Central, because the stable release is the thing Central publication serves"
+        finish "NOT DONE" 1
+    fi
 else
-    GITHUB_STATE="NOT_PUBLISHED"
-    REASON="the GitHub verdict does not identify this published stable version; the promotion stops before Central, because the stable release is the thing Central publication serves"
-    finish "NOT DONE" 1
+    GITHUB_STATE="NOT_REQUIRED"
 fi
 
 # Resume is subject to the same current admission as an initial submission.
@@ -366,6 +470,26 @@ then
     finish "NOT DONE" 1
 fi
 MANIFEST_DIGEST="$(sha256sum "$MANIFEST" | cut -d' ' -f1)"
+
+# The candidate authorization, bound to the exact bytes: its first line
+# must name AUTHORIZED for this candidate, this version and this
+# manifest's digest. An artifact naming another candidate, another
+# version or another manifest authorizes another preparation, and a
+# missing or illegible one authorizes nothing — preparing stops before
+# Central is asked, exactly as promoting stops without observed GA.
+if [[ "$MODE" == "prepare" ]]; then
+    if awk -v candidate="candidate_id=$CANDIDATE_ID" -v version="version=$VERSION" \
+            -v manifest="manifest_sha256=$MANIFEST_DIGEST" \
+            'NR == 1 { ok = ($1 == "prepare-authorization:" && $2 == "AUTHORIZED" &&
+                    $3 == candidate && $4 == version && $5 == manifest) }
+             END { exit !ok }' "$PREPARE_AUTHORIZATION"; then
+        AUTH_STATE="AUTHORIZED"
+    else
+        AUTH_STATE="REFUSED"
+        REASON="the prepare authorization does not AUTHORIZE this candidate, this version and this manifest digest; without that explicit artifact nothing is prepared, and no GitHub release state substitutes for it"
+        finish "NOT DONE" 1
+    fi
+fi
 
 # ── 2. Central, through the one uploader ──────────────────────────────────────
 #
@@ -613,10 +737,18 @@ else
     fi
 fi
 
-# ── 4. DONE ───────────────────────────────────────────────────────────────────
+# ── 4. closed ─────────────────────────────────────────────────────────────────
 #
-# GitHub published, Central verified for this candidate, and a consumer with
-# nothing cached resolved this version from Central and compiled. The
-# mirror's row is in the verdict either way and decided none of it.
+# Promote: GitHub published, Central verified for this candidate, and a
+# consumer with nothing cached resolved this version from Central and
+# compiled — DONE. Prepare: the same Central and consumer facts under the
+# candidate authorization, with no GA declared — PREPARED, which closes
+# nothing: promotion still has to observe the public GA and reuse what
+# was prepared here. The mirror's row is in the verdict either way and
+# decided none of it.
 
-finish "DONE" 0
+if [[ "$MODE" == "prepare" ]]; then
+    finish "PREPARED" 0
+else
+    finish "DONE" 0
+fi

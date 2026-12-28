@@ -14,12 +14,17 @@
 # the ambient JVM. An entry self-declares every coordinate, so a reader
 # checks the answer against the request instead of trusting the path:
 # an entry whose declared coordinates differ from the request, an entry
-# with no executed step, or an entry that is not a PASS is refused, and
-# the caller measures again. The book holds executed PASS verdicts only:
-# a FAIL or a run that did not measure is the absence of a verdict, and
-# an absence that could be read back as a previous verdict is exactly
-# the green this book refuses to print. The cost of a failed attempt is
-# kept by the durable receipt of that run, apart from this book.
+# whose key is not the hash of its own declared coordinates, an entry
+# with incomplete provenance, an entry citing no executed step, or an
+# entry that is not a PASS is refused, and the caller measures again.
+# A step that declares NOT_RUN measured nothing: cited beside an
+# executed step it neither passes nor blocks, and cited alone it is
+# the absence of a verdict, never a green. The book holds executed
+# PASS verdicts only: a FAIL or a run that did not measure is the
+# absence of a verdict, and an absence that could be read back as a
+# previous verdict is exactly the green this book refuses to print.
+# The cost of a failed attempt is kept by the durable receipt of that
+# run, apart from this book.
 #
 # Reuse is narrower than storage. A verdict is only answered from the
 # book when the working tree is what HEAD names, the machine lock is
@@ -178,24 +183,61 @@ plan() {
     printf 'key=%s\n' "$(gate_book_key "$tree" "$base" "$seal" "$env_seal" full)"
 }
 
+# steps_cite_measurement STEP... : whether the steps cite at least one
+# executed measurement and none declares failure. A step whose whole
+# value is a NOT_RUN declaration measured nothing and does not count;
+# cited beside an executed step it neither passes nor blocks. A step
+# declaring failures contradicts the PASS it would be cited under.
+steps_cite_measurement() {
+    local step executed=0
+    for step in "$@"; do
+        [[ "$step" == "NOT_RUN" || "$step" == *=NOT_RUN ]] && continue
+        [[ "$step" =~ (^|[^0-9])failed:[1-9] ]] && return 1
+        [[ "$step" =~ (^|=)FAIL$ ]] && return 1
+        executed=1
+    done
+    [[ "$executed" -eq 1 ]]
+}
+
+# declared_once ENTRY FIELD : the value of the FIELD= line when the
+# entry declares it exactly once, empty otherwise. A coordinate
+# declared twice is an entry arguing with itself, and the first line
+# winning would let a reader pick the convenient half.
+declared_once() {
+    [[ "$(grep -c "^$2=" "$1" 2>/dev/null || true)" == "1" ]] || return 1
+    sed -n "s/^$2=//p" "$1" | head -1
+}
+
 # book_read DIR REPO_ID KEY TREE BASE SEAL ENV : prints the entry file when
 # it holds an executed PASS about exactly the content asked for. The path
 # is a hash of the key, but path agreement is not enough: an entry that
 # self-declares coordinates different from the request is refused on
-# content, and an entry with no step line is refused, because a green
-# citing no executed step would say measured with nothing measured.
+# content, the key is recomputed from the declared coordinates and must
+# be the path, the provenance is complete, and an entry citing no
+# executed step is refused, because a green citing nothing measured
+# would say measured with nothing measured.
 book_read() {
-    local entry="$1/$2/$3"
+    local entry="$1/$2/$3" key="$3" declared_tree declared_base declared_seal declared_env
     shift 3
     [[ -n "${1:-}" && -n "${2:-}" && -n "${3:-}" && -n "${4:-}" ]] || return 1
+    [[ "$3" != "unsealed" ]] || return 1
     [[ -f "$entry" ]] || return 1
+    declared_tree="$(declared_once "$entry" tree)" || return 1
+    declared_base="$(declared_once "$entry" base)" || return 1
+    declared_seal="$(declared_once "$entry" seal)" || return 1
+    declared_env="$(declared_once "$entry" env)" || return 1
+    [[ "$declared_tree" == "$1" && "$declared_base" == "$2" && "$declared_seal" == "$3" && "$declared_env" == "$4" ]] || return 1
+    [[ "$(gate_book_key "$declared_tree" "$declared_base" "$declared_seal" "$declared_env" full)" == "$key" ]] || return 1
     grep -qx 'verdict=PASS' "$entry" 2>/dev/null || return 1
     grep -qx 'locked=1' "$entry" 2>/dev/null || return 1
-    [[ "$(sed -n 's/^tree=//p' "$entry" | head -1)" == "$1" ]] || return 1
-    [[ "$(sed -n 's/^base=//p' "$entry" | head -1)" == "$2" ]] || return 1
-    [[ "$(sed -n 's/^seal=//p' "$entry" | head -1)" == "$3" ]] || return 1
-    [[ "$(sed -n 's/^env=//p' "$entry" | head -1)" == "$4" ]] || return 1
+    local provenance
+    for provenance in commit measured_at receipt; do
+        [[ -n "$(declared_once "$entry" "$provenance")" ]] || return 1
+    done
     grep -q '^step=' "$entry" 2>/dev/null || return 1
+    local -a steps=()
+    mapfile -t steps < <(sed -n 's/^step=//p' "$entry")
+    steps_cite_measurement "${steps[@]}" || return 1
     printf '%s' "$entry"
 }
 
@@ -203,9 +245,11 @@ book_read() {
 # VERDICT STEP... : publish one executed PASS. The book only ever holds
 # PASS, and only the executed kind: refusing every other verdict here is
 # what keeps a failed attempt out of the book of greens, whatever a
-# caller asks. The entry self-declares every coordinate of its key and
-# the lock it was earned under, so a reader can check the answer against
-# the request instead of trusting the path.
+# caller asks. The key must be the hash of the coordinates it files
+# under, the provenance must be complete, and the steps must cite an
+# executed measurement. The entry self-declares every coordinate of
+# its key and the lock it was earned under, so a reader can check the
+# answer against the request instead of trusting the path.
 book_store() {
     local dir="$1" repo_id="$2" key="$3"
     shift 3
@@ -213,6 +257,10 @@ book_store() {
     shift 8
     [[ "$verdict" == "PASS" ]] || return 1
     [[ -n "$tree" && -n "$base" && -n "$seal" && -n "$env_seal" && -n "$key" && -n "$repo_id" ]] || return 1
+    [[ "$seal" != "unsealed" ]] || return 1
+    [[ -n "$commit" && -n "$measured_at" && -n "$receipt" ]] || return 1
+    [[ "$(gate_book_key "$tree" "$base" "$seal" "$env_seal" full)" == "$key" ]] || return 1
+    steps_cite_measurement "$@" || return 1
     [[ "${PIPELINEK_GATE_LOCKED:-0}" == "1" ]] || return 1
     local entry="$dir/$repo_id/$key" tmp step
     mkdir -p "$(dirname "$entry")" || return 1
@@ -390,11 +438,88 @@ self_test() {
     entry="$(book_read "$book" "$repo_id" "$key1" "$tree" "$base" "ffffffffffffffffffffffffffffffffffffffff" "$env1" 2>/dev/null || true)"
     [[ -z "$entry" ]] || note_fail "read answered across seals"
 
+    # The store files an entry only under the key its own coordinates
+    # hash to, with complete provenance.
+    if book_store "$book" "$repo_id" "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" "$tree" "$base" "$seal" "$env1" \
+        "$(sgit rev-parse HEAD)" "2026-01-01T00:00:00Z" "receipt-one.txt" PASS "tests=declared:1 executed:1"; then
+        note_fail "store accepted an entry under a key its coordinates do not hash to"
+    fi
+    if book_store "$book" "$repo_id" "$key1" "$tree" "$base" "$seal" "$env1" \
+        "" "2026-01-01T00:00:00Z" "receipt-one.txt" PASS "tests=declared:1 executed:1"; then
+        note_fail "store accepted an entry with incomplete provenance"
+    fi
+
+    # A PASS filed at a path its coordinates do not hash to is refused
+    # on content, however right the coordinates look.
+    {
+        printf 'verdict=PASS\nlocked=1\ntree=%s\nbase=%s\nseal=%s\nenv=%s\ncommit=%s\nmeasured_at=2026-01-01T00:00:00Z\nreceipt=r.txt\nstep=tests=declared:1 executed:1\n' \
+            "$tree" "$base" "$seal" "$env1" "$(sgit rev-parse HEAD)"
+    } >"$book/$repo_id/0000000000000000000000000000000000000000000000000000000000000000"
+    entry="$(book_read "$book" "$repo_id" "0000000000000000000000000000000000000000000000000000000000000000" "$tree" "$base" "$seal" "$env1" 2>/dev/null || true)"
+    [[ -z "$entry" ]] || note_fail "read returned an entry whose key does not correspond to its coordinates"
+
+    # A PASS whose provenance is incomplete is refused: without the
+    # commit it was measured at, there is nothing to answer from.
+    {
+        printf 'verdict=PASS\nlocked=1\ntree=%s\nbase=%s\nseal=%s\nenv=%s\nmeasured_at=2026-01-01T00:00:00Z\nreceipt=r.txt\nstep=tests=declared:1 executed:1\n' \
+            "$tree" "$base" "$seal" "$env1"
+    } >"$book/$repo_id/$key1"
+    entry="$(book_read "$book" "$repo_id" "$key1" "$tree" "$base" "$seal" "$env1" 2>/dev/null || true)"
+    [[ -z "$entry" ]] || note_fail "read returned an entry with incomplete provenance"
+    cp "$SELF_DIR/good-entry" "$book/$repo_id/$key1"
+
+    # A step that declares NOT_RUN measured nothing: alone it is no
+    # verdict, and beside an executed step it neither passes nor
+    # blocks. A step declaring failures contradicts the PASS.
+    {
+        printf 'verdict=PASS\nlocked=1\ntree=%s\nbase=%s\nseal=%s\nenv=%s\ncommit=%s\nmeasured_at=2026-01-01T00:00:00Z\nreceipt=r.txt\nstep=tests=NOT_RUN\n' \
+            "$tree" "$base" "$seal" "$env1" "$(sgit rev-parse HEAD)"
+    } >"$book/$repo_id/$key1"
+    entry="$(book_read "$book" "$repo_id" "$key1" "$tree" "$base" "$seal" "$env1" 2>/dev/null || true)"
+    [[ -z "$entry" ]] || note_fail "read returned a PASS citing only NOT_RUN steps"
+    cp "$SELF_DIR/good-entry" "$book/$repo_id/$key1"
+    if book_store "$book" "$repo_id" "$key1" "$tree" "$base" "$seal" "$env1" \
+        "$(sgit rev-parse HEAD)" "2026-01-01T00:00:00Z" "receipt-one.txt" PASS "tests=NOT_RUN"; then
+        note_fail "store accepted a PASS citing only NOT_RUN steps"
+    fi
+    {
+        printf 'verdict=PASS\nlocked=1\ntree=%s\nbase=%s\nseal=%s\nenv=%s\ncommit=%s\nmeasured_at=2026-01-01T00:00:00Z\nreceipt=r.txt\nstep=tests=declared:1 executed:1\nstep=extra=NOT_RUN\n' \
+            "$tree" "$base" "$seal" "$env1" "$(sgit rev-parse HEAD)"
+    } >"$book/$repo_id/$key1"
+    entry="$(book_read "$book" "$repo_id" "$key1" "$tree" "$base" "$seal" "$env1" 2>/dev/null || true)"
+    [[ -n "$entry" ]] || note_fail "read refused an executed PASS beside a NOT_RUN step"
+    cp "$SELF_DIR/good-entry" "$book/$repo_id/$key1"
+    {
+        printf 'verdict=PASS\nlocked=1\ntree=%s\nbase=%s\nseal=%s\nenv=%s\ncommit=%s\nmeasured_at=2026-01-01T00:00:00Z\nreceipt=r.txt\nstep=tests=declared:1 executed:1 failed:1\n' \
+            "$tree" "$base" "$seal" "$env1" "$(sgit rev-parse HEAD)"
+    } >"$book/$repo_id/$key1"
+    entry="$(book_read "$book" "$repo_id" "$key1" "$tree" "$base" "$seal" "$env1" 2>/dev/null || true)"
+    [[ -z "$entry" ]] || note_fail "read returned a PASS whose step declares failures"
+    cp "$SELF_DIR/good-entry" "$book/$repo_id/$key1"
+
+    # A coordinate declared twice is refused, and an unsealed seal is
+    # never a key, however self-consistent the entry looks.
+    {
+        printf 'verdict=PASS\nlocked=1\ntree=%s\ntree=ffffffffffffffffffffffffffffffffffffffff\nbase=%s\nseal=%s\nenv=%s\ncommit=%s\nmeasured_at=2026-01-01T00:00:00Z\nreceipt=r.txt\nstep=tests=declared:1 executed:1\n' \
+            "$tree" "$base" "$seal" "$env1" "$(sgit rev-parse HEAD)"
+    } >"$book/$repo_id/$key1"
+    entry="$(book_read "$book" "$repo_id" "$key1" "$tree" "$base" "$seal" "$env1" 2>/dev/null || true)"
+    [[ -z "$entry" ]] || note_fail "read returned an entry declaring a coordinate twice"
+    cp "$SELF_DIR/good-entry" "$book/$repo_id/$key1"
+    local unsealed_key
+    unsealed_key="$(gate_book_key "$tree" "$base" unsealed "$env1" full)"
+    {
+        printf 'verdict=PASS\nlocked=1\ntree=%s\nbase=%s\nseal=unsealed\nenv=%s\ncommit=%s\nmeasured_at=2026-01-01T00:00:00Z\nreceipt=r.txt\nstep=tests=declared:1 executed:1\n' \
+            "$tree" "$base" "$env1" "$(sgit rev-parse HEAD)"
+    } >"$book/$repo_id/$unsealed_key"
+    entry="$(book_read "$book" "$repo_id" "$unsealed_key" "$tree" "$base" unsealed "$env1" 2>/dev/null || true)"
+    [[ -z "$entry" ]] || note_fail "read answered under an unsealed seal"
+
     if [[ "$FAILURES" -ne 0 ]]; then
         printf 'gate-book: self-test NOT certified — %d assertions failed.\n' "$FAILURES"
         return 1
     fi
-    printf 'gate-book: self-test certified — an executed PASS is stored and read back, a base ref moving without merging keeps the key, a content change and another ambient JVM miss it, no lock and a dirty tree refuse the plan, FAIL and NOT_RUN never enter, a corrupted or incomplete entry and a PASS without an executed step are refused, and another seal misses — %ss.\n' "$(( $(date +%s) - started ))"
+    printf 'gate-book: self-test certified — an executed PASS is stored and read back, a base ref moving without merging keeps the key, a content change and another ambient JVM miss it, no lock and a dirty tree refuse the plan, FAIL and NOT_RUN never enter, a corrupted or incomplete entry and a PASS without an executed step are refused, another seal misses, a wrong key, incomplete provenance, a coordinate declared twice, an unsealed seal and a step declaring failures are refused, and a NOT_RUN step beside an executed one still answers — %ss.\n' "$(( $(date +%s) - started ))"
     return 0
 }
 

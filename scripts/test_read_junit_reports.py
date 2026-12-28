@@ -18,7 +18,11 @@ Run: python3 scripts/test_read_junit_reports.py
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,6 +31,26 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 READER = REPO / "scripts" / "read-junit-reports.py"
+PIN = REPO / "scripts" / "junit-corpus-pin.json"
+COUNTER_NAMES = ("tests", "failures", "errors", "skipped")
+
+
+def locate_corpus() -> Path | None:
+    """The common corpus beside this repository, or None when it is not there.
+
+    The corpus lives in the home repository and is never copied into this
+    one: this lookup only finds it, under the directory the caller names or
+    beside whichever checkout of this repository holds the file. Absence is
+    reported by the caller, never filled with a local copy.
+    """
+    override = os.environ.get("PIPELINEK_JUNIT_CORPUS")
+    if override:
+        return Path(override)
+    for ancestor in REPO.parents:
+        candidate = ancestor / "pipelinek-home" / "corpus" / "junit"
+        if (candidate / "manifest.json").is_file():
+            return candidate
+    return None
 VERIFY_ALL = REPO / "scripts" / "verify-all.sh"
 SINCE = 1_700_000_000_000_000_000  # lane start, in nanoseconds
 
@@ -484,6 +508,66 @@ class CoherenceLaw(unittest.TestCase):
         self.assertEqual(1, result.returncode)
         self.assertEqual("NO_COUNTERS sample", result.stdout.strip())
         self.assertIn("more than one outcome", result.stderr)
+
+
+class CorpusAdoptionLaw(unittest.TestCase):
+    """Guarantee: this reader agrees with the common corpus under its pin."""
+
+    def setUp(self):
+        self.corpus = locate_corpus()
+        if self.corpus is None:
+            self.skipTest("common JUnit corpus not found beside this repository")
+        manifest_path = self.corpus / "manifest.json"
+        self.assertTrue(
+            manifest_path.is_file(), f"named corpus holds no manifest: {self.corpus}"
+        )
+        self.pin = json.loads(PIN.read_text(encoding="utf-8"))
+        self.manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    def test_pin_matches_the_corpus_it_names(self):
+        manifest_path = self.corpus / "manifest.json"
+        digest = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+        self.assertEqual(self.pin["manifest_sha256"], digest)
+        self.assertEqual(self.pin["corpus_id"], self.manifest["corpus_id"])
+        pinned = {v["id"]: v["sha256"] for v in self.pin["vectors"]}
+        declared = {v["id"]: v["sha256"] for v in self.manifest["vectors"]}
+        self.assertEqual(pinned, declared)
+
+    def test_reader_agrees_with_every_pinned_vector(self):
+        pinned = {v["id"]: v["sha256"] for v in self.pin["vectors"]}
+        for vector in self.manifest["vectors"]:
+            with self.subTest(vector=vector["id"]):
+                path = self.corpus / vector["file"]
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                self.assertEqual(pinned[vector["id"]], digest)
+                self.assertEqual(vector["sha256"], digest)
+                expected = vector["expected"]
+                by_path = subprocess.run(
+                    [sys.executable, str(READER), str(path)],
+                    cwd=REPO,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                if expected["disposition"] == "refused":
+                    self.assertNotEqual(0, by_path.returncode, by_path.stdout)
+                else:
+                    self.assertEqual(0, by_path.returncode, by_path.stderr)
+                    got = dict(re.findall(r"(\w+)=(\S*)", by_path.stdout))
+                    counters = {name: int(got[name]) for name in COUNTER_NAMES}
+                    self.assertEqual(expected["counters"], counters)
+                    executed = counters["tests"] - counters["skipped"]
+                    failed = counters["failures"] + counters["errors"]
+                    self.assertEqual(expected["executed"], executed)
+                    self.assertEqual(expected["failed"], failed)
+                    self.assertEqual(expected["gate_credit"], executed > 0 and failed == 0)
+                with tempfile.TemporaryDirectory() as tmp:
+                    shutil.copyfile(path, Path(tmp) / "TEST-one.xml")
+                    result = census(Path(tmp), since=0, module="corpus")
+                want = vector["extensions"]["kotlin"]["census_alone_since_0"].replace(
+                    "<module>", "corpus"
+                )
+                self.assertEqual(want, result.stdout.strip(), result.stderr)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,16 @@
+{
+  "corpus_id": "junit-semantics/v1",
+  "home_revision": "d32ec42eca3e89abf825aae017a386814d6e3ea1",
+  "manifest_sha256": "de1e60b81a3a28a323559d9b1d9198328df9f1afa6f500851a9fbbdb8560d68a",
+  "vectors": [
+    {"id": "coherent-detail", "sha256": "3db17560d2148c37b06df15dc3c2b351024f7737d67c69c46e72386e46d0f918"},
+    {"id": "aggregate-only", "sha256": "e97f8d1a76014d5efb506c36b78d82c96490b1b4bf61db1c2efe9534997d9238"},
+    {"id": "contradictory-detail", "sha256": "73f6d54cd8071da5992a4fc541cf4e6d3fb0f5f68dcde0e7981817ce7ba84bd3"},
+    {"id": "unreadable", "sha256": "46ef57590e2ac3e32550bf5b56e7f84da34a00a0cbe98de765dd7d4f4d77abac"},
+    {"id": "missing-counter", "sha256": "419d90d215ff693cbf841a798ffb418ed9b1230983b7aa87cfeb6c58088878fa"},
+    {"id": "all-skipped", "sha256": "292c81a7fa5d60d965c2ef2147564b85878ba5ffb73ce2a4159af9d1ec52ca13"},
+    {"id": "bounds-exceeded", "sha256": "d42fe4260b9ee005c3290269a6446f073498edb60f8018340816dbe0bf1a8e00"},
+    {"id": "nested-suites", "sha256": "5ea73d5981602739741c8df30ab08414fd79494a7065b2362ee21ba524ee620b"},
+    {"id": "tls-and-other-skips", "sha256": "23b05918bab75dbceccc8ed23a8b55e91f22de7c0175049bfef1d116559058a5"}
+  ]
+}

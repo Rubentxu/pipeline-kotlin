@@ -331,6 +331,42 @@ class ServiceRunSupervisorTest {
     }
 
     @Test
+    fun `a failure between admission and launch leaves no reservation behind`(@TempDir root: Path) {
+        // The supervision root is a FILE: the script is admitted, the key is
+        // claimed and the only slot of the budget is taken, and then the
+        // snapshot cannot be written.
+        Files.writeString(root.resolve("supervisions"), "not a directory")
+        val port = FakePort { request, sink -> sink.append(receiptOf(request)) }
+        val supervisor = supervisor(root, port, maxSupervisedRuns = 1)
+
+        val refused = supervisor.start(request("build.kts", key = "order-42"))
+
+        val refusal = assertInstanceOf(
+            ServiceRefusal.RunConfigurationRefused::class.java,
+            assertInstanceOf(ServiceStartOutcome.Refused::class.java, refused).refusal,
+        )
+        assertEquals("the-configuration-cannot-be-written", refusal.reason)
+        assertEquals(
+            0,
+            supervisor.supervisedRunsInFlight(),
+            "the slot taken before the failure went back",
+        )
+
+        // Repaired, the SAME request is asked again: a reservation left
+        // behind would answer with a conflict (the key) or with the budget
+        // (the slot) instead of launching.
+        Files.delete(root.resolve("supervisions"))
+        val retried = supervisor.start(request("build.kts", key = "order-42"))
+
+        assertInstanceOf(
+            ServiceStartOutcome.Accepted::class.java,
+            retried,
+            "nothing was left reserved for a run that never started",
+        )
+        awaitNoRunInFlight(supervisor)
+    }
+
+    @Test
     fun `a caller that waits for the same key reads the refusal the owner read`(@TempDir root: Path) {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)

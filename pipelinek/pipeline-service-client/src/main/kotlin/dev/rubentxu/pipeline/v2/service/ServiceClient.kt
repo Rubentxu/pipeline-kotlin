@@ -2,11 +2,7 @@ package dev.rubentxu.pipeline.v2.service
 
 import dev.rubentxu.pipeline.v2.events.identity.EventCursor
 import dev.rubentxu.pipeline.v2.runtime.inspect.RuntimeObservation
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import java.io.IOException
 import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
@@ -641,30 +637,12 @@ class ServiceClient internal constructor(
     /**
      * The version of the service and of the protocol.
      */
-    fun version(): ServiceAnswer<ServiceVersion> =
-        ask(ServiceRequest.Version(schema)).narrow { result ->
-            val version = result.string("productVersion") ?: return@narrow ServiceAnswer.Unreadable("no productVersion")
-            ServiceAnswer.Answered(ServiceVersion(result.string("schema") ?: schema, version))
-        }
+    fun version(): ServiceAnswer<ServiceVersion> = ServiceInfoOperations.version(this)
 
     /**
      * The health of the service.
      */
-    fun health(): ServiceAnswer<ServiceHealth> =
-        ask(ServiceRequest.Health(schema)).narrow { result ->
-            val eventStore = result.string("eventStore") ?: return@narrow ServiceAnswer.Unreadable("no eventStore")
-            val controlRoot = result.string("controlRoot") ?: return@narrow ServiceAnswer.Unreadable("no controlRoot")
-            ServiceAnswer.Answered(
-                ServiceHealth(
-                    schema = result.string("schema") ?: schema,
-                    productVersion = result.string("productVersion") ?: "unknown",
-                    eventStore = eventStore,
-                    eventStorePresent = result.boolean("eventStorePresent") ?: false,
-                    controlRoot = controlRoot,
-                    controlRootPresent = result.boolean("controlRootPresent") ?: false,
-                ),
-            )
-        }
+    fun health(): ServiceAnswer<ServiceHealth> = ServiceInfoOperations.health(this)
 
     /**
      * The state of [runId], as the SAME observation the command line renders.
@@ -674,13 +652,7 @@ class ServiceClient internal constructor(
      * published type: a client that received a copy of it would be able to
      * disagree with the command line about what a run looks like.
      */
-    fun runState(runId: String): ServiceAnswer<RuntimeObservation> =
-        ask(ServiceRequest.RunState(schema, runId)).narrow { result ->
-            when (val decoded = ServiceRunState.decode(result)) {
-                is ServiceRunStateDecoding.Observed -> ServiceAnswer.Answered(decoded.observation)
-                is ServiceRunStateDecoding.Unreadable -> ServiceAnswer.Unreadable(decoded.reason)
-            }
-        }
+    fun runState(runId: String): ServiceAnswer<RuntimeObservation> = ServiceRunOperations.runState(this, runId)
 
     /**
      * Starts a run and returns its identity.
@@ -772,7 +744,8 @@ class ServiceClient internal constructor(
         stashes: List<String> = emptyList(),
         toolProvider: String? = null,
     ): ServiceAnswer<ServiceRunStart> =
-        startRunWithSensitive(
+        ServiceRunOperations.startRun(
+            this,
             script,
             workspace,
             idempotencyKey,
@@ -836,7 +809,8 @@ class ServiceClient internal constructor(
         toolProvider: String? = null,
         sensitiveParameters: List<String>,
     ): ServiceAnswer<ServiceRunStart> =
-        startRunWithSensitive(
+        ServiceRunOperations.startRun(
+            this,
             script,
             workspace,
             idempotencyKey,
@@ -849,100 +823,6 @@ class ServiceClient internal constructor(
             toolProvider,
             sensitiveParameters,
         )
-
-    @Suppress("LongParameterList")
-    private fun startRunWithSensitive(
-        script: String,
-        workspace: String?,
-        idempotencyKey: String?,
-        configuration: Map<String, String>,
-        parameters: Map<String, String>,
-        parameterContract: List<dev.rubentxu.pipeline.v2.domain.ParameterSpec>,
-        configurationProvider: ServiceProviderReference?,
-        credentialProvider: String?,
-        stashes: List<String>,
-        toolProvider: String?,
-        sensitiveParameters: List<String>,
-    ): ServiceAnswer<ServiceRunStart> {
-        if (sensitiveParameters.isNotEmpty()) {
-            val supported = ask(ServiceRequest.Version(schema)).narrow { result ->
-                if (result.boolean("supportsSensitiveParameters") == true) {
-                    ServiceAnswer.Answered(Unit)
-                } else {
-                    ServiceAnswer.Unreadable(
-                        "the service does not declare support for sensitive parameters, " +
-                            "and the start that carries their values was not sent",
-                    )
-                }
-            }
-            when (supported) {
-                is ServiceAnswer.Answered -> Unit
-                is ServiceAnswer.Refused -> return supported
-                is ServiceAnswer.Unreachable -> return supported
-                is ServiceAnswer.Unreadable -> return supported
-                else -> return ServiceAnswer.TimedOut
-            }
-        }
-        return ask(
-            ServiceRequest.StartRun(
-                schema = schema,
-                script = script,
-                workspace = workspace,
-                idempotencyKey = idempotencyKey,
-                configuration = configuration,
-                parameters = parameters,
-                parameterContract = parameterContract,
-                configurationProvider = configurationProvider,
-                credentialProvider = credentialProvider,
-                stashes = stashes,
-                toolProvider = toolProvider,
-            ).withSensitiveParameters(sensitiveParameters),
-        ).narrow { result ->
-            val runId = result.string("runId")
-                ?: return@narrow ServiceAnswer.Unreadable("no runId")
-            val correlationId = result.string("correlationId")
-                ?: return@narrow ServiceAnswer.Unreadable("no correlationId")
-            val ownerId = result.string("ownerId")
-                ?: return@narrow ServiceAnswer.Unreadable("no ownerId")
-            val startedAtMs = result.long("startedAtMs")
-                ?: return@narrow ServiceAnswer.Unreadable("no startedAtMs")
-            val echoed = result.configuration()
-            if (echoed != configuration) {
-                return@narrow ServiceAnswer.Unreadable(
-                    "the answer carries a configuration that is not the one that was sent " +
-                        "(run $runId)",
-                )
-            }
-            if (result.sensitiveParameters() != sensitiveParameters) {
-                return@narrow ServiceAnswer.Unreadable(
-                    "the answer carries sensitive parameter names that are not the ones that were sent " +
-                        "(run $runId)",
-                )
-            }
-            val echoedParameters = result.parameters()
-            val expectedParameters = parameters.filterKeys { it !in sensitiveParameters.toSet() }
-            if (echoedParameters != expectedParameters) {
-                return@narrow ServiceAnswer.Unreadable(
-                    "the answer carries parameter values that are not the ones that were sent " +
-                        "(run $runId)",
-                )
-            }
-            if (result.stashImports() != stashes) {
-                return@narrow ServiceAnswer.Unreadable(
-                    "the answer carries stash imports that are not the ones that were sent (run $runId)",
-                )
-            }
-            val echoedToolProvider = result.text("toolProvider")
-            if (echoedToolProvider != toolProvider) {
-                return@narrow ServiceAnswer.Unreadable(
-                    "the answer carries a tool provider that is not the one that was sent (run $runId)",
-                )
-            }
-            ServiceAnswer.Answered(
-                ServiceRunStart(runId, correlationId, ownerId, startedAtMs, echoed, echoedParameters, echoedToolProvider),
-            )
-        }
-    }
 
     /**
      * Asks the service to DESCRIBE the parameters of [script].
@@ -970,20 +850,7 @@ class ServiceClient internal constructor(
      * nobody approved.
      */
     fun describeParameters(script: String): ServiceAnswer<ServiceParameterDescription> =
-        ask(ServiceRequest.DescribeParameters(schema, script)).narrow { result ->
-            val description = result["description"] as? JsonObject
-                ?: return@narrow ServiceAnswer.Unreadable("no description")
-            val contract = result["contract"]?.let { ParameterContractCodec.decodeParameterContract(it) }
-                ?: return@narrow ServiceAnswer.Unreadable("no contract")
-            val contractSha256 = (result["contractSha256"] as? JsonPrimitive)?.contentOrNull
-                ?: return@narrow ServiceAnswer.Unreadable("no contract digest")
-            if (contractSha256 != ServiceCodec.parameterContractDigest(contract)) {
-                return@narrow ServiceAnswer.Unreadable(
-                    "the contract the answer carries is not the one its digest names",
-                )
-            }
-            ServiceAnswer.Answered(ServiceParameterDescription(schema, description, contract, contractSha256))
-        }
+        ServiceInfoOperations.describeParameters(this, script)
 
     /**
      * Registers a configuration provider session named [provider] that can supply [keys].
@@ -1004,14 +871,7 @@ class ServiceClient internal constructor(
     fun registerProvider(
         provider: String,
         keys: List<ServiceProviderKey>,
-    ): ServiceAnswer<ServiceProviderSession> =
-        ask(ServiceRequest.ProviderRegister(schema, provider, keys)).narrow { result ->
-            val sessionId = result.text("sessionId")
-                ?: return@narrow ServiceAnswer.Unreadable("no sessionId")
-            val leaseMillis = result.number("leaseMillis")
-                ?: return@narrow ServiceAnswer.Unreadable("no leaseMillis")
-            ServiceAnswer.Answered(ServiceProviderSession(sessionId, leaseMillis))
-        }
+    ): ServiceAnswer<ServiceProviderSession> = ServiceProviderOperations.registerProvider(this, provider, keys)
 
     /**
      * Asks the session [sessionId] whether a run is waiting for values, holding the call for at
@@ -1022,23 +882,7 @@ class ServiceClient internal constructor(
      * `timed-out` while the service still holds the poll.
      */
     fun pollProvider(sessionId: String, waitMillis: Long): ServiceAnswer<ServiceProviderPoll> =
-        ask(ServiceRequest.ProviderPoll(schema, sessionId, waitMillis)).narrow { result ->
-            when (result.text("state")) {
-                "idle" -> ServiceAnswer.Answered(ServiceProviderPoll.Idle)
-                "asked" -> {
-                    val requestId = result.text("requestId")
-                        ?: return@narrow ServiceAnswer.Unreadable("no requestId")
-                    val names = result["keys"] as? JsonArray
-                        ?: return@narrow ServiceAnswer.Unreadable("no keys")
-                    val keys = names.map { name ->
-                        (name as? JsonPrimitive)?.contentOrNull
-                            ?: return@narrow ServiceAnswer.Unreadable("a key that cannot be read")
-                    }
-                    ServiceAnswer.Answered(ServiceProviderPoll.Asked(requestId, keys))
-                }
-                else -> ServiceAnswer.Unreadable("no state")
-            }
-        }
+        ServiceProviderOperations.pollProvider(this, sessionId, waitMillis)
 
     /**
      * Answers what the poll asked: the [values] of exactly the asked keys, read from the source at
@@ -1053,13 +897,7 @@ class ServiceClient internal constructor(
         revision: String,
         values: Map<String, String>,
     ): ServiceAnswer<ServiceProviderAck> =
-        ask(ServiceRequest.ProviderAnswer(schema, sessionId, requestId, revision, values)).narrow { result ->
-            val answeredSession = result.text("sessionId")
-                ?: return@narrow ServiceAnswer.Unreadable("no sessionId")
-            val outcome = result.text("outcome")
-                ?: return@narrow ServiceAnswer.Unreadable("no outcome")
-            ServiceAnswer.Answered(ServiceProviderAck(answeredSession, outcome))
-        }
+        ServiceProviderOperations.answerProvider(this, sessionId, requestId, revision, values)
 
     /**
      * Closes the session [sessionId] instead of letting its lease lapse.
@@ -1068,13 +906,7 @@ class ServiceClient internal constructor(
      * is gone.
      */
     fun closeProvider(sessionId: String): ServiceAnswer<ServiceProviderAck> =
-        ask(ServiceRequest.ProviderClose(schema, sessionId)).narrow { result ->
-            val closedSession = result.text("sessionId")
-                ?: return@narrow ServiceAnswer.Unreadable("no sessionId")
-            val outcome = result.text("outcome")
-                ?: return@narrow ServiceAnswer.Unreadable("no outcome")
-            ServiceAnswer.Answered(ServiceProviderAck(closedSession, outcome))
-        }
+        ServiceProviderOperations.closeProvider(this, sessionId)
 
     /**
      * Registers a credential provider session named [provider].
@@ -1100,13 +932,7 @@ class ServiceClient internal constructor(
      * allowed to start runs.
      */
     fun registerCredentialProvider(provider: String): ServiceAnswer<ServiceProviderSession> =
-        ask(ServiceRequest.CredentialRegister(schema, provider)).narrow { result ->
-            val sessionId = result.text("sessionId")
-                ?: return@narrow ServiceAnswer.Unreadable("no sessionId")
-            val leaseMillis = result.number("leaseMillis")
-                ?: return@narrow ServiceAnswer.Unreadable("no leaseMillis")
-            ServiceAnswer.Answered(ServiceProviderSession(sessionId, leaseMillis))
-        }
+        ServiceProviderOperations.registerCredentialProvider(this, provider)
 
     /**
      * Asks the credential session [sessionId] whether a run is waiting for a credential, holding
@@ -1117,24 +943,7 @@ class ServiceClient internal constructor(
      * waiting for it is denied: there is no fallback to another source.
      */
     fun pollCredentialProvider(sessionId: String, waitMillis: Long): ServiceAnswer<ServiceCredentialPoll> =
-        ask(ServiceRequest.CredentialPoll(schema, sessionId, waitMillis)).narrow { result ->
-            when (result.text("state")) {
-                "idle" -> ServiceAnswer.Answered(ServiceCredentialPoll.Idle)
-                "asked" -> ServiceAnswer.Answered(
-                    ServiceCredentialPoll.Asked(
-                        requestId = result.text("requestId")
-                            ?: return@narrow ServiceAnswer.Unreadable("no requestId"),
-                        correlationId = result.text("correlationId")
-                            ?: return@narrow ServiceAnswer.Unreadable("no correlationId"),
-                        credentialId = result.text("credentialId")
-                            ?: return@narrow ServiceAnswer.Unreadable("no credentialId"),
-                        kind = result.text("kind")
-                            ?: return@narrow ServiceAnswer.Unreadable("no kind"),
-                    ),
-                )
-                else -> ServiceAnswer.Unreadable("no state")
-            }
-        }
+        ServiceProviderOperations.pollCredentialProvider(this, sessionId, waitMillis)
 
     /**
      * Hands the credential [value] over for the request [requestId], and nothing else.
@@ -1152,15 +961,7 @@ class ServiceClient internal constructor(
      * another credential and an answer after the request expired are refused.
      */
     fun grantCredential(sessionId: String, requestId: String, value: ByteArray): ServiceAnswer<ServiceProviderAck> =
-        answerCredential(
-            ServiceRequest.CredentialAnswer(
-                schema = schema,
-                sessionId = sessionId,
-                requestId = requestId,
-                granted = true,
-                value = java.util.Base64.getEncoder().encodeToString(value),
-            ),
-        )
+        ServiceProviderOperations.grantCredential(this, sessionId, requestId, value)
 
     /**
      * Refuses to hand out the credential asked by the request [requestId].
@@ -1168,15 +969,7 @@ class ServiceClient internal constructor(
      * The run that was waiting is denied at once and does not fall back to another source.
      */
     fun denyCredential(sessionId: String, requestId: String): ServiceAnswer<ServiceProviderAck> =
-        answerCredential(
-            ServiceRequest.CredentialAnswer(
-                schema = schema,
-                sessionId = sessionId,
-                requestId = requestId,
-                granted = false,
-                value = null,
-            ),
-        )
+        ServiceProviderOperations.denyCredential(this, sessionId, requestId)
 
     /**
      * Closes the credential session [sessionId] instead of letting its lease lapse.
@@ -1185,10 +978,7 @@ class ServiceClient internal constructor(
      * is gone.
      */
     fun closeCredentialProvider(sessionId: String): ServiceAnswer<ServiceProviderAck> =
-        ask(ServiceRequest.CredentialClose(schema, sessionId)).narrow { result -> acknowledgement(result) }
-
-    private fun answerCredential(request: ServiceRequest.CredentialAnswer): ServiceAnswer<ServiceProviderAck> =
-        ask(request).narrow { result -> acknowledgement(result) }
+        ServiceProviderOperations.closeCredentialProvider(this, sessionId)
 
     internal fun acknowledgement(result: JsonObject): ServiceAnswer<ServiceProviderAck> {
         val session = result.text("sessionId") ?: return ServiceAnswer.Unreadable("no sessionId")
@@ -1201,39 +991,7 @@ class ServiceClient internal constructor(
      * the provider and its revision, and the digests of the snapshot. It never carries a value.
      */
     fun runConfiguration(runId: String): ServiceAnswer<ServiceRunConfiguration> =
-        ask(ServiceRequest.RunConfigurationQuery(schema, runId)).narrow { result ->
-            val answeredRun = result.text("runId")
-                ?: return@narrow ServiceAnswer.Unreadable("no runId")
-            val digest = result.text("digest")
-                ?: return@narrow ServiceAnswer.Unreadable("no digest")
-            val precedence = (result["precedence"] as? JsonArray)?.map { origin ->
-                (origin as? JsonPrimitive)?.contentOrNull
-                    ?: return@narrow ServiceAnswer.Unreadable("an origin that cannot be read")
-            } ?: return@narrow ServiceAnswer.Unreadable("no precedence")
-            val entries = (result["entries"] as? JsonArray)?.map { entry ->
-                val item = entry as? JsonObject
-                    ?: return@narrow ServiceAnswer.Unreadable("an entry that cannot be read")
-                ServiceConfigurationEntry(
-                    name = item.text("name")
-                        ?: return@narrow ServiceAnswer.Unreadable("an entry with no name"),
-                    origin = item.text("origin")
-                        ?: return@narrow ServiceAnswer.Unreadable("an entry with no origin"),
-                    type = item.text("type")
-                        ?: return@narrow ServiceAnswer.Unreadable("an entry with no type"),
-                )
-            } ?: return@narrow ServiceAnswer.Unreadable("no entries")
-            ServiceAnswer.Answered(
-                ServiceRunConfiguration(
-                    runId = answeredRun,
-                    digest = digest,
-                    precedence = precedence,
-                    entries = entries,
-                    provider = result.text("provider"),
-                    revision = result.text("revision"),
-                    sourceDigest = result.text("sourceDigest"),
-                ),
-            )
-        }
+        ServiceRunOperations.runConfiguration(this, runId)
 
     /**
      * Cancels the run [runId] and returns its terminal.
@@ -1260,16 +1018,7 @@ class ServiceClient internal constructor(
     fun cancelRun(
         runId: String,
         reason: String? = null,
-    ): ServiceAnswer<ServiceRunCancel> =
-        ask(ServiceRequest.CancelRun(schema, runId, reason)).narrow { result ->
-            val answered = result.string("runId")
-                ?: return@narrow ServiceAnswer.Unreadable("no runId")
-            val outcome = result.string("outcome")
-                ?: return@narrow ServiceAnswer.Unreadable("no outcome")
-            val terminalAtMs = result.long("terminalAtMs")
-                ?: return@narrow ServiceAnswer.Unreadable("no terminalAtMs")
-            ServiceAnswer.Answered(ServiceRunCancel(answered, outcome, terminalAtMs))
-        }
+    ): ServiceAnswer<ServiceRunCancel> = ServiceRunOperations.cancelRun(this, runId, reason)
 
     /**
      * The questions of [runId] that are waiting for an answer.
@@ -1287,15 +1036,7 @@ class ServiceClient internal constructor(
      * hold what only that person should read.
      */
     fun pendingInputs(runId: String): ServiceAnswer<List<ServiceInputQuestion>> =
-        ask(ServiceRequest.ListInputs(schema, runId)).narrow { result ->
-            val items = result["inputs"] as? JsonArray
-                ?: return@narrow ServiceAnswer.Unreadable("no inputs")
-            val questions = items.map { item ->
-                (item as? JsonObject)?.question()
-                    ?: return@narrow ServiceAnswer.Unreadable("a question that cannot be read")
-            }
-            ServiceAnswer.Answered(questions)
-        }
+        ServiceInputOperations.pendingInputs(this, runId)
 
     /**
      * Answers the question [opId] of the run [runId] with [decision].
@@ -1322,17 +1063,7 @@ class ServiceClient internal constructor(
         decision: ServiceInputDecision,
         message: String? = null,
     ): ServiceAnswer<ServiceInputAnswer> =
-        ask(ServiceRequest.AnswerInput(schema, runId, opId, decision, message)).narrow { result ->
-            val answeredRun = result.text("runId")
-                ?: return@narrow ServiceAnswer.Unreadable("no runId")
-            val answeredOp = result.text("opId")
-                ?: return@narrow ServiceAnswer.Unreadable("no opId")
-            val recorded = result.text("decision")?.let(ServiceInputDecision::ofWord)
-                ?: return@narrow ServiceAnswer.Unreadable("no decision")
-            val outcome = result.text("outcome")
-                ?: return@narrow ServiceAnswer.Unreadable("no outcome")
-            ServiceAnswer.Answered(ServiceInputAnswer(answeredRun, answeredOp, recorded, outcome))
-        }
+        ServiceInputOperations.answerInput(this, runId, opId, decision, message)
 
     /**
      * The events of [runId], from [after] onwards.
@@ -1597,104 +1328,3 @@ private class SocketChannelServiceChannel(
         }
     }
 }
-
-/** The string [key] holds, or null when it does not hold a string. */
-private fun JsonObject.string(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
-
-/**
- * The configuration the answer carries, or null when the answer carries one
- * that cannot be read.
- *
- * An ABSENT field is read as an EMPTY configuration, and that is the whole
- * point of the reading: a service that does not know the field leaves it
- * out, and the client that sent a configuration has to see the difference.
- * A field that is present and is not an object of primitives is `null`,
- * because a value the client cannot read is not a value it may compare.
- */
-private fun JsonObject.configuration(): Map<String, String>? {
-    val element = this["configuration"] ?: return emptyMap()
-    val entries = element as? JsonObject ?: return null
-    val values = LinkedHashMap<String, String>()
-    for ((name, value) in entries) {
-        val text = (value as? JsonPrimitive)?.contentOrNull ?: return null
-        values[name] = text
-    }
-    return values
-}
-
-/**
- * The parameter values the answer carries, or null when the answer carries
- * ones that cannot be read.
- *
- * The reading is the configuration's, for the same reason: an ABSENT field is
- * read as NO values, so a service that does not know the field leaves it out
- * and the client that sent values sees the difference instead of a silent
- * success.
- */
-private fun JsonObject.parameters(): Map<String, String>? {
-    val element = this["parameters"] ?: return emptyMap()
-    val entries = element as? JsonObject ?: return null
-    val values = LinkedHashMap<String, String>()
-    for ((name, value) in entries) {
-        val text = (value as? JsonPrimitive)?.contentOrNull ?: return null
-        values[name] = text
-    }
-    return values
-}
-
-/**
- * The stash import names the answer carries, or null when it carries ones that cannot be read.
- * An ABSENT field is NO names, so a service that does not know the field is told apart from one
- * that placed the imports.
- */
-private fun JsonObject.stashImports(): List<String>? {
-    val element = this["stashes"] ?: return emptyList()
-    val entries = element as? JsonArray ?: return null
-    return entries.map { entry -> (entry as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null }
-}
-
-/**
- * The sensitive parameter NAMES the answer carries, or null when it carries ones that cannot
- * be read. An ABSENT field is NO names —the start that always was— so a service that does not
- * know the field is told apart from one that honoured the declaration, and the values are
- * never read here at all: the echo of a sensitive declaration is names only.
- */
-private fun JsonObject.sensitiveParameters(): List<String>? {
-    val element = this["sensitiveParameters"] ?: return emptyList()
-    val entries = element as? JsonArray ?: return null
-    return entries.map { entry -> (entry as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null }
-}
-
-/** The text [key] holds, or null when it holds a null, nothing, or something that is not a primitive. */
-private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
-
-/** The number [key] holds, or null when it holds a null, nothing, or something that is not a number. */
-private fun JsonObject.number(key: String): Long? = text(key)?.toLongOrNull()
-
-/**
- * The question this object describes, or null when it lacks a mandatory fact.
- *
- * The optional facts —the label, the declared submitter and the expiry— are
- * read as absent when they are null or missing. The mandatory ones are not
- * defaulted: a question that cannot say which operation it is cannot be
- * answered, and showing it would invite an answer that names nothing.
- */
-private fun JsonObject.question(): ServiceInputQuestion? {
-    return ServiceInputQuestion(
-        opId = text("opId") ?: return null,
-        message = text("message") ?: return null,
-        ok = text("ok") ?: return null,
-        id = text("id"),
-        declaredSubmitter = text("declaredSubmitter"),
-        publishedAtMs = number("publishedAtMs") ?: return null,
-        expiresAtMs = number("expiresAtMs"),
-    )
-}
-
-/** The boolean [key] holds, or null when it does not hold one. */
-private fun JsonObject.boolean(key: String): Boolean? =
-    this[key]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull()
-
-/** The long [key] holds, or null when it does not hold one. */
-private fun JsonObject.long(key: String): Long? =
-    this[key]?.jsonPrimitive?.contentOrNull?.toLongOrNull()

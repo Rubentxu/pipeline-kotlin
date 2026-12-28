@@ -2791,16 +2791,6 @@ private fun decodeAnswerInput(request: JsonObject, schema: String, credential: S
 }
 
 /**
- * The text [key] holds, or null when it holds none.
- *
- * A field that is not a string is a field that holds no text: the
- * element is read as a primitive or not at all, so a client cannot make
- * the decoder raise by sending an object where a string belongs.
- */
-private fun JsonObject.text(key: String): String? =
-    (this[key] as? JsonPrimitive)?.contentOrNull
-
-/**
  * The run this request is about, or null when it names none.
  *
  * A run id has to be a run id: it has to NAME a durable location, in the

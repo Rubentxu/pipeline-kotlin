@@ -309,16 +309,8 @@ private fun failureWord(failure: IntrospectionFailure): String = when (failure) 
     is IntrospectionFailure.StorageError -> "storage-error"
 }
 
-/** The string [key] holds, or null when it does not hold a string. */
-private fun JsonObject.string(key: String): String? =
-    this[key]?.jsonPrimitive?.contentOrNull
-
 /** The int [key] holds, or null when it does not hold one. */
 private fun JsonObject.int(key: String): Int? = this[key]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
-
-/** The long [key] holds, or null when it does not hold one. */
-private fun JsonObject.long(key: String): Long? =
-    this[key]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
 /**
  * The output tails of [document], or the detail of the field that does not
  * hold them.

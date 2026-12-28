@@ -1,0 +1,102 @@
+{
+  "corpus_id": "seal-semantics/v1",
+  "home_revision": "c632e839ea9e8335962a501d48e142eb9c7bc672",
+  "manifest_sha256": "6d8f8743d7676e49d995a5ad7a912fe523967d7d4980479702d32a9a57070001",
+  "vectors": [
+    {
+      "id": "reused-complete",
+      "sha256": "2493969cd2befb8858b81af3aec00643f1e09cab11f711793caf2ba34154685a",
+      "kotlin": "hit"
+    },
+    {
+      "id": "executed-complete",
+      "sha256": "6aa7e363faf856df0eb9e9ab35f26e173e6648b8bc210dac0b8e4270e1f6edf6",
+      "kotlin": "hit"
+    },
+    {
+      "id": "pass-plus-notrun-step",
+      "sha256": "9b0cb407161f45d627388c0d22f92fe321b70a8dd594a3c8dac8530a8291efcb",
+      "kotlin": "hit"
+    },
+    {
+      "id": "tree-other",
+      "sha256": "faae5fdd33f653e713e3267c4f29aaa7f4044b36c6f8a0867245aed99893aa5a",
+      "kotlin": "miss"
+    },
+    {
+      "id": "base-other",
+      "sha256": "12f99d7ccd1fd918ca03e28b369658a05cbcf1116ba500b099059be580bb2dcc",
+      "kotlin": "miss"
+    },
+    {
+      "id": "sdk-other",
+      "sha256": "5be5c224c5c9b47e065a50260b3ba009a9d5cd1c522e7313869179203ee705aa",
+      "kotlin": "miss"
+    },
+    {
+      "id": "sdk-dist-other",
+      "sha256": "02b091737c2079245ee40fb7498a9444b225812500886de5a1975c5b9b720bb0",
+      "kotlin": "miss"
+    },
+    {
+      "id": "env-other",
+      "sha256": "4262e739775819f25cb082e0f038d6349609a71e5fa2bad15234042296237f89",
+      "kotlin": "miss"
+    },
+    {
+      "id": "head-other",
+      "sha256": "fe07f64fcde2d2732608236833fb7f410e8ebc01d3d8d38e905bcb50de082b2d",
+      "kotlin": "hit"
+    },
+    {
+      "id": "base-ref-other",
+      "sha256": "a1e6a8ec29cd4092b3d6d7da01b939f9bafe36db74bb0154836a78c7bf6943c8",
+      "kotlin": "hit"
+    },
+    {
+      "id": "seal-verdict-fail",
+      "sha256": "518bc77a9c934d0aecc4df82ed1785ec63449972c1d23bacc9eb17ca30ba918c",
+      "kotlin": "miss"
+    },
+    {
+      "id": "ambient-mismatch",
+      "sha256": "956b2d7a5d3305f595075afa92e8f46e715ace2682007c680a897574fe160bed",
+      "kotlin": "miss"
+    },
+    {
+      "id": "seal-absent",
+      "sha256": "c3ad6d92bf960096d091dca60824837c9ece3b25137b5f9ab806112ca9c9318e",
+      "kotlin": "miss"
+    },
+    {
+      "id": "env-coordinate-absent",
+      "sha256": "65065d78ad6a2f73035859c968c11e88fda772372deddf2af0399afdcbac6aba",
+      "kotlin": "miss"
+    },
+    {
+      "id": "reused-from-incomplete",
+      "sha256": "9ff3bee7448ce4fcb4006d2497a706e294d297e402050ff83ecbc55e7521642d",
+      "kotlin": "miss"
+    },
+    {
+      "id": "reused-from-tree-other",
+      "sha256": "6c6314a5cfe83860bc5e47690b4fdb8eab17a257e08ac2b58941763b6783cfb2",
+      "kotlin": "miss"
+    },
+    {
+      "id": "book-key-contradiction",
+      "sha256": "8e04a1aa7b71e4fa6d8514c5b63c5c38758bfb022a9833fa2cddc9b402470637",
+      "kotlin": "miss"
+    },
+    {
+      "id": "invocation-other",
+      "sha256": "556ca41f46ff5344bb898da02aa3cad6c41b141bdcf95e0b18f5eba101e1aabd",
+      "kotlin": "hit"
+    },
+    {
+      "id": "unsealed-sdk",
+      "sha256": "3dbf7a2d71480b70df03f6d295bda4f052c25ad7fca1383df03b26455175ea5e",
+      "kotlin": "miss"
+    }
+  ]
+}

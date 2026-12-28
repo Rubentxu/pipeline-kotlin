@@ -242,6 +242,10 @@ DECLARED_EXECUTABLES = {
     "scripts/check-process-exits.py": (
         "a guard of the gate: it reads the tree and starts nothing"
     ),
+    "scripts/check-seal-adoption.py": (
+        "a guard of the gate: it reads the pinned seal corpus and the "
+        "book, and starts nothing"
+    ),
     "scripts/check-sha256-authority.py": (
         "a guard of the gate: it reads the tree and starts nothing"
     ),

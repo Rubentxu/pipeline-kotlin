@@ -1107,6 +1107,33 @@ if want_stage 1; then
     # never reaches the network.
     stage1_guards+=("the releases the compatibility gate compares against|scripts/check-compat-comparison-selection.py|compat-selection.out|stage 1: the compatibility comparison selection guard")
 
+    # --- The book adopts the shared seal corpus ------------------------------
+    # The meaning of the seal and of a reused verdict is fixed once, in
+    # the corpus of the home workspace, and this book is one of its
+    # readers. The pin beside the guard names the corpus revision and
+    # the digest of every vector consumed; the guard translates each
+    # vector to this book's form and compares the disposition. A tree
+    # cloned without the home workspace holds no corpus to adopt
+    # against, and says NOT_RUN instead of a green it did not measure:
+    # the book still measures every run, only the adoption is unchecked.
+    seal_corpus_dir="${PIPELINEK_SEAL_CORPUS:-}"
+    if [[ -z "$seal_corpus_dir" ]]; then
+        seal_ancestor="$repo_root"
+        for _ in 1 2 3 4 5; do
+            if [[ -f "$seal_ancestor/../pipelinek-home/corpus/seal/manifest.json" ]]; then
+                seal_corpus_dir="$seal_ancestor/../pipelinek-home/corpus/seal"
+                break
+            fi
+            seal_ancestor="$(dirname "$seal_ancestor")"
+        done
+    fi
+    if [[ -n "$seal_corpus_dir" && -f "$seal_corpus_dir/manifest.json" ]]; then
+        export PIPELINEK_SEAL_CORPUS="$seal_corpus_dir"
+        stage1_guards+=("the seal corpus the book adopts|scripts/check-seal-adoption.py|seal-adoption.out|stage 1: the seal corpus adoption guard")
+    else
+        log "stage 1/5  seal corpus adoption NOT_RUN (no corpus found; the book still measures)"
+    fi
+
     # --- The selection by diff fails closed ----------------------------------
     # `--by-diff` lets a diff of documents, declared contract files or the
     # version line pay less than the whole gate. The law compares the classifier

@@ -83,6 +83,13 @@ class FileBasedWaitUntilControlJournal(
                 return // Idempotent.
             }
         }
+        val agreed = agreedFingerprint(existing)
+        if (agreed.isNotEmpty() && agreed != fingerprint.hex) {
+            throw WaitUntilControlJournalDivergenceException(
+                "beginAttempt fingerprint mismatch for $controlOpId@$attempt: " +
+                    "persisted=$agreed incoming=${fingerprint.hex}",
+            )
+        }
         val updated = existing.copy(
             attempts = existing.attempts
                 .filter { it.attempt != attempt }
@@ -259,6 +266,8 @@ class FileBasedWaitUntilControlJournal(
         }
     }
 
+    private fun agreedFingerprint(file: WaitUntilControlFile): String =
+        file.fingerprint.ifEmpty { file.attempts.firstOrNull()?.fingerprint.orEmpty() }
 
     private fun writeFile(controlOpId: String, contents: WaitUntilControlFile) {
         val file = controlFile(controlOpId)
@@ -311,6 +320,12 @@ internal data class WaitUntilControlFile(
     val attempts: List<PersistedWaitUntilAttempt>,
 )
 
+/**
+ * One persisted poll attempt. Each attempt carries the fingerprint it ran
+ * under; the file header repeats the single fingerprint every row must
+ * agree with, and rows written before per-row fingerprints existed
+ * resolve to the header on read.
+ */
 @Serializable
 internal data class PersistedWaitUntilAttempt(
     val attempt: Int,

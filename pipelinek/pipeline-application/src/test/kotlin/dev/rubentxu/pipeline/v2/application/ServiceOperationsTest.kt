@@ -20,6 +20,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -102,6 +103,48 @@ class ServiceOperationsTest {
             "/tmp/state/ctl",
             result["controlRoot"]?.jsonPrimitive?.content,
             "the health names the control root it serves",
+        )
+    }
+
+    @Test
+    fun `the health carries the cleanup diagnosis by operation and kind, without the failure's message`() {
+        val secret = "token=supersecret /home/operator/private"
+        val kind = try {
+            throw IllegalStateException(secret)
+        } catch (failure: IllegalStateException) {
+            failure.javaClass.simpleName
+        }
+        val log = CleanupFailureLog(capacity = 2) {}
+        log.record(CleanupFailure(operation = "close-lease", kind = kind))
+        log.record(CleanupFailure(operation = "release-slot", kind = "IllegalStateException"))
+        log.record(CleanupFailure(operation = "fail-claim", kind = "IllegalStateException"))
+
+        val response = operations(
+            observation = terminalRun(),
+            cleanupDiagnosis = log::snapshot,
+        ).answer(ServiceRequest.Health(ServiceProtocol.SCHEMA))
+
+        val result = resultOf(response)
+        val failures = result["cleanupFailures"]!!.jsonArray
+        assertEquals(2, failures.size, "the health carries the bounded retention, never more")
+        assertEquals(
+            "release-slot",
+            failures[0].jsonObject["operation"]!!.jsonPrimitive.content,
+            "the step that failed reaches the reader by its fixed name",
+        )
+        assertEquals(
+            "IllegalStateException",
+            failures[0].jsonObject["kind"]!!.jsonPrimitive.content,
+            "the kind of failure reaches the reader without its message",
+        )
+        assertEquals(
+            "1",
+            result["cleanupFailuresDiscarded"]!!.jsonPrimitive.content,
+            "the diagnosis displaced by the newest recording is counted",
+        )
+        assertTrue(
+            !result.toString().contains("supersecret") && !result.toString().contains("/home/operator"),
+            "no content of the failure travels in the diagnosis",
         )
     }
 
@@ -513,6 +556,7 @@ class ServiceOperationsTest {
         cancellations: ServiceRunCancellation? = null,
         inputs: ServiceInputAnswers? = null,
         parameterDescriptions: ServiceParameterDescriber? = null,
+        cleanupDiagnosis: (() -> CleanupDiagnosis)? = null,
     ): ServiceOperations = ServiceOperations(
         introspection = AnsweringPort(
             if (refusal != null) {
@@ -533,6 +577,7 @@ class ServiceOperationsTest {
         cancellations = cancellations,
         inputs = inputs,
         parameterDescriptions = parameterDescriptions,
+        cleanupDiagnosis = cleanupDiagnosis,
     )
 
     /** The answers over [tmp], for a run that is alive and one authorization behind [DIGEST]. */

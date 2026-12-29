@@ -130,6 +130,19 @@ open class GitCheckoutExecutor(
         (transcript?.secretPatterns ?: secretPatternRegistry).scrub(text)
 
     /**
+     * The monotonic source a checkout measures its duration with.
+     *
+     * A duration is an ELAPSED time, so it is read from a clock that only
+     * moves forward: the civil clock can be set back while a checkout runs,
+     * and a duration read from it would come out negative or inflated by the
+     * jump. The source is an internal seam, not a constructor parameter, so
+     * the public shape of this executor does not change: a caller cannot
+     * hand in a clock that lies, and a test inside this module can hand in
+     * one that answers in a controlled sequence.
+     */
+    internal var monotonicNanos: () -> Long = System::nanoTime
+
+    /**
      * The runtime used to execute git subcommands. Lazily built per instance
      * (avoids forcing callers/tests to wire it; deterministic default root).
 */
@@ -177,6 +190,18 @@ open class GitCheckoutExecutor(
         fun guardProcessBuilderArgs(args: List<String>) {
             GitCredentialsApplier.guardProcessBuilderArgs(args)
         }
+
+        /**
+         * The elapsed milliseconds between two readings of a monotonic source.
+         *
+         * The subtraction is the measurement: a monotonic reading may start
+         * anywhere and wrap, and the difference of two readings is the
+         * elapsed time however either is anchored. A negative difference
+         * reads as zero: a duration cannot be negative, and a source that
+         * went backwards has measured nothing.
+         */
+        internal fun elapsedMillis(startedNanos: Long, endedNanos: Long): Long =
+            ((endedNanos - startedNanos).coerceAtLeast(0L)) / 1_000_000L
     }
 
     /**
@@ -243,7 +268,7 @@ open class GitCheckoutExecutor(
             return Result.failure(refused)
         }
 
-        val startMs = System.currentTimeMillis()
+        val startedNanos = monotonicNanos()
 
         // Apply credentials if needed; capture the credentials file path
         // so tests can verify it was written with real secrets.
@@ -301,7 +326,7 @@ open class GitCheckoutExecutor(
         }
 
         return try {
-            executeInternal(req, spec, workspace, gitDir, startMs, req.previousRemoteSha, env)
+            executeInternal(req, spec, workspace, gitDir, startedNanos, req.previousRemoteSha, env)
                 .map {
                     it.copy(
                         credentialHelperPath = credentialHelperPath,
@@ -342,7 +367,7 @@ open class GitCheckoutExecutor(
         spec: dev.rubentxu.pipeline.v2.domain.scm.GitScm,
         workspace: Path,
         gitDir: Path,
-        startMs: Long,
+        startedNanos: Long,
         previousRemoteSha: String?,
         env: Map<String, String> = emptyMap(),
     ): Result<GitCheckoutResult> {
@@ -366,7 +391,7 @@ open class GitCheckoutExecutor(
             declaredSha = remoteSha,
             localState = localState,
         )
-        return actOnDecision(req, spec, workspace, currentSha, startMs, env, decision)
+        return actOnDecision(req, spec, workspace, currentSha, startedNanos, env, decision)
     }
 
     /**
@@ -382,14 +407,14 @@ open class GitCheckoutExecutor(
         spec: dev.rubentxu.pipeline.v2.domain.scm.GitScm,
         workspace: Path,
         currentSha: String?,
-        startMs: Long,
+        startedNanos: Long,
         env: Map<String, String>,
         decision: GitCheckoutDecision,
     ): Result<GitCheckoutResult> = when (decision) {
         is GitCheckoutDecision.Proceed -> when (decision.outcome) {
-            GitCheckoutOutcome.CLONED -> cloneTree(req, spec, workspace, startMs, env)
+            GitCheckoutOutcome.CLONED -> cloneTree(req, spec, workspace, startedNanos, env)
             GitCheckoutOutcome.UPDATED ->
-                updateTree(req, spec, workspace, startMs, env, decision, currentSha)
+                updateTree(req, spec, workspace, startedNanos, env, decision, currentSha)
             GitCheckoutOutcome.ALREADY_CURRENT, GitCheckoutOutcome.LOCAL_ONLY -> {
                 val sha = currentSha ?: return Result.failure(
                     IllegalStateException(
@@ -397,28 +422,37 @@ open class GitCheckoutExecutor(
                             "but the tree holds no commit to publish"
                     )
                 )
-                publishExisting(req, spec, sha, startMs, decision)
+                publishExisting(req, spec, sha, startedNanos, decision)
             }
         }
         is GitCheckoutDecision.Refuse -> refuseTree(req, spec, decision)
     }
 
     /**
-     * Publishes the tree the checkout found, without moving it.
+     * Publishes a successful checkout: ONE completed event and the result
+     * that goes with it.
      *
-     * The commit it publishes is the one the tree holds, and the state it publishes
-     * is the state the tree is in: a tree that already holds the declared commit
-     * and still carries changes is NOT a clean checkout, and the record says so
-     * instead of letting the reader assume it.
+     * The duration is measured ONCE, from the monotonic source, and the same
+     * value is published in both places: an event and a result that carried
+     * two readings of a clock would disagree by however much time passed
+     * between the readings, and a reader comparing them could not tell a
+     * slow checkout from a clock that moved. The civil clock stamps the
+     * event; it never measures the duration.
+     *
+     * Each route keeps what is particular to it: the SHA it read back from
+     * the tree, the outcome it enacted, and the local state it found. What
+     * is common — the event shape, the single duration, whether the remote
+     * was polled, the changelog path — is projected here once.
      */
-    private fun publishExisting(
+    private fun completeCheckout(
         req: GitCheckoutRequest,
         spec: dev.rubentxu.pipeline.v2.domain.scm.GitScm,
         sha: String,
-        startMs: Long,
-        decision: GitCheckoutDecision.Proceed,
+        outcome: GitCheckoutOutcome,
+        localState: GitLocalState,
+        startedNanos: Long,
     ): Result<GitCheckoutResult> {
-        val durationMs = System.currentTimeMillis() - startMs
+        val durationMs = elapsedMillis(startedNanos, monotonicNanos())
         emitEvent(req, GitCheckoutCompleted(
             eventId = newEventId(),
             runId = req.runId,
@@ -434,12 +468,29 @@ open class GitCheckoutExecutor(
             GitCheckoutResult(
                 sha = sha,
                 durationMs = durationMs,
-                outcome = decision.outcome,
+                outcome = outcome,
                 remotePolled = spec.poll,
-                localState = decision.localState,
+                localState = localState,
             )
         )
     }
+
+    /**
+     * Publishes the tree the checkout found, without moving it.
+     *
+     * The commit it publishes is the one the tree holds, and the state it publishes
+     * is the state the tree is in: a tree that already holds the declared commit
+     * and still carries changes is NOT a clean checkout, and the record says so
+     * instead of letting the reader assume it.
+     */
+    private fun publishExisting(
+        req: GitCheckoutRequest,
+        spec: dev.rubentxu.pipeline.v2.domain.scm.GitScm,
+        sha: String,
+        startedNanos: Long,
+        decision: GitCheckoutDecision.Proceed,
+    ): Result<GitCheckoutResult> =
+        completeCheckout(req, spec, sha, decision.outcome, decision.localState, startedNanos)
 
     /**
      * Moves the tree to the commit the run declared.
@@ -453,7 +504,7 @@ open class GitCheckoutExecutor(
         req: GitCheckoutRequest,
         spec: dev.rubentxu.pipeline.v2.domain.scm.GitScm,
         workspace: Path,
-        startMs: Long,
+        startedNanos: Long,
         env: Map<String, String>,
         decision: GitCheckoutDecision.Proceed,
         currentSha: String?,
@@ -551,26 +602,8 @@ open class GitCheckoutExecutor(
             changelog.append(workspace, req.workspaceRoot.resolve("changelog.txt"), currentSha, "HEAD", transcript)
         }
 
-        val durationMs = System.currentTimeMillis() - startMs
-        emitEvent(req, GitCheckoutCompleted(
-            eventId = newEventId(),
-            runId = req.runId,
-            sequence = 0L,
-            occurredAt = Instant.now(clock),
-            url = spec.url,
-            branch = spec.branch,
-            sha = materialisedSha,
-            changelogPath = if (spec.changelog) req.workspaceRoot.resolve("changelog.txt").toString() else "",
-            durationMs = durationMs
-        ))
-        return Result.success(
-            GitCheckoutResult(
-                sha = materialisedSha,
-                durationMs = durationMs,
-                outcome = GitCheckoutOutcome.UPDATED,
-                remotePolled = spec.poll,
-                localState = decision.localState,
-            )
+        return completeCheckout(
+            req, spec, materialisedSha, GitCheckoutOutcome.UPDATED, decision.localState, startedNanos,
         )
     }
 
@@ -617,7 +650,7 @@ open class GitCheckoutExecutor(
         req: GitCheckoutRequest,
         spec: dev.rubentxu.pipeline.v2.domain.scm.GitScm,
         workspace: Path,
-        startMs: Long,
+        startedNanos: Long,
         env: Map<String, String>,
     ): Result<GitCheckoutResult> {
         val selection = GitRemoteSelection(spec.url, spec.branch)
@@ -666,26 +699,8 @@ open class GitCheckoutExecutor(
             changelog.append(workspace, req.workspaceRoot.resolve("changelog.txt"), null, "HEAD", transcript)
         }
 
-        val durationMs = System.currentTimeMillis() - startMs
-        emitEvent(req, GitCheckoutCompleted(
-            eventId = newEventId(),
-            runId = req.runId,
-            sequence = 0L,
-            occurredAt = Instant.now(clock),
-            url = spec.url,
-            branch = spec.branch,
-            sha = sha,
-            changelogPath = if (spec.changelog) req.workspaceRoot.resolve("changelog.txt").toString() else "",
-            durationMs = durationMs
-        ))
-        return Result.success(
-            GitCheckoutResult(
-                sha = sha,
-                durationMs = durationMs,
-                outcome = GitCheckoutOutcome.CLONED,
-                remotePolled = spec.poll,
-                localState = GitLocalState.CLEAN,
-            )
+        return completeCheckout(
+            req, spec, sha, GitCheckoutOutcome.CLONED, GitLocalState.CLEAN, startedNanos,
         )
     }
 

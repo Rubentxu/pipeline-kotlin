@@ -367,6 +367,88 @@ class ServiceRunSupervisorTest {
     }
 
     @Test
+    fun `an unexpected failure opening the broker is refused and leaves no reservation behind`(@TempDir root: Path) {
+        // The grants lookup is the broker opening's own door: it fails with a
+        // failure that is NOT the broker's named one, after the key was
+        // claimed and the only slot of the budget was taken. The start owes
+        // the client a refusal that names the first cause, and owes the
+        // budget and the key their release: an exception escaping to the
+        // caller would leave both reservations taken by a run that never
+        // started.
+        val brokers = RunBrokerFactory(root.resolve("brokers"), provider = null) {
+            throw IllegalStateException("the grants store is down")
+        }
+        val port = FakePort { request, sink -> sink.append(receiptOf(request)) }
+        val supervisor = supervisor(root, port, maxSupervisedRuns = 1, brokers = brokers)
+
+        val refused = assertInstanceOf(
+            ServiceStartOutcome.Refused::class.java,
+            supervisor.start(request("build.kts", key = "key-1")),
+        )
+        val refusal = assertInstanceOf(ServiceRefusal.RunStartRefused::class.java, refused.refusal)
+
+        assertEquals(
+            "the-child-could-not-be-launched",
+            refusal.reason,
+            "an unexpected failure before the child exists is a refusal, not an exception",
+        )
+        assertTrue(
+            refusal.detail.contains("the grants store is down"),
+            "the first cause travels in the refusal: ${refusal.detail}",
+        )
+        assertEquals(0, supervisor.supervisedRunsInFlight(), "the slot taken before the failure went back")
+        assertInstanceOf(
+            ServiceStartClaim.Owner::class.java,
+            registryAt(root).claim("key-1", DIGEST, CORRELATION),
+            "the key of a start that never launched is free again",
+        )
+        assertTrue(port.requests.isEmpty(), "no child was launched")
+    }
+
+    @Test
+    fun `a failure after the broker opened closes the broker and leaves no reservation behind`(@TempDir root: Path) {
+        // The shared archive names a path no filesystem accepts, so the step
+        // that prepares the training file fails AFTER the broker of the run
+        // was opened and BEFORE the child was launched. The lease that was
+        // opened for nothing has to be closed, and the slot and the key have
+        // to go back exactly once, as they do for a broker that never opened.
+        val brokers = RunBrokerFactory(root.resolve("brokers"), provider = null) { emptySet() }
+        val port = FakePort { request, sink -> sink.append(receiptOf(request)) }
+        val supervisor = supervisor(
+            root,
+            port,
+            maxSupervisedRuns = 1,
+            brokers = brokers,
+            sharedArchive = "bad\u0000archive",
+        )
+
+        val refused = assertInstanceOf(
+            ServiceStartOutcome.Refused::class.java,
+            supervisor.start(request("build.kts", key = "key-1")),
+        )
+        val refusal = assertInstanceOf(ServiceRefusal.RunStartRefused::class.java, refused.refusal)
+
+        assertEquals("the-child-could-not-be-launched", refusal.reason)
+        assertEquals(0, supervisor.supervisedRunsInFlight(), "the slot taken before the failure went back")
+        assertInstanceOf(
+            ServiceStartClaim.Owner::class.java,
+            registryAt(root).claim("key-1", DIGEST, CORRELATION),
+            "the key of a start that never launched is free again",
+        )
+        val brokersRoot = root.resolve("brokers")
+        val leftBehind = if (Files.isDirectory(brokersRoot)) {
+            Files.list(brokersRoot).use { stream -> stream.toList() }
+        } else {
+            emptyList()
+        }
+        assertTrue(
+            leftBehind.isEmpty(),
+            "the broker opened for a run that never launched was closed: $leftBehind",
+        )
+        assertTrue(port.requests.isEmpty(), "no child was launched")
+    }
+
+    @Test
     fun `a caller that waits for the same key reads the refusal the owner read`(@TempDir root: Path) {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -695,6 +777,7 @@ class ServiceRunSupervisorTest {
         credentialSessions: CredentialProviderSessions? = null,
         brokers: RunBrokerFactory? = null,
         closer: SupervisedRunCloser = RecordingCloser(),
+        sharedArchive: String? = null,
     ): ServiceRunSupervisor {
         val scripts = Files.createDirectories(root.resolve("scripts"))
         Files.writeString(scripts.resolve("build.kts"), "print(1)")
@@ -711,6 +794,7 @@ class ServiceRunSupervisorTest {
                 javaBinary = "/usr/bin/java",
                 classpath = "/tmp/classpath",
                 mainClass = "dev.rubentxu.pipeline.v2.application.MainKt",
+                sharedArchive = sharedArchive,
             ),
             port = port,
             registry = registry,

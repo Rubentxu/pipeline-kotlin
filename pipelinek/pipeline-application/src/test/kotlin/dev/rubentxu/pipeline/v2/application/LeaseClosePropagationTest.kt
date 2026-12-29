@@ -53,6 +53,18 @@ class LeaseClosePropagationTest {
         assertEquals(1, settled.slots.get(), "or a second slot return")
     }
 
+    @Test
+    fun `the first cause and the slot survive a failing observer over the real adapter`(@TempDir root: Path) {
+        val settled = Settled(root, observerFails = true)
+        val refusal = ServiceRefusal.RunStartRefused("first-cause", "the broker store is down")
+        assertTrue(settled.ownership.failBeforeTransfer(refusal), "the launch closes")
+        settled.ownership.closeLeaseOnce()
+        assertEquals(1, settled.observerAttempts.get(), "the observer was told once, and not retried")
+        assertEquals(1, settled.attempts.get(), "the close was attempted once")
+        assertEquals(1, settled.slots.get(), "the slot went back even though the observer failed")
+        assertEquals(listOf("key-1" to refusal), settled.claims.toList(), "the claim carries the first cause")
+    }
+
     /** The real preparation, with inert collaborators: closing a lease touches none of them. */
     private fun preparation(root: Path): ServiceStartPreparation {
         val registry = assertInstanceOf(

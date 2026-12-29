@@ -6,10 +6,8 @@ import dev.rubentxu.pipeline.v2.domain.durable.Fingerprint
 import dev.rubentxu.pipeline.v2.domain.durable.OperationStatus
 import dev.rubentxu.pipeline.v2.domain.durable.RetryChildRowSnapshot
 import dev.rubentxu.pipeline.v2.domain.durable.RetryControlRowSnapshot
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
@@ -141,8 +139,7 @@ class FileBasedRetryControlJournal(
         if (prior != null) {
             if (prior.fingerprint != fingerprint.hex) {
                 throw RetryControlJournalDivergenceException(
-                    "beginAttempt fingerprint mismatch for $controlOpId@$attempt: " +
-                        "stored=${prior.fingerprint} incoming=${fingerprint.hex}",
+                    "beginAttempt fingerprint mismatch for $controlOpId@$attempt",
                 )
             }
             if (prior.status == status) {
@@ -153,8 +150,7 @@ class FileBasedRetryControlJournal(
         val agreed = agreedFingerprint(existing)
         if (agreed.isNotEmpty() && agreed != fingerprint.hex) {
             throw RetryControlJournalDivergenceException(
-                "beginAttempt fingerprint mismatch for $controlOpId@$attempt: " +
-                    "persisted=$agreed incoming=${fingerprint.hex}",
+                "beginAttempt fingerprint mismatch for $controlOpId@$attempt",
             )
         }
         val updated = existing.copy(
@@ -331,7 +327,7 @@ class FileBasedRetryControlJournal(
         val valid = value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
         if (!valid) {
             throw RetryControlJournalDivergenceException(
-                "fingerprint malformed in $file: $value",
+                "fingerprint malformed in $file",
             )
         }
     }
@@ -351,12 +347,12 @@ class FileBasedRetryControlJournal(
         if (header.isNotEmpty()) {
             if (distinct.any { it != header }) {
                 throw RetryControlJournalDivergenceException(
-                    "inconsistent attempt fingerprints in $file: header=$header rows=$distinct",
+                    "inconsistent attempt fingerprints in $file",
                 )
             }
         } else if (distinct.size > 1) {
             throw RetryControlJournalDivergenceException(
-                "inconsistent attempt fingerprints in $file: rows=$distinct",
+                "inconsistent attempt fingerprints in $file",
             )
         }
     }
@@ -385,11 +381,7 @@ class FileBasedRetryControlJournal(
         val tmp = Files.createTempFile(file.parent, "retry-ctrl-", ".tmp")
         try {
             Files.writeString(tmp, JSON.encodeToString(payload), Charsets.UTF_8)
-            try {
-                Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING)
-            }
+            replaceControlFile(tmp, file)
         } finally {
             // Best-effort cleanup if move threw.
             Files.deleteIfExists(tmp)

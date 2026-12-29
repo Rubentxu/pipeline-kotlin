@@ -1,6 +1,7 @@
 package dev.rubentxu.pipeline.v2.events.durable
 
 import dev.rubentxu.pipeline.v2.domain.FailureKind
+import dev.rubentxu.pipeline.v2.events.AgentResolved
 import dev.rubentxu.pipeline.v2.events.StepFailed
 import dev.rubentxu.pipeline.v2.events.StepFinished
 import dev.rubentxu.pipeline.v2.events.WsCleaned
@@ -287,5 +288,80 @@ class EventWireCompatibilityTest {
             "a row written by a previous version must still be read by the row reader: $outcome",
         )
         assertEquals("build/sh-2", (accepted.event as StepFinished).stepName)
+    }
+
+    /**
+     * A historical agent row reads with the remote URI it carried.
+     *
+     * The kind is deprecated and no current producer emits it: the resolution it once named is
+     * carried today as an execution-target event. The wire name is published surface, so it is
+     * conserved, and a row written under that name has to stay readable by both readers — the
+     * document one and the row one the store actually reads with. The row below is written by
+     * hand in the flat shape the historical writer produced, and it is not produced by the
+     * codec under test.
+     */
+    @Test
+    @Suppress("DEPRECATION")
+    fun `a historical agent row with a remote URI reads with the URI it carried`() {
+        val row = """
+            {"eventId":"e-1","runId":"run-42","sequence":7,"kind":"AgentResolved",
+             "occurredAt":"2026-01-01T00:00:00Z","agentLabel":"linux-amd64",
+             "remoteUri":"ssh://runner-7"}
+        """.trimIndent().replace("\n", "")
+
+        val event = JsonEventLog.decode("[$row]").single() as AgentResolved
+
+        assertEquals("AgentResolved", event.kind)
+        assertEquals("linux-amd64", event.agentLabel)
+        assertEquals("ssh://runner-7", event.remoteUri)
+        assertEquals(7L, event.sequence)
+
+        val accepted = assertInstanceOf(
+            StoredRowDecode.Accepted::class.java,
+            JsonEventLog.decodeStoredRow("[$row]", rowKind = "AgentResolved"),
+        )
+        assertEquals(event, accepted.event)
+    }
+
+    /**
+     * A historical agent row whose remote URI was not declared reads with no URI.
+     *
+     * The historical writer always spelled the field, with the empty string when no URI was
+     * declared. That spelling is the encoding of absence on this wire, so the row reads back
+     * as a row that named no remote, never as a row that named an empty one.
+     */
+    @Test
+    @Suppress("DEPRECATION")
+    fun `a historical agent row whose remote URI was not declared reads with no URI`() {
+        val row = """
+            {"eventId":"e-1","runId":"run-42","sequence":7,"kind":"AgentResolved",
+             "occurredAt":"2026-01-01T00:00:00Z","agentLabel":"linux-amd64",
+             "remoteUri":""}
+        """.trimIndent().replace("\n", "")
+
+        val event = JsonEventLog.decode("[$row]").single() as AgentResolved
+
+        assertEquals("linux-amd64", event.agentLabel)
+        assertNull(event.remoteUri, "an undeclared remote URI must read as absent")
+    }
+
+    /**
+     * A historical agent row without the remote URI field at all reads with no URI.
+     *
+     * A row written before the field was carried does not name it. The reader takes the
+     * absence as the answer instead of refusing a row that is perfectly readable.
+     */
+    @Test
+    @Suppress("DEPRECATION")
+    fun `a historical agent row without the remote URI field reads with no URI`() {
+        val row = """
+            {"eventId":"e-1","runId":"run-42","sequence":7,"kind":"AgentResolved",
+             "occurredAt":"2026-01-01T00:00:00Z","agentLabel":"linux-amd64"}
+        """.trimIndent().replace("\n", "")
+
+        val event = JsonEventLog.decode("[$row]").single() as AgentResolved
+
+        assertEquals("linux-amd64", event.agentLabel)
+        assertNull(event.remoteUri, "a field the row does not carry must read as absent")
     }
 }

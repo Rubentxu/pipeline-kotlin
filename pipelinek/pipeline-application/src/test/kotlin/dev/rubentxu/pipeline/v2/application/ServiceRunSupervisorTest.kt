@@ -1,15 +1,18 @@
 package dev.rubentxu.pipeline.v2.application
 
 import dev.rubentxu.pipeline.v2.service.ServiceRefusal
+import dev.rubentxu.pipeline.v2.domain.CorrelationId
 import dev.rubentxu.pipeline.v2.domain.OptionDependency
 import dev.rubentxu.pipeline.v2.domain.ParameterOptionSource
 import dev.rubentxu.pipeline.v2.domain.ParameterSpec
+import dev.rubentxu.pipeline.v2.domain.RunId
 import dev.rubentxu.pipeline.v2.domain.durable.DurableTaskRuntime
 import dev.rubentxu.pipeline.v2.domain.durable.ExecutionOutputSink
 import dev.rubentxu.pipeline.v2.domain.durable.OutputChunk
 import dev.rubentxu.pipeline.v2.domain.durable.TaskExecutionRequest
 import dev.rubentxu.pipeline.v2.domain.durable.TaskExecutionResult
 import dev.rubentxu.pipeline.v2.domain.durable.TaskSpec
+import dev.rubentxu.pipeline.v2.runtime.durable.RunOwnerId
 import dev.rubentxu.pipeline.v2.dsl.RunInputs
 import dev.rubentxu.pipeline.v2.dsl.RunInputsRefusal
 import kotlinx.coroutines.delay
@@ -26,6 +29,7 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
@@ -281,6 +285,146 @@ class ServiceRunSupervisorTest {
             refused.refusal,
             "a receipt that does not carry this request's correlation proves nothing",
         )
+    }
+
+    @Test
+    fun `a receipt written by the producer encoder is accepted`(@TempDir root: Path) {
+        val port = FakePort { request, sink -> sink.append(encodedReceiptOf(request)) }
+        val supervisor = supervisor(root, port)
+
+        val outcome = supervisor.start(request("build.kts"))
+
+        val accepted = assertInstanceOf(ServiceStartOutcome.Accepted::class.java, outcome)
+        assertEquals(RUN_ID, accepted.runId)
+        assertEquals(correlationOf(port.requests.single()), accepted.correlationId)
+        assertEquals(OWNER_ID, accepted.ownerId)
+        assertEquals(1700L, accepted.startedAtMs)
+    }
+
+    @Test
+    fun `output that is not a receipt does not hide the receipt`(@TempDir root: Path) {
+        // The child's output holds more than the receipt: plain lines and
+        // documents of another schema are the run's own output, and the
+        // watcher keeps looking past them.
+        val port = FakePort { request, sink ->
+            sink.append(OutputChunk.stdout("the child is warming up\n".toByteArray()))
+            sink.append(OutputChunk.stdout((("""{"schema":"another/1","status":"Launched"}""" + "\n")).toByteArray()))
+            sink.append(receiptOf(request))
+        }
+        val supervisor = supervisor(root, port)
+
+        val outcome = supervisor.start(request("build.kts"))
+
+        assertInstanceOf(
+            ServiceStartOutcome.Accepted::class.java,
+            outcome,
+            "noise before the receipt is noise, and the receipt still counts",
+        )
+    }
+
+    @Test
+    fun `a receipt with an unknown status never completes the reservation`(@TempDir root: Path) {
+        // Every field is in place and the correlation is this request's: the
+        // ONLY defect is the status, which the producer never writes. A
+        // reader that believed any other status would start a run that no
+        // producer launched.
+        val port = FakePort { request, sink ->
+            sink.append(launchLine(correlationOf(request), status = "Running"))
+        }
+        val supervisor = supervisor(root, port)
+
+        val outcome = supervisor.start(request("build.kts", key = "key-1"))
+
+        val refused = assertInstanceOf(ServiceStartOutcome.Refused::class.java, outcome)
+        assertEquals(
+            ServiceRefusal.RunStartRefused(
+                "the-receipt-is-invalid",
+                "the receipt of the launch is not one the producer writes; " +
+                    "the operator's log says why",
+            ),
+            refused.refusal,
+            "an unknown status is an invalid receipt, not a launch",
+        )
+        assertInstanceOf(
+            ServiceStartClaim.Owner::class.java,
+            registryAt(root).claim("key-1", DIGEST, CORRELATION),
+            "the key of a start refused for an invalid receipt is free again",
+        )
+    }
+
+    @Test
+    fun `a receipt field of the wrong type never completes the reservation`(@TempDir root: Path) {
+        // The producer writes startedAtMs as a number: as a string the line
+        // is not a receipt the producer wrote, whatever its other fields say.
+        val port = FakePort { request, sink ->
+            sink.append(launchLine(correlationOf(request), status = "Launched", startedAtMsJson = "\"1700\""))
+        }
+        val supervisor = supervisor(root, port)
+
+        val outcome = supervisor.start(request("build.kts", key = "key-1"))
+
+        val refused = assertInstanceOf(ServiceStartOutcome.Refused::class.java, outcome)
+        assertEquals(
+            "the-receipt-is-invalid",
+            (refused.refusal as ServiceRefusal.RunStartRefused).reason,
+            "a field of the wrong type makes the receipt invalid, not launched",
+        )
+        assertInstanceOf(
+            ServiceStartClaim.Owner::class.java,
+            registryAt(root).claim("key-1", DIGEST, CORRELATION),
+            "the key of a start refused for an invalid receipt is free again",
+        )
+    }
+
+    @Test
+    fun `a refused start gives slot broker and key back exactly once`(@TempDir root: Path) {
+        val refused = AtomicBoolean(true)
+        val brokers = RunBrokerFactory(root.resolve("brokers"), provider = null) { emptySet() }
+        val port = FakePort { request, sink ->
+            if (refused.get()) {
+                sink.append(refusedReceipt("the-script-does-not-compile"))
+            } else {
+                sink.append(receiptOf(request))
+            }
+        }
+        val supervisor = supervisor(root, port, maxSupervisedRuns = 1, brokers = brokers)
+
+        val outcome = supervisor.start(request("build.kts", key = "key-1"))
+
+        val refusedOutcome = assertInstanceOf(ServiceStartOutcome.Refused::class.java, outcome)
+        assertEquals(
+            "the-run-refused",
+            (refusedOutcome.refusal as ServiceRefusal.RunStartRefused).reason,
+        )
+        awaitNoRunInFlight(supervisor)
+        assertEquals(
+            0,
+            supervisor.supervisedRunsInFlight(),
+            "the only slot of the budget went back once: a double release would drive the count below zero",
+        )
+        val brokersRoot = root.resolve("brokers")
+        val leftBehind = if (Files.isDirectory(brokersRoot)) {
+            Files.list(brokersRoot).use { stream -> stream.toList() }
+        } else {
+            emptyList()
+        }
+        assertTrue(
+            leftBehind.isEmpty(),
+            "the broker of a refused start was closed: $leftBehind",
+        )
+
+        // Repaired, the SAME key and the SAME request are asked again: a
+        // reservation left behind would answer with a conflict or with the
+        // budget instead of launching.
+        refused.set(false)
+        val retried = supervisor.start(request("build.kts", key = "key-1"))
+
+        assertInstanceOf(
+            ServiceStartOutcome.Accepted::class.java,
+            retried,
+            "nothing was left reserved for a start that was refused",
+        )
+        awaitNoRunInFlight(supervisor)
     }
 
     @Test
@@ -910,6 +1054,38 @@ class ServiceRunSupervisorTest {
             (
                 """{"schema":"pipelinek.launch/1","runId":"","correlationId":"corr-1",""" +
                     """"ownerId":"","startedAtMs":1700,"status":"Refused:$reason"}""" + "\n"
+                ).toByteArray(),
+        )
+
+    /**
+     * The receipt of [request] as the producer's own encoder writes it.
+     */
+    private fun encodedReceiptOf(request: TaskExecutionRequest): OutputChunk =
+        OutputChunk.stdout(
+            LaunchReceipt.encode(
+                LaunchReceipt.launched(
+                    runId = RunId(RUN_ID),
+                    correlationId = CorrelationId(correlationOf(request)),
+                    ownerId = checkNotNull(RunOwnerId.of(OWNER_ID)),
+                    startedAtMs = 1700L,
+                    controlDir = null,
+                ),
+            ).toByteArray(),
+        )
+
+    /**
+     * One raw receipt line with the given [status] and [startedAtMsJson], carrying
+     * the correlation of [correlationId] and otherwise the shape the producer writes.
+     */
+    private fun launchLine(
+        correlationId: String,
+        status: String,
+        startedAtMsJson: String = "1700",
+    ): OutputChunk =
+        OutputChunk.stdout(
+            (
+                """{"schema":"pipelinek.launch/1","runId":"$RUN_ID","correlationId":"$correlationId",""" +
+                    """"ownerId":"$OWNER_ID","startedAtMs":$startedAtMsJson,"status":"$status"}""" + "\n"
                 ).toByteArray(),
         )
 

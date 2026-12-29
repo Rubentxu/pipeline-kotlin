@@ -16,10 +16,6 @@ import dev.rubentxu.pipeline.v2.service.ServiceRefusal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -840,61 +836,80 @@ internal class ServiceRunSupervisor(
 
         return when (waited) {
             is LaunchWatcher.Wait.Receipt -> {
-                val receipt = waited.receipt
-                if (receipt is ServiceLaunchReceipt.Refused) {
-                    // The child is stopped through the PORT, exactly as in
-                    // the deadline below: a run that will not own itself
-                    // must not keep a slot of the budget nor run on with
-                    // nobody waiting for it.
-                    job.cancel()
-                    val refusal = ServiceRefusal.RunStartRefused(
-                        "the-run-refused",
-                        "the run refused to start; the operator's log says why",
-                    )
-                    ownership.failClaim(refusal)
-                    return ServiceStartOutcome.Refused(refusal)
-                }
-                val launched = receipt as ServiceLaunchReceipt.Launched
-                if (launched.correlationId != correlationId) {
-                    job.cancel()
-                    val refusal = ServiceRefusal.RunStartRefused(
-                        "the-receipt-is-not-ours",
-                        "the receipt of the launch belongs to another request; " +
-                            "the operator's log says why",
-                    )
-                    ownership.failClaim(refusal)
-                    return ServiceStartOutcome.Refused(refusal)
-                }
-                val record = ServiceStartRecord(
-                    digest = digest,
-                    runId = launched.runId,
-                    correlationId = launched.correlationId,
-                    ownerId = launched.ownerId,
-                    startedAtMs = launched.startedAtMs,
-                )
-                // The run is now the one a client may ask to cancel, and
-                // this is the only moment the service learns the id it has
-                // to answer that ask with: the receipt carries the id the
-                // CHILD minted.
-                try {
-                    supervision.launched(supervised, launched.runId)
-                    ownership.completeClaim(record)
-                    preparation.acceptedOf(record, configuration, delivered, prepared.paths.stashNames, prepared.binding.toolProvider)
-                } catch (failure: Exception) {
-                    // The child HAS launched: an exception here is not a
-                    // launch that never happened, and answering as if it
-                    // were would leave a run nobody told the client about.
-                    // The run is stopped through the port, exactly as the
-                    // refusals above stop theirs, the claim is failed with
-                    // the first cause, and the refusal says the launch
-                    // could not be recorded.
-                    job.cancel()
-                    val refusal = ServiceRefusal.RunStartRefused(
-                        "the-launch-could-not-be-recorded",
-                        failure.message ?: "the run was launched but its start could not be recorded",
-                    )
-                    ownership.failClaim(refusal)
-                    return ServiceStartOutcome.Refused(refusal)
+                when (val receipt = waited.receipt) {
+                    is ServiceLaunchReceipt.Refused -> {
+                        // The child is stopped through the PORT, exactly as in
+                        // the deadline below: a run that will not own itself
+                        // must not keep a slot of the budget nor run on with
+                        // nobody waiting for it.
+                        job.cancel()
+                        val refusal = ServiceRefusal.RunStartRefused(
+                            "the-run-refused",
+                            "the run refused to start; the operator's log says why",
+                        )
+                        ownership.failClaim(refusal)
+                        return ServiceStartOutcome.Refused(refusal)
+                    }
+
+                    ServiceLaunchReceipt.Invalid -> {
+                        // A receipt that is not one the producer writes proves
+                        // nothing about a launch: the child is stopped through
+                        // the port, exactly as a refusal stops it, and the
+                        // claim is failed with this cause and no other.
+                        job.cancel()
+                        val refusal = ServiceRefusal.RunStartRefused(
+                            "the-receipt-is-invalid",
+                            "the receipt of the launch is not one the producer writes; " +
+                                "the operator's log says why",
+                        )
+                        ownership.failClaim(refusal)
+                        return ServiceStartOutcome.Refused(refusal)
+                    }
+
+                    is ServiceLaunchReceipt.Launched -> {
+                        val launched = receipt
+                        if (launched.correlationId != correlationId) {
+                            job.cancel()
+                            val refusal = ServiceRefusal.RunStartRefused(
+                                "the-receipt-is-not-ours",
+                                "the receipt of the launch belongs to another request; " +
+                                    "the operator's log says why",
+                            )
+                            ownership.failClaim(refusal)
+                            return ServiceStartOutcome.Refused(refusal)
+                        }
+                        val record = ServiceStartRecord(
+                            digest = digest,
+                            runId = launched.runId,
+                            correlationId = launched.correlationId,
+                            ownerId = launched.ownerId,
+                            startedAtMs = launched.startedAtMs,
+                        )
+                        // The run is now the one a client may ask to cancel, and
+                        // this is the only moment the service learns the id it has
+                        // to answer that ask with: the receipt carries the id the
+                        // CHILD minted.
+                        try {
+                            supervision.launched(supervised, launched.runId)
+                            ownership.completeClaim(record)
+                            preparation.acceptedOf(record, configuration, delivered, prepared.paths.stashNames, prepared.binding.toolProvider)
+                        } catch (failure: Exception) {
+                            // The child HAS launched: an exception here is not a
+                            // launch that never happened, and answering as if it
+                            // were would leave a run nobody told the client about.
+                            // The run is stopped through the port, exactly as the
+                            // refusals above stop theirs, the claim is failed with
+                            // the first cause, and the refusal says the launch
+                            // could not be recorded.
+                            job.cancel()
+                            val refusal = ServiceRefusal.RunStartRefused(
+                                "the-launch-could-not-be-recorded",
+                                failure.message ?: "the run was launched but its start could not be recorded",
+                            )
+                            ownership.failClaim(refusal)
+                            return ServiceStartOutcome.Refused(refusal)
+                        }
+                    }
                 }
             }
 
@@ -1739,6 +1754,12 @@ internal sealed interface ServiceLaunchReceipt {
 
     /** The run refused to start, and this is its reason. */
     data class Refused(val reason: String) : ServiceLaunchReceipt
+
+    /**
+     * The line claimed the receipt schema but is not a receipt the producer
+     * writes: evidence of nothing, and never a launch.
+     */
+    data object Invalid : ServiceLaunchReceipt
 }
 
 /**
@@ -1851,16 +1872,6 @@ internal class LaunchWatcher(
 
     private companion object {
 
-        /**
-         * The schema of the receipt of a launch.
-         *
-         * It is the PRODUCER's constant and not a literal written here: the
-         * producer's own KDoc says that a consumer must parse by it, and a
-         * consumer that carried its own copy would stop recognising every
-         * receipt the day the producer bumps it.
-         */
-        const val LAUNCH_SCHEMA: String = LaunchReceipt.SCHEMA
-
         /** The biggest line the watcher is willing to assemble. */
         const val MAX_LINE_CHARS: Int = 64 * 1024
 
@@ -1869,32 +1880,25 @@ internal class LaunchWatcher(
          *
          * A line that is not JSON, or that is JSON of another schema, is
          * not a receipt: the child's output holds more than one document
-         * and only one of them is about the launch.
+         * and only one of them is about the launch. A line that claims the
+         * receipt schema but is not a receipt the producer writes is
+         * [ServiceLaunchReceipt.Invalid]: the launch is refused on it
+         * instead of waiting for a receipt that will not come.
+         *
+         * The reading itself is the producer's own [LaunchReceipt.decode],
+         * so the shape written and the shape believed cannot drift apart.
          */
-        fun parseLaunchReceipt(line: String): ServiceLaunchReceipt? {
-            val parsed = try {
-                Json.parseToJsonElement(line)
-            } catch (_: Exception) {
-                return null
+        fun parseLaunchReceipt(line: String): ServiceLaunchReceipt? =
+            when (val decoded = LaunchReceipt.decode(line)) {
+                LaunchReceiptDecode.NotAReceipt -> null
+                LaunchReceiptDecode.InvalidReceipt -> ServiceLaunchReceipt.Invalid
+                is LaunchReceiptDecode.Receipt -> decoded.receipt.toServiceReceipt()
             }
-            val document = parsed as? JsonObject ?: return null
-            if (document.text("schema") != LAUNCH_SCHEMA) return null
-            val status = document.text("status") ?: return null
-            if (status.startsWith(REFUSED_PREFIX)) {
-                return ServiceLaunchReceipt.Refused(status.removePrefix(REFUSED_PREFIX))
-            }
-            val runId = document.text("runId") ?: return null
-            val correlationId = document.text("correlationId") ?: return null
-            val ownerId = document.text("ownerId") ?: return null
-            val startedAtMs = document.text("startedAtMs")?.toLongOrNull() ?: return null
-            return ServiceLaunchReceipt.Launched(runId, correlationId, ownerId, startedAtMs)
+
+        /** This receipt as the watcher carries it, by the status it names. */
+        fun LaunchReceipt.toServiceReceipt(): ServiceLaunchReceipt = when (val status = this.status) {
+            is LaunchStatus.Launched -> ServiceLaunchReceipt.Launched(runId, correlationId, ownerId, startedAtMs)
+            is LaunchStatus.Refused -> ServiceLaunchReceipt.Refused(status.reason)
         }
-
-        /** The prefix of the status of a launch that was refused. */
-        const val REFUSED_PREFIX: String = "Refused:"
-
-        /** The string [key] holds, or null when it holds none. */
-        fun JsonObject.text(key: String): String? =
-            (this[key] as? JsonPrimitive)?.contentOrNull
     }
 }

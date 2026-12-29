@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.longOrNull
 import java.nio.file.Path
 
 /**
@@ -111,7 +112,127 @@ data class LaunchReceipt(
             is LaunchStatus.Launched -> "Launched"
             is LaunchStatus.Refused -> "Refused:${status.reason}"
         }
+
+        /** The status word of a launch that owns itself. */
+        private const val LAUNCHED_STATUS: String = "Launched"
+
+        /** The prefix the status of a refused launch carries before its reason. */
+        private const val REFUSED_PREFIX: String = "Refused:"
+
+        /**
+         * Reads one line of output as a receipt, by the same shape [encode] writes.
+         *
+         * Three answers, because the child's output holds more than the receipt:
+         * [LaunchReceiptDecode.NotAReceipt] for a line that is not JSON, is not
+         * an object, or names another schema — the run's own output, to be
+         * looked past; [LaunchReceiptDecode.InvalidReceipt] for a line that
+         * claims this schema but is not a receipt the producer writes — an
+         * unknown status, a missing field, a field of the wrong type, a blank
+         * identifier: evidence of nothing, and never a launch; and
+         * [LaunchReceiptDecode.Receipt] for the receipt itself.
+         *
+         * A field is read by its TYPE, not by its text: a number where the
+         * producer writes a string, or a string where it writes a number,
+         * makes the receipt invalid rather than readable. The format is the
+         * one [encode] has always written, so receipts emitted before this
+         * reader existed decode exactly as they did.
+         */
+        internal fun decode(line: String): LaunchReceiptDecode {
+            val parsed = try {
+                Json.parseToJsonElement(line)
+            } catch (_: Exception) {
+                return LaunchReceiptDecode.NotAReceipt
+            }
+            val document = parsed as? JsonObject ?: return LaunchReceiptDecode.NotAReceipt
+            if (document.textOrNull("schema") != SCHEMA) return LaunchReceiptDecode.NotAReceipt
+            val status = decodeStatus(document) ?: return LaunchReceiptDecode.InvalidReceipt
+            val runId = document.textOrNull("runId") ?: return LaunchReceiptDecode.InvalidReceipt
+            val correlationId = document.textOrNull("correlationId")
+                ?: return LaunchReceiptDecode.InvalidReceipt
+            val ownerId = document.textOrNull("ownerId") ?: return LaunchReceiptDecode.InvalidReceipt
+            val startedAtMs = document.longOrNull("startedAtMs")
+                ?: return LaunchReceiptDecode.InvalidReceipt
+            val controlDir: String? = if ("controlDir" !in document) {
+                null
+            } else {
+                document.textOrNull("controlDir") ?: return LaunchReceiptDecode.InvalidReceipt
+            }
+            if (!identifiersHold(status, runId, correlationId, ownerId)) {
+                return LaunchReceiptDecode.InvalidReceipt
+            }
+            return LaunchReceiptDecode.Receipt(
+                LaunchReceipt(
+                    schema = SCHEMA,
+                    runId = runId,
+                    correlationId = correlationId,
+                    ownerId = ownerId,
+                    startedAtMs = startedAtMs,
+                    controlDir = controlDir,
+                    status = status,
+                ),
+            )
+        }
+
+        /**
+         * Whether the identifiers of a receipt hold for its [status]: a launch
+         * names the run, the correlation and the owner it binds, while a
+         * refusal names no run and no owner — the producer writes both empty —
+         * but still carries the correlation of the request it refused.
+         */
+        private fun identifiersHold(
+            status: LaunchStatus,
+            runId: String,
+            correlationId: String,
+            ownerId: String,
+        ): Boolean = when (status) {
+            is LaunchStatus.Launched ->
+                runId.isNotBlank() && correlationId.isNotBlank() && ownerId.isNotBlank()
+            is LaunchStatus.Refused -> correlationId.isNotBlank()
+        }
+
+        /**
+         * The status [encode] wrote, or null when the document carries none the
+         * producer writes: an unknown word, a bare `Refused` with no reason, or
+         * a reason that says nothing.
+         */
+        private fun decodeStatus(document: JsonObject): LaunchStatus? {
+            val raw = document.textOrNull("status") ?: return null
+            return when {
+                raw == LAUNCHED_STATUS -> LaunchStatus.Launched
+                raw.startsWith(REFUSED_PREFIX) ->
+                    raw.removePrefix(REFUSED_PREFIX)
+                        .takeIf { it.isNotBlank() }
+                        ?.let { reason -> LaunchStatus.Refused(reason) }
+                else -> null
+            }
+        }
+
+        /** The string [key] holds, or null when it holds none or holds another type. */
+        private fun JsonObject.textOrNull(key: String): String? =
+            (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+        /** The number [key] holds, or null when it holds none or holds another type. */
+        private fun JsonObject.longOrNull(key: String): Long? =
+            (this[key] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+
     }
+}
+
+/**
+ * What one line of a child's output is, as a receipt of its launch: not a
+ * receipt at all, a receipt that claims the schema but does not hold its
+ * shape, or the receipt itself. See [LaunchReceipt.decode].
+ */
+internal sealed interface LaunchReceiptDecode {
+
+    /** The line is not a receipt of a launch: output to look past. */
+    data object NotAReceipt : LaunchReceiptDecode
+
+    /** The line claims the receipt schema but is not a receipt the producer writes. */
+    data object InvalidReceipt : LaunchReceiptDecode
+
+    /** The receipt the line carries. */
+    data class Receipt(val receipt: LaunchReceipt) : LaunchReceiptDecode
 }
 
 /** Status of a launch attempt. [Launched] is success; [Refused] is typed failure. */

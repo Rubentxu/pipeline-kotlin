@@ -271,6 +271,34 @@ class FileBasedRetryControlJournalTest {
     }
 
     @Test
+    fun malformedAttemptOrdinalIsRejectedWithoutEchoingTheValue() {
+        val head = "{\"schemaVersion\":1,\"controlOpId\":\"$OP\",\"fingerprint\":\"${fpA.hex}\",\"attempts\":["
+        val tail = "]}"
+        assertRejectedWithoutEcho(
+            head + "{\"attempt\":\"SENTINEL-ORDINAL\",\"status\":\"RUNNING\"," +
+                "\"fingerprint\":\"${fpA.hex}\"}".plus(tail),
+            "attempt malformed",
+            "SENTINEL-ORDINAL",
+        )
+        assertRejectedWithoutEcho(
+            head + "{\"attempt\":\"1\",\"status\":\"RUNNING\"," +
+                "\"fingerprint\":\"${fpA.hex}\"}".plus(tail),
+            "attempt malformed",
+            "SENTINEL-ORDINAL",
+        )
+    }
+
+    @Test
+    fun attemptsWithWrongTypeIsRejectedSpecificallyWithoutEchoingContent() {
+        assertRejectedWithoutEcho(
+            "{\"schemaVersion\":1,\"controlOpId\":\"$OP\",\"fingerprint\":\"${fpA.hex}\"," +
+                "\"attempts\":{\"v\":\"SENTINEL-ATTEMPTS\"}}",
+            "not a JSON array",
+            "SENTINEL-ATTEMPTS",
+        )
+    }
+
+    @Test
     fun updateStatusWithForeignFingerprintIsRejectedWithoutWriting() {
         val journal = journal()
         journal.beginAttempt(OP, 1, fpA, OperationStatus.RUNNING)

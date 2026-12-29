@@ -164,6 +164,56 @@ class FileBasedRetryControlJournalTest {
         assertEquals(before, Files.readString(controlFile()))
     }
 
+    @Test
+    fun resumeSuccessReusesThePersistedOutcomeWithoutNewAttempt() {
+        val journal = journal()
+        journal.beginAttempt(OP, 1, fpA, OperationStatus.RUNNING)
+        journal.updateStatus(OP, 1, OperationStatus.SUCCEEDED, fpA)
+
+        val decision = reconcile(journal, 3, fpA)
+
+        assertEquals(RetryReconciliationDecision.ReuseSuccess(1), decision)
+        assertEquals(1, state(journal).controlRows.size)
+    }
+
+    @Test
+    fun resumeFailureAtBudgetExhaustsWithoutNewAttempt() {
+        val journal = journal()
+        journal.beginAttempt(OP, 1, fpA, OperationStatus.RUNNING)
+        journal.updateStatus(OP, 1, OperationStatus.FAILED, fpA)
+
+        val decision = reconcile(journal, 1, fpA)
+
+        assertEquals(RetryReconciliationDecision.ReuseFailure(1), decision)
+        assertEquals(1, state(journal).controlRows.size)
+    }
+
+    @Test
+    fun resumeAbortedRowIsReadBackAsPersisted() {
+        val journal = journal()
+        journal.beginAttempt(OP, 1, fpA, OperationStatus.RUNNING)
+        journal.updateStatus(OP, 1, OperationStatus.ABORTED, fpA)
+
+        val read = state(journal).controlRows.single()
+        val decision = reconcile(journal, 3, fpA)
+
+        assertEquals(OperationStatus.ABORTED, read.status)
+        assertEquals(fpA, read.fingerprint)
+        assertEquals(RetryReconciliationDecision.AdvanceAfterFailure(1, 2), decision)
+        assertEquals(1, state(journal).controlRows.size)
+    }
+
+    @Test
+    fun divergentCurrentFingerprintIsRejectedBeforeDispatch() {
+        val journal = journal()
+        journal.beginAttempt(OP, 1, fpA, OperationStatus.RUNNING)
+
+        val decision = reconcile(journal, 3, fpB)
+
+        assertEquals(true, decision is RetryReconciliationDecision.RejectDivergence)
+        assertEquals(OperationStatus.RUNNING, state(journal).controlRows.single().status)
+    }
+
 
     private companion object {
         const val OP = "op-1"

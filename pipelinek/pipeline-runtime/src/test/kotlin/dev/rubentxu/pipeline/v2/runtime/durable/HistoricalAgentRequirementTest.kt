@@ -17,6 +17,9 @@ import dev.rubentxu.pipeline.v2.domain.directive.RemoteSelector
 import dev.rubentxu.pipeline.v2.domain.directive.WhenPredicateEvaluator
 import dev.rubentxu.pipeline.v2.domain.directivekey.AGENT_DIRECTIVE_KEY
 import dev.rubentxu.pipeline.v2.domain.durable.Clock
+import dev.rubentxu.pipeline.v2.domain.step.NETWORK_EGRESS_CAPABILITY
+import dev.rubentxu.pipeline.v2.domain.step.StepCapability
+import dev.rubentxu.pipeline.v2.events.AgentResolved
 import dev.rubentxu.pipeline.v2.events.DirectiveDenied
 import dev.rubentxu.pipeline.v2.events.DomainEvent
 import dev.rubentxu.pipeline.v2.events.EventSink
@@ -178,6 +181,93 @@ class HistoricalAgentRequirementTest {
     }
 
     /**
+     * An unconstrained local requirement is granted, and the grant is observed as an
+     * execution-target resolution.
+     *
+     * The local destination has no label to carry, which is exactly the case the deprecated
+     * label-shaped kind cannot express. The seam therefore reports it with the kind that
+     * carries the declared requirement, and no event of the deprecated kind is produced.
+     */
+    @Test
+    @DisplayName("an unconstrained local requirement is granted as an execution target")
+    fun anUnconstrainedLocalRequirementIsGranted() {
+        val outcome = seamOf(ExecutionTargetRequirement.LocalAny)
+
+        assertEquals(BeforeStageDirectiveEngine.Verdict.Admitted, outcome.verdict)
+
+        val resolved = assertInstanceOf(
+            ExecutionTargetResolved::class.java,
+            outcome.events.filterIsInstance<ExecutionTargetResolved>().firstOrNull(),
+        )
+        assertEquals(
+            ExecutionTargetRequirementCodec.encode(ExecutionTargetRequirement.LocalAny),
+            resolved.requirement,
+        )
+        assertEquals(HOST_PLATFORM, resolved.targetId)
+        assertNoDeprecatedAgentEvent(outcome)
+    }
+
+    /**
+     * A capability requirement the run was granted is admitted, and observed as an
+     * execution-target resolution naming that requirement.
+     */
+    @Test
+    @DisplayName("a granted capability requirement is admitted as an execution target")
+    fun aGrantedCapabilityRequirementIsAdmitted() {
+        val requirement = ExecutionTargetRequirement.CapabilitySet(setOf(NETWORK_EGRESS_CAPABILITY))
+        val outcome = seamOf(requirement, grantedCapabilities = setOf(NETWORK_EGRESS_CAPABILITY))
+
+        assertEquals(BeforeStageDirectiveEngine.Verdict.Admitted, outcome.verdict)
+
+        val resolved = assertInstanceOf(
+            ExecutionTargetResolved::class.java,
+            outcome.events.filterIsInstance<ExecutionTargetResolved>().firstOrNull(),
+        )
+        assertEquals(ExecutionTargetRequirementCodec.encode(requirement), resolved.requirement)
+        assertEquals(HOST_PLATFORM, resolved.targetId)
+        assertNoDeprecatedAgentEvent(outcome)
+    }
+
+    /**
+     * A capability requirement the run was not granted is refused in closed, and the refusal
+     * is observed instead of a resolution.
+     */
+    @Test
+    @DisplayName("an ungranted capability requirement is refused in closed")
+    fun anUngrantedCapabilityRequirementIsRefusedInClosed() {
+        val outcome = seamOf(
+            ExecutionTargetRequirement.CapabilitySet(setOf(NETWORK_EGRESS_CAPABILITY)),
+        )
+
+        val denied = assertInstanceOf(
+            BeforeStageDirectiveEngine.Verdict.Denied::class.java,
+            outcome.verdict,
+        )
+        assertTrue(
+            denied.reason.contains(NETWORK_EGRESS_CAPABILITY.key),
+            "the refusal names the capability that was not granted: ${denied.reason}",
+        )
+        assertInstanceOf(
+            DirectiveDenied::class.java,
+            outcome.events.filterIsInstance<DirectiveDenied>().firstOrNull(),
+        )
+        assertTrue(outcome.events.filterIsInstance<ExecutionTargetResolved>().isEmpty())
+        assertNoDeprecatedAgentEvent(outcome)
+    }
+
+    /**
+     * The deprecated kind is a read shape only: a seam that decides a declared requirement
+     * never produces it, whichever destination decided it.
+     */
+    @Suppress("DEPRECATION")
+    private fun assertNoDeprecatedAgentEvent(outcome: SeamOutcome) {
+        assertTrue(
+            outcome.events.none { it is AgentResolved },
+            "the deciding seam must not produce the deprecated agent kind: ${outcome.events}",
+        )
+    }
+
+    /**
      * What the seam decided, and what it observed while deciding it.
      */
     private data class SeamOutcome(
@@ -193,7 +283,10 @@ class HistoricalAgentRequirementTest {
      * is a fixed one — a machine that advertises `linux` and `unix` — so the
      * rows do not depend on the machine the suite runs on.
      */
-    private fun seamOf(requirement: ExecutionTargetRequirement): SeamOutcome {
+    private fun seamOf(
+        requirement: ExecutionTargetRequirement,
+        grantedCapabilities: Set<StepCapability> = emptySet(),
+    ): SeamOutcome {
         val stage = StageNode(
             id = StageId("stage-0"),
             name = "build",
@@ -220,6 +313,7 @@ class HistoricalAgentRequirementTest {
                     env = emptyMap(),
                     properties = mapOf("os.name" to HOST_PLATFORM),
                 ),
+                grantedCapabilities = grantedCapabilities,
             ),
         )
         val verdict = engine.interpret(

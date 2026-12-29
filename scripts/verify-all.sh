@@ -963,6 +963,15 @@ collect_stage1_guards() {
     # A build that succeeds over reports declaring failures is not a green.
     plan_stage1_guards+=("the verdict refuses failed tests|scripts/test_verify_verdict.py|verdict.out|stage 1: the verdict failed-tests law")
 
+    # --- The plan the executor applies is the plan the list prints ----------
+    # The gate resolves what will run before anything runs, and the executor
+    # below applies that one resolution. The law runs the real script over a
+    # synthetic tree whose guards and build tool only record that they ran,
+    # and holds the executed selection and the process count against the
+    # printed plan: every option, every change by diff, and every unknown
+    # the invocation can name.
+    plan_stage1_guards+=("the plan and its executor agree|scripts/test_verify_plan.py|plan.out|stage 1: the plan and executor law")
+
     # --- A failing suite of the worked-out example keeps its reports ---------
     # Each test stage runs under an interpreter that exits on the first error,
     # so the stage captures the build status, copies whatever reports the

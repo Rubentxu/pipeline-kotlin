@@ -3,9 +3,14 @@ package dev.rubentxu.pipeline.v2.application
 import dev.rubentxu.pipeline.v2.credentials.spi.CredentialProvider
 import dev.rubentxu.pipeline.v2.credentials.api.SecretStoreTamperException
 import dev.rubentxu.pipeline.v2.domain.CredentialsId
+import dev.rubentxu.pipeline.v2.domain.Digest
 import dev.rubentxu.pipeline.v2.domain.SecretHandle
 import dev.rubentxu.pipeline.v2.domain.credentials.Credential
 import dev.rubentxu.pipeline.v2.domain.credentials.SecretText
+import dev.rubentxu.pipeline.v2.domain.tool.ToolAcquisition
+import dev.rubentxu.pipeline.v2.domain.tool.ToolMaterialization
+import dev.rubentxu.pipeline.v2.domain.tool.ToolRelease
+import dev.rubentxu.pipeline.v2.domain.tool.ToolRequirement
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -323,6 +328,72 @@ class RunBrokerLeaseIntegrationTest {
         assertEquals(emptySet<String>(), names(root()))
     }
 
+    @Test
+    fun `a connected run is answered by its own providers and the lease closes or gives back what it owns`() {
+        val local = StoreDouble(mapOf("a-key" to OTHER_SECRET))
+        val connected = StoreDouble(mapOf("a-key" to SECRET))
+        val installation = Files.createDirectories(directory.resolve("tools/probe/1"))
+        val bin = Files.createDirectories(installation.resolve("bin"))
+        val materialization = ToolMaterialization(
+            release = ToolRelease("probe", "1", Digest("sha256:probe-1")),
+            root = installation.toString(),
+            binDirectories = listOf(bin.toString()),
+            exports = mapOf("PROBE_HOME" to installation.toString()),
+        )
+        val toolPort = ToolPortDouble(materialization)
+        val factory = RunBrokerFactory(root(), local) { digest ->
+            if (digest == "digest-a") setOf(grant("a-key")) else emptySet()
+        }
+
+        val lease = factory.openForRun(
+            clientDigest = "digest-a",
+            credentialProvider = connected,
+            ownsCredential = true,
+            toolPort = toolPort,
+            serveCredentials = true,
+        ).also { leases += it }
+
+        assertTrue(lease.servesCredentials, "the lease serves the credential broker of the connected run")
+        assertTrue(lease.servesTools, "and the tool broker of the same run")
+        val credentials = SocketCredentialProvider.inDirectory(lease.directory)
+        assertArrayEquals(
+            SECRET,
+            (credentials.resolveToCredential(CredentialsId("a-key")) as SecretText).bytes,
+            "the bytes come from the provider of the run, not from the local store",
+        )
+        assertEquals(listOf("a-key"), connected.asked.toList())
+        assertTrue(local.asked.isEmpty(), "the local provider is never consulted for a connected run")
+
+        val acquisition = SocketToolProvider.inDirectory(lease.directory)
+            .acquire(ToolRequirement("probe", "1", Digest("sha256:probe-1")))
+        val acquired = assertInstanceOf(ToolAcquisition.Acquired::class.java, acquisition)
+        assertEquals(materialization, acquired.handle.materialization)
+        assertEquals(
+            listOf(ToolRequirement("probe", "1", Digest("sha256:probe-1"))),
+            toolPort.asked.toList(),
+            "the local tool client asked the port of the run for exactly what it asked",
+        )
+        acquired.handle.close()
+        assertEquals(1, toolPort.released.size, "closing the handle released the acquisition once")
+
+        lease.close()
+        lease.close()
+
+        assertEquals(1, connected.closed.get(), "the lease closed the credential provider it owned, once")
+        assertEquals(1, toolPort.closed.get(), "and the tool port it owned, once")
+        assertEquals(0, local.closed.get(), "the provider of the service is lent, never the lease's to close")
+
+        val refused = StoreDouble(mapOf("a-key" to SECRET))
+        val refusedPort = ToolPortDouble(materialization)
+        val deep = directory.toAbsolutePath().resolve("n".repeat(110))
+        assertThrows<RunBrokerLeaseException> {
+            RunBrokerFactory(deep, local) { emptySet() }.openForRun("digest-a", refused, true, refusedPort, true)
+        }
+        assertEquals(1, refused.closed.get(), "a lease that cannot open gives its credential provider back")
+        assertEquals(1, refusedPort.closed.get(), "and its tool port")
+        assertFalse(Files.exists(deep, LinkOption.NOFOLLOW_LINKS), "and nothing was created below the deep root")
+    }
+
     private fun brokerThreads(): Set<Thread> =
         Thread.getAllStackTraces().keys
             .filter { it.isAlive && it.name.startsWith("pipelinek-credential-broker") }
@@ -348,6 +419,24 @@ class RunBrokerLeaseIntegrationTest {
             if (needle.indices.all { haystack[start + it] == needle[it] }) return start
         }
         return -1
+    }
+
+    /** A tool port that grants one materialization and records what it was asked, released and closed. */
+    private class ToolPortDouble(private val materialization: ToolMaterialization) : ToolBrokerPort {
+        val asked: MutableList<ToolRequirement> = CopyOnWriteArrayList()
+        val released: MutableList<String> = CopyOnWriteArrayList()
+        val closed = AtomicInteger(0)
+
+        override fun acquire(requirement: ToolRequirement, idempotencyKey: String, acquisitionOrdinal: Long): ToolResolution {
+            asked += requirement
+            return ToolResolution.Granted("rev-1", materialization)
+        }
+
+        override fun release(idempotencyKey: String): Boolean = released.add(idempotencyKey)
+
+        override fun close() {
+            closed.incrementAndGet()
+        }
     }
 
     /** A store that holds bytes by name and records what it was asked and how often it was closed. */

@@ -27,7 +27,7 @@ REAL_COPIES = ("read-junit-reports.py", "list-skipped-rows.py", "classify-diff.p
 UNIT_MODULES = ("alpha", "beta")
 INTEGRATION_MODULES = ("alpha", "gamma")
 MUTANT_MODULES = ("alpha",)
-SCRIPT_RE = re.compile(r"scripts/([A-Za-z0-9_]+\.py)")
+SCRIPT_RE = re.compile(r"scripts/([A-Za-z0-9_-]+\.py)")
 RECORD_RE = re.compile(r'plan_stage1_guards\+=\("[^"]*\|scripts/([A-Za-z0-9_-]+\.py)\|')
 SEAL_GUARD = "check-seal-adoption.py"
 CENSUS_GUARD = "check-budgets.py"
@@ -126,7 +126,7 @@ def records(root: Path) -> list:
 
 
 def guard_names(lines) -> list:
-    return sorted(line.split()[1] for line in lines if line.startswith("guard "))
+    return sorted(line.split()[1].removeprefix("scripts/") for line in lines if line.startswith("guard "))
 
 
 def gradle_lines(lines) -> list:
@@ -332,6 +332,68 @@ class PlanByDiffLaw(SyntheticTree):
         self.assertIn("decision=FULL", result.stdout)
         self.assertEqual([1, 2, 3, 4, 5], plan["stages"])
         self.assertEqual(expected_processes(plan), plan["processes"])
+
+
+class PlanExecutionLaw(SyntheticTree):
+    def test_full_run_executes_the_plan_it_printed(self):
+        _, plan = self.list_plan()
+        result = run_gate(self.root)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        lines = records(self.root)
+        executed = sorted(planned_guards() + ["check-published-reference.py", "test_classify_diff.py"])
+        self.assertEqual(executed, guard_names(lines))
+        self.assertEqual(plan["processes"], len(lines))
+        self.assertEqual(4, len(gradle_lines(lines)))
+        self.assertTrue(
+            {":alpha:test", ":beta:test", ":alpha:integrationTest", ":gamma:integrationTest",
+             ":alpha:pitest", ":pipeline-application:installDist"} <= gradle_tasks(lines))
+        verdict = next(line for line in result.stdout.splitlines() if line.startswith("PASS "))
+        self.assertIn("tests=declared:4 executed:4 failed:0 skipped:0", verdict)
+        self.assertIn("integration=declared:4 executed:4 failed:0 skipped:0", verdict)
+        self.assertIn("mutants=run:1 killed:1 survived:0", verdict)
+
+    def test_module_subset_executes_only_its_tasks(self):
+        _, plan = self.list_plan("--stage", "5", "--module", ":alpha")
+        result = run_gate(self.root, "--stage", "5", "--module", ":alpha")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        lines = records(self.root)
+        self.assertEqual(sorted(planned_guards() + ["check-published-reference.py"]), guard_names(lines))
+        self.assertEqual(plan["processes"], len(lines))
+        self.assertEqual(
+            {":alpha:test", ":alpha:integrationTest", ":alpha:pitest", ":pipeline-application:installDist"},
+            gradle_tasks(lines),
+        )
+        self.assertTrue(any(line.startswith("PASS (subset)") for line in result.stdout.splitlines()))
+
+    def test_an_unselected_lane_never_passes(self):
+        result = run_gate(self.root, "--stage", "4", "--module", ":beta")
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertFalse(any(line.startswith("PASS") for line in result.stdout.splitlines()))
+        self.assertIn("stage=4", result.stdout)
+        lines = records(self.root)
+        self.assertIn(":beta:test", gradle_tasks(lines))
+        self.assertNotIn(":alpha:integrationTest", gradle_tasks(lines))
+        self.assertIn("tests=declared:2 executed:2 failed:0 skipped:0", result.stdout)
+
+    def test_reduced_by_diff_executes_the_reads_it_listed(self):
+        (self.root / "AGENTS.md").write_text("edited\n", encoding="utf-8")
+        runs = classifier_runs(self.root)
+        self.assertTrue(runs)
+        _, plan = self.list_plan("--by-diff", "origin/main")
+        result = run_gate(self.root, "--by-diff", "origin/main")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("REDUCED_PASS (by-diff, NOT the gate)", result.stdout)
+        lines = records(self.root)
+        self.assertEqual(sorted(planned_guards()), guard_names(lines))
+        self.assertEqual(plan["processes"], len(lines))
+        self.assertEqual(1, len(gradle_lines(lines)))
+        for run in runs:
+            self.assertIn(run.split()[0], gradle_lines(lines)[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
 
 
 

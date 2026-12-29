@@ -743,6 +743,54 @@ collect_stage1_guards() {
     # a `kind` that a codec owns, and does it still delegate to that codec? A
     # one-sided question can be satisfied by doing nothing.
     plan_stage1_guards+=("the wire a codec already owns|scripts/check-compiler-wire-authority.py|compiler-wire-authority.out|stage 1: the compiler-wire-authority guard")
+
+    # --- The set of the signing keys -----------------------------------------
+    # The release path signs the release tags with a key this repository
+    # declares, and the declaration names a SET: the key that signs now and
+    # the keys that signed the tags already published. The shape of that set
+    # is a contract, and the guard reads the tree to ask whether the current
+    # key can be attributed at all. A key that claims a domain reserved for
+    # documentation belongs to nobody, so no consumer is able to place it.
+    plan_stage1_guards+=("the trust set of the signing keys|scripts/check-signing-key-trust.py|signing-trust.out|stage 1: the trust set of the signing keys")
+
+    # --- The bytes the build runs on are the ones that were measured ----------
+    # The wrapper distribution is pinned by digest and every resolved
+    # artifact is pinned in the verification metadata, so neither the JVM
+    # that runs the build nor a jar it resolves can change unnoticed. The
+    # guard reads only the tree and refuses all three quiet ways of
+    # switching that off: a missing pin, an empty pin set, or a loosened
+    # verification mode in the Gradle properties.
+    plan_stage1_guards+=("the pinned distribution and verified dependencies|scripts/check-dependency-verification.py|dependency-verification.out|stage 1: the dependency verification guard")
+
+    # --- The published contracts carry their contract -------------------------
+    # The `.api` files are the authority of the public surface, and a type
+    # that a consumer can program against is a type whose contract a consumer
+    # has to be able to read. The guard locates every type the seven
+    # published contracts name in the sources of the module that publishes it
+    # and asks whether a KDoc block states it; the types the compiler writes
+    # (the file facades, the `DefaultImpls` holders, the companion the
+    # serialization plugin adds) are listed and measured by nobody.
+    #
+    # The number is the point: a coverage that nobody re-reads is a
+    # sentiment, and a receipt that only the author can reproduce is a
+    # receipt that cannot be checked. The guard prints it per contract, and
+    # the floor is the whole surface.
+    plan_stage1_guards+=("contract KDoc coverage|scripts/check-kdoc-coverage.py|kdoc.out|stage 1: the contract KDoc coverage guard")
+
+    # --- The KDoc names the exception the code throws --------------------------
+    # A `@throws` is part of the contract of a function: it is what a consumer
+    # reads to know which exception to expect and to catch. A `@throws` that
+    # names an exception the code never produces is a promise the product does
+    # not keep — the catcher waits for a class that never arrives, and the
+    # exception that does arrive goes uncaught.
+    #
+    # The guard reads the tree and resolves the calls BY RECEIVER, so it can
+    # tell a promise the code keeps from one it does not: a receiver it cannot
+    # type resolves to nothing, because `connection.close()` is not the
+    # project's `close()`. A promise it cannot check is COUNTED and not called
+    # broken: a guard that accused the exceptions of the JDK of being false
+    # would be a guard nobody reads.
+    plan_stage1_guards+=("the exceptions the KDoc promises|scripts/check-kdoc-throws.py|throws.out|stage 1: the exception-promise guard")
 }
 
 # --- The plan of this run -----------------------------------------------------
@@ -1011,54 +1059,6 @@ if want_stage 1; then
     if [[ "$skip_budget" == 1 ]]; then
         log "stage 1/5  LOC census SKIPPED by --no-budget"
     fi
-
-    # --- The set of the signing keys -----------------------------------------
-    # The release path signs the release tags with a key this repository
-    # declares, and the declaration names a SET: the key that signs now and
-    # the keys that signed the tags already published. The shape of that set
-    # is a contract, and the guard reads the tree to ask whether the current
-    # key can be attributed at all. A key that claims a domain reserved for
-    # documentation belongs to nobody, so no consumer is able to place it.
-    stage1_guards+=("the trust set of the signing keys|scripts/check-signing-key-trust.py|signing-trust.out|stage 1: the trust set of the signing keys")
-
-    # --- The bytes the build runs on are the ones that were measured ----------
-    # The wrapper distribution is pinned by digest and every resolved
-    # artifact is pinned in the verification metadata, so neither the JVM
-    # that runs the build nor a jar it resolves can change unnoticed. The
-    # guard reads only the tree and refuses all three quiet ways of
-    # switching that off: a missing pin, an empty pin set, or a loosened
-    # verification mode in the Gradle properties.
-    stage1_guards+=("the pinned distribution and verified dependencies|scripts/check-dependency-verification.py|dependency-verification.out|stage 1: the dependency verification guard")
-
-    # --- The published contracts carry their contract -------------------------
-    # The `.api` files are the authority of the public surface, and a type
-    # that a consumer can program against is a type whose contract a consumer
-    # has to be able to read. The guard locates every type the seven
-    # published contracts name in the sources of the module that publishes it
-    # and asks whether a KDoc block states it; the types the compiler writes
-    # (the file facades, the `DefaultImpls` holders, the companion the
-    # serialization plugin adds) are listed and measured by nobody.
-    #
-    # The number is the point: a coverage that nobody re-reads is a
-    # sentiment, and a receipt that only the author can reproduce is a
-    # receipt that cannot be checked. The guard prints it per contract, and
-    # the floor is the whole surface.
-    stage1_guards+=("contract KDoc coverage|scripts/check-kdoc-coverage.py|kdoc.out|stage 1: the contract KDoc coverage guard")
-
-    # --- The KDoc names the exception the code throws --------------------------
-    # A `@throws` is part of the contract of a function: it is what a consumer
-    # reads to know which exception to expect and to catch. A `@throws` that
-    # names an exception the code never produces is a promise the product does
-    # not keep — the catcher waits for a class that never arrives, and the
-    # exception that does arrive goes uncaught.
-    #
-    # The guard reads the tree and resolves the calls BY RECEIVER, so it can
-    # tell a promise the code keeps from one it does not: a receiver it cannot
-    # type resolves to nothing, because `connection.close()` is not the
-    # project's `close()`. A promise it cannot check is COUNTED and not called
-    # broken: a guard that accused the exceptions of the JDK of being false
-    # would be a guard nobody reads.
-    stage1_guards+=("the exceptions the KDoc promises|scripts/check-kdoc-throws.py|throws.out|stage 1: the exception-promise guard")
 
     # --- Only the entry point may end the process ------------------------------
     # A helper that ends the process takes a decision that belongs to somebody

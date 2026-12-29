@@ -539,6 +539,16 @@ private const val STATE_SLICE_MILLIS: Long = 25L
 private const val MAX_STATE_SLICES: Int = 400
 
 /**
+ * How many cleanup diagnoses the supervisor retains for a reader to ask after.
+ *
+ * The retention is a ring: a diagnosis that arrives at a full log takes the
+ * place of the oldest retained one, and how many diagnoses were thus
+ * discarded is counted beside them, so an unbounded service life cannot turn
+ * the diagnosis of its closings into an unbounded memory.
+ */
+private const val MAX_CLEANUP_FAILURE_DIAGNOSES: Int = 64
+
+/**
  * Waits in slices on [monitor] for [reached], judging it under the monitor, up to
  * the slice bound. False when the bound runs out first, so a wait on a state that
  * never arrives fails instead of hanging.
@@ -583,8 +593,10 @@ internal class ServiceRunSupervisor(
      *
      * One diagnosis per absorbed failure: the closing step that failed and
      * the KIND of failure, never its message. Every diagnosis is also kept
-     * in [cleanupFailures] whether or not a sink was given, so the fact is
-     * readable after the closing that absorbed it. A sink that itself fails
+     * in the bounded retention of [cleanupDiagnosis] whether or not a sink
+     * was given, so the fact is readable after the closing that absorbed
+     * it — the oldest retained diagnoses make room for newer ones, and how
+     * many were discarded is counted beside them. A sink that itself fails
      * is absorbed the same way: it must not skip the steps behind it.
      */
     private val onCleanupFailure: (CleanupFailure) -> Unit = {},
@@ -633,29 +645,36 @@ internal class ServiceRunSupervisor(
      * trying to close and closing well were indistinguishable. This log is
      * the trace — kept whether or not a sink was given, so a reader can ask
      * afterwards what the closing absorbed. It holds no messages: only the
-     * step that failed and the kind of failure.
+     * step that failed and the kind of failure. The retention is bounded:
+     * at most [MAX_CLEANUP_FAILURE_DIAGNOSES] diagnoses are retained, the
+     * newest ones; every diagnosis that made room for a newer one is
+     * counted by [CleanupDiagnosis.discarded] instead of being kept.
      */
-    private val cleanupFailureLog = Collections.synchronizedList(mutableListOf<CleanupFailure>())
+    private val cleanupFailureLog = CleanupFailureLog(MAX_CLEANUP_FAILURE_DIAGNOSES, onCleanupFailure)
 
-    /** A snapshot of the cleanup failures absorbed so far, in absorption order. */
-    internal fun cleanupFailures(): List<CleanupFailure> =
-        synchronized(cleanupFailureLog) { cleanupFailureLog.toList() }
+    /** A snapshot of the cleanup failures retained so far, in absorption order. */
+    internal fun cleanupFailures(): List<CleanupFailure> = cleanupFailureLog.snapshot().retained
+
+    /**
+     * The cleanup diagnosis of this service: the failures retained for a
+     * reader to ask after, and how many newer failures made them room.
+     *
+     * One snapshot under one lock, so the retained list and the discard
+     * count a reader sees together are the two halves of one fact: nothing
+     * recorded is in neither, and nothing is counted twice.
+     */
+    internal fun cleanupDiagnosis(): CleanupDiagnosis = cleanupFailureLog.snapshot()
 
     /**
      * Keeps [failure] and tells it to the sink.
      *
      * The keeping comes first, so the diagnosis survives a sink that
-     * cannot take it; the sink's own failure is absorbed here for the same
-     * reason the failure it reports was: neither may skip the closing
-     * steps behind this one.
+     * cannot take it; the sink's own failure is absorbed by the log for
+     * the same reason the failure it reports was: neither may skip the
+     * closing steps behind this one.
      */
     private fun recordCleanupFailure(failure: CleanupFailure) {
-        cleanupFailureLog += failure
-        try {
-            onCleanupFailure(failure)
-        } catch (_: Exception) {
-            // The diagnosis is already kept; the closing goes on.
-        }
+        cleanupFailureLog.record(failure)
     }
 
     /**

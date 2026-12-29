@@ -590,9 +590,12 @@ class DurableRunCoordinator(
                 // the run's own bookend, so the finalizers are part of the run and not
                 // work that happened after it ended.
                 closePipeline(pipeline, runId, ambient)
-            } catch (e: Exception) {
+            } catch (e: EngineInvariantViolation) {
                 // Invariants are engine failures, never ordinary infrastructure outcomes.
-                if (e is IllegalStateException || e is EngineInvariantViolation) throw e
+                throw e
+            } catch (e: IllegalStateException) {
+                throw e
+            } catch (e: Exception) {
                 runLifecycle.fold(RunOutcome.Failure(
                     PipelineFailure(
                         FailureKind.INFRASTRUCTURE,

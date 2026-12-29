@@ -9,8 +9,6 @@
     <ID>ImplicitDefaultLocale:PublishHtmlSanitiser.kt:PublishHtmlSanitiser$"%04x".format(ch.code)</ID>
     <ID>InjectDispatcher:FileLockCoordinator.kt:FileLockCoordinator$IO</ID>
     <ID>InjectDispatcher:ParallelStageEngine.kt:ParallelStageEngine$Default</ID>
-    <ID>InstanceOfCheckForException:DurableRunCoordinator.kt:DurableRunCoordinator$e is EngineInvariantViolation</ID>
-    <ID>InstanceOfCheckForException:DurableRunCoordinator.kt:DurableRunCoordinator$e is IllegalStateException</ID>
     <ID>LongMethod:PublishHtmlOperationsAdapter.kt:PublishHtmlOperationsAdapter$override fun publish: PublishHtmlResult</ID>
     <ID>LongMethod:StepDispatchEngine.kt:StepDispatchEngine$private suspend fun dispatchStep: DispatchedStep</ID>
     <ID>LongMethod:WaitUntilEngine.kt:WaitUntilEngine$suspend fun execute: StepOutcome</ID>

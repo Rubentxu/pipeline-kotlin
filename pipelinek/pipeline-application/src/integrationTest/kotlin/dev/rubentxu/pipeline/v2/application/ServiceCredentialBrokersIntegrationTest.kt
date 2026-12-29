@@ -31,6 +31,7 @@ import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.TimeUnit
@@ -231,6 +232,88 @@ class ServiceCredentialBrokersIntegrationTest {
     }
 
     @Test
+    fun `a leftover that survives two sweeps is told by count at every start and goes unsaid once swept`() {
+        val stale = stuckLeftover()
+        try {
+            repeat(2) { start ->
+                val provider = ProviderDouble()
+                val service = assertInstanceOf(
+                    ServeComposition.Composed::class.java,
+                    compose(authorizations(GRANTS), opening = { ServiceCredentialAccess.Opened(provider) }),
+                )
+                try {
+                    assertTrue(Files.exists(stale), "start ${start + 1}: what could not be swept stays")
+                    assertPendingLine(errors.toString(), start + 1)
+                } finally {
+                    service.close()
+                }
+                errors.reset()
+            }
+        } finally {
+            Files.setPosixFilePermissions(stale, PosixFilePermissions.fromString("rwx------"))
+        }
+
+        val provider = ProviderDouble()
+        val service = assertInstanceOf(
+            ServeComposition.Composed::class.java,
+            compose(authorizations(GRANTS), opening = { ServiceCredentialAccess.Opened(provider) }),
+        )
+        try {
+            assertFalse(Files.exists(stale), "the third start sweeps what the first two could not")
+            assertFalse(
+                errors.toString().contains("broker leftovers pending"),
+                "a start that swept everything says nothing is pending: $errors",
+            )
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun `a service with tool sessions and no factory tells the same pending line about its leftovers`() {
+        val stale = stuckLeftover()
+        try {
+            val service = assertInstanceOf(
+                ServeComposition.Composed::class.java,
+                compose(
+                    authorizations(emptySet()),
+                    opening = { ServiceCredentialAccess.Refused("the store would have been opened") },
+                    toolSessions = true,
+                ),
+            )
+            try {
+                assertTrue(Files.exists(stale), "without a factory the tool sessions still sweep their root")
+                assertPendingLine(errors.toString(), 1)
+            } finally {
+                service.close()
+            }
+        } finally {
+            Files.setPosixFilePermissions(stale, PosixFilePermissions.fromString("rwx------"))
+        }
+    }
+
+    /** A leftover below the brokers root that a sweep cannot remove while its mode holds. */
+    private fun stuckLeftover(): Path {
+        val stale = Files.createDirectories(brokers.resolve("left-by-a-crash"))
+        Files.writeString(stale.resolve(RunBrokerLease.TOKEN_FILE_NAME), "a-token-that-must-not-travel")
+        Files.setPosixFilePermissions(stale, PosixFilePermissions.fromString("r-x------"))
+        return stale
+    }
+
+    /** The one line a start that could not sweep writes, and what must never ride in it. */
+    private fun assertPendingLine(errors: String, start: Int) {
+        assertTrue(
+            errors.contains("broker leftovers pending: 1 (swept again at the next start)"),
+            "start $start: what stayed is told at the start: $errors",
+        )
+        assertFalse(
+            errors.contains("left-by-a-crash") || errors.contains("a-token-that-must-not-travel") ||
+                errors.contains(brokers.toString()),
+            "start $start: no entry name, held token or path travels in the line: $errors",
+        )
+    }
+
+    @Test
     fun `a service that grants no credential never opens the store and creates no brokers directory`() {
         val opened = AtomicInteger(0)
 
@@ -306,6 +389,7 @@ class ServiceCredentialBrokersIntegrationTest {
     private fun compose(
         authorizations: ServiceAuthorizations,
         opening: (Map<String, String>) -> ServiceCredentialAccess,
+        toolSessions: Boolean = false,
     ): ServeComposition {
         val registry = when (val read = ServiceStartRegistry.read(root.resolve(ServiceStartRegistry.FILE_NAME))) {
             is ServiceStartRegistryReading.Read -> read.registry
@@ -336,6 +420,7 @@ class ServiceCredentialBrokersIntegrationTest {
             openings = ServeOpenings(
                 environment = emptyMap(),
                 brokerOpening = opening,
+                toolSessions = toolSessions,
             ),
         )
     }

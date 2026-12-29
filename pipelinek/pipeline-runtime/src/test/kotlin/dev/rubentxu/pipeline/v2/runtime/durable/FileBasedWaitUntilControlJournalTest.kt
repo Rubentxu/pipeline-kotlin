@@ -270,6 +270,55 @@ class FileBasedWaitUntilControlJournalTest {
     }
 
     @Test
+    fun malformedAttemptOrdinalIsRejectedWithoutEchoingTheValue() {
+        val head = "{\"schemaVersion\":1,\"controlOpId\":\"$OP\",\"fingerprint\":\"${fpA.hex}\",\"attempts\":["
+        val tail = "]}"
+        assertRejectedWithoutEcho(
+            head + "{\"attempt\":\"SENTINEL-ORDINAL\",\"status\":\"RUNNING\"," +
+                "\"currentBackoffMs\":10,\"fingerprint\":\"${fpA.hex}\"}".plus(tail),
+            "attempt malformed",
+            "SENTINEL-ORDINAL",
+        )
+        assertRejectedWithoutEcho(
+            head + "{\"attempt\":\"1\",\"status\":\"RUNNING\"," +
+                "\"currentBackoffMs\":10,\"fingerprint\":\"${fpA.hex}\"}".plus(tail),
+            "attempt malformed",
+            "SENTINEL-ORDINAL",
+        )
+    }
+
+    @Test
+    fun attemptsWithWrongTypeIsRejectedSpecificallyWithoutEchoingContent() {
+        assertRejectedWithoutEcho(
+            "{\"schemaVersion\":1,\"controlOpId\":\"$OP\",\"fingerprint\":\"${fpA.hex}\"," +
+                "\"attempts\":{\"v\":\"SENTINEL-ATTEMPTS\"}}",
+            "not a JSON array",
+            "SENTINEL-ATTEMPTS",
+        )
+    }
+
+    @Test
+    fun invalidBackoffIsRejectedSpecificallyWithoutEchoingTheValue() {
+        val head = "{\"schemaVersion\":1,\"controlOpId\":\"$OP\",\"fingerprint\":\"${fpA.hex}\",\"attempts\":[{"
+        val tail = "\"status\":\"RUNNING\",\"fingerprint\":\"${fpA.hex}\"}]}"
+        assertRejectedWithoutEcho(
+            head + "\"attempt\":1,\"currentBackoffMs\":-5," + tail,
+            "currentBackoffMs must be >= 0",
+            "SENTINEL-BACKOFF",
+        )
+        assertRejectedWithoutEcho(
+            head + "\"attempt\":1,\"currentBackoffMs\":\"SENTINEL-BACKOFF\"," + tail,
+            "currentBackoffMs malformed",
+            "SENTINEL-BACKOFF",
+        )
+        assertRejectedWithoutEcho(
+            head + "\"attempt\":1," + tail,
+            "currentBackoffMs missing",
+            "SENTINEL-BACKOFF",
+        )
+    }
+
+    @Test
     fun updateStatusWithForeignFingerprintIsRejectedWithoutWriting() {
         val journal = journal()
         journal.beginAttempt(OP, 1, 10, fpA, OperationStatus.RUNNING)

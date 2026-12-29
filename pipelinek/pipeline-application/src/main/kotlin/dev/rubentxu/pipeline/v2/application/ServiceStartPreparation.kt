@@ -48,15 +48,17 @@ import java.util.concurrent.TimeUnit
  * ## The slot, and what a failure between admission and launch leaves behind
  *
  * The budget of supervised runs belongs to the supervisor, and the slot is
- * taken by the caller between [prepare] and [prepareLaunch]. A failure in
- * [prepareLaunch] —a snapshot that cannot be written, a broker that cannot
- * be opened— gives the slot back through [releaseSlot] and releases the key
- * of the claim in the registry, each exactly once, so a run that never
- * started leaves no reservation behind: the client can repeat the request
- * with the same key once the cause is fixed. On success the slot stays
- * taken and belongs to the supervision, which gives it back when the child
- * is over. A failure in [prepare] never took a slot, and releases only the
- * key, when a claim was made.
+ * taken by the caller between [prepare] and [prepareLaunch]. The caller
+ * hands [prepareLaunch] the [LaunchOwnership] of the start, and a failure
+ * there —a snapshot that cannot be written, a broker that cannot be opened,
+ * or any failure after the broker opened— closes that ownership: the broker
+ * is closed when it was opened, the slot goes back and the key of the claim
+ * is released, each exactly once, so a run that never started leaves no
+ * reservation behind: the client can repeat the request with the same key
+ * once the cause is fixed. On success the slot stays taken and belongs to
+ * the supervision, which gives it back when the child is over. A failure in
+ * [prepare] never took a slot, and releases only the key, when a claim was
+ * made.
  *
  * ## The order of the checks is the contract
  *
@@ -78,9 +80,6 @@ import java.util.concurrent.TimeUnit
  * @property limits the budgets of the start, among them how long a caller
  *   that waits for the same key waits for the owner.
  * @property supervisionRoot below which the directory of a supervision is made.
- * @property releaseSlot gives back the slot of the budget a failed launch
- *   preparation took. Called exactly once per failure after the slot was
- *   taken, and never on success.
  * @property trainingArchiveFor the file the child that trains the shared
  *   class archive writes, or null when this child does not train it. The
  *   decision and the archive stay with the supervisor, which also publishes
@@ -94,7 +93,6 @@ internal class ServiceStartPreparation(
     private val runPolicy: ServiceRunPolicy,
     private val limits: ServiceStartLimits,
     private val supervisionRoot: Path,
-    private val releaseSlot: () -> Unit,
     private val trainingArchiveFor: (String) -> Path?,
 ) {
 
@@ -368,16 +366,36 @@ internal class ServiceStartPreparation(
      * snapshots the child reads, the broker of the run, the argv and the
      * request to the port.
      *
-     * The caller took a slot of the budget before this call. A failure here
-     * gives that slot back and releases the key of the claim, each exactly
-     * once, inside the step that failed, so the client is free to repeat the
-     * request with the same key. On success the slot stays taken: the
-     * supervision gives it back when the child is over.
+     * The caller took a slot of the budget before this call and hands this
+     * launch its [LaunchOwnership]. A failure here gives that slot back,
+     * closes the broker when it was opened and releases the key of the
+     * claim, each exactly once through the ownership, so the client is free
+     * to repeat the request with the same key. On success the slot stays
+     * taken: the supervision gives it back when the child is over.
      *
      * Nothing is launched here and nothing is watched: no child exists yet
      * when this returns.
      */
-    internal fun prepareLaunch(prepared: PreparedStart): LaunchOutcome {
+    internal fun prepareLaunch(prepared: PreparedStart, ownership: LaunchOwnership): LaunchOutcome =
+        try {
+            prepareLaunchOrRefuse(prepared, ownership)
+        } catch (failure: Exception) {
+            // A failure no step named still owes the caller a refusal, and
+            // still owes the ownership its closing: the broker may already
+            // be open, and a launch that raised instead of refusing would
+            // leave the slot, the broker and the key reserved by a run that
+            // never started. The first cause travels in the refusal, and
+            // the ownership settles each reservation exactly once.
+            val refusal = ServiceRefusal.RunStartRefused(
+                "the-child-could-not-be-launched",
+                failure.message ?: "the run's process could not be started",
+            )
+            ownership.failBeforeTransfer(refusal)
+            LaunchOutcome.Refused(ServiceStartOutcome.Refused(refusal))
+        }
+
+    /** The launch preparation proper, under the ownership [prepareLaunch] settles on failure. */
+    private fun prepareLaunchOrRefuse(prepared: PreparedStart, ownership: LaunchOwnership): LaunchOutcome {
         // The supervision's own identity is the CORRELATION the request
         // carries: the child publishes it in the run's own history, and a
         // directory named after it can be found again after the service
@@ -401,7 +419,7 @@ internal class ServiceStartPreparation(
         val snapshots = when (
             val outcome = snapshotsOf(
                 supervisionDir,
-                prepared.key,
+                ownership,
                 prepared.effective,
                 prepared.delivered,
                 prepared.sensitiveParameters,
@@ -418,8 +436,8 @@ internal class ServiceStartPreparation(
         // opened stops the run: a run that was promised credentials it will
         // never be given would only fail later, inside a step, with less to
         // say about why.
-        val lease = when (val opening = openBroker(prepared.key, prepared.binding, prepared.correlationId)) {
-            is BrokerOpening.Opened -> opening.lease
+        val lease = when (val opening = openBroker(ownership, prepared.binding, prepared.correlationId)) {
+            is BrokerOpening.Opened -> opening.lease.also { ownership.attachLease(it) }
             is BrokerOpening.Refused -> return LaunchOutcome.Refused(
                 ServiceStartOutcome.Refused(opening.refusal),
             )
@@ -635,16 +653,15 @@ internal class ServiceStartPreparation(
      * run goes back and the key of the claim is released, so the client may ask again once the
      * operator has fixed the cause. The words of the refusal are the fixed ones of the failure.
      */
-    private fun openBroker(key: String?, binding: BrokerBinding, correlationId: String): BrokerOpening =
+    private fun openBroker(ownership: LaunchOwnership, binding: BrokerBinding, correlationId: String): BrokerOpening =
         try {
             BrokerOpening.Opened(openLease(binding, correlationId))
         } catch (failure: RunBrokerLeaseException) {
-            releaseSlot()
             val refusal = ServiceRefusal.RunStartRefused(
                 "the-credential-broker-could-not-start",
                 failure.message ?: "the credential broker of the run could not be started",
             )
-            if (key != null) registry.fail(key, refusal)
+            ownership.failBeforeTransfer(refusal)
             BrokerOpening.Refused(refusal)
         }
 
@@ -801,21 +818,21 @@ internal class ServiceStartPreparation(
      */
     private fun snapshotsOf(
         supervisionDir: Path,
-        key: String?,
+        ownership: LaunchOwnership,
         effective: EffectiveConfiguration,
         delivered: Map<String, String>,
         sensitiveParameters: List<String>,
     ): SnapshotsOutcome {
-        val given = if (effective.configuration.isEmpty) null else writeSnapshot(supervisionDir, key, effective)
+        val given = if (effective.configuration.isEmpty) null else writeSnapshot(supervisionDir, ownership, effective)
         if (given is ConfigurationSnapshotOutcome.Refused) return SnapshotsOutcome.Refused(given.refusal)
         val parametersSnapshot = when (
-            val outcome = writeInputsSnapshot(supervisionDir, key, delivered, sensitiveParameters)
+            val outcome = writeInputsSnapshot(supervisionDir, ownership, delivered, sensitiveParameters)
         ) {
             is SnapshotOutcome.None -> null
             is SnapshotOutcome.Written -> outcome.path
             is SnapshotOutcome.Refused -> return SnapshotsOutcome.Refused(outcome.refusal)
         }
-        val configurationSnapshot = when (val outcome = given ?: writeSnapshot(supervisionDir, key, effective)) {
+        val configurationSnapshot = when (val outcome = given ?: writeSnapshot(supervisionDir, ownership, effective)) {
             is ConfigurationSnapshotOutcome.Written -> outcome.path
             is ConfigurationSnapshotOutcome.Refused -> return SnapshotsOutcome.Refused(outcome.refusal)
         }
@@ -851,7 +868,7 @@ internal class ServiceStartPreparation(
      */
     private fun writeSnapshot(
         supervisionDir: Path,
-        key: String?,
+        ownership: LaunchOwnership,
         effective: EffectiveConfiguration,
     ): ConfigurationSnapshotOutcome {
         val path = supervisionDir.resolve(ServiceRunSupervisor.RUN_CONFIG_NAME)
@@ -859,17 +876,17 @@ internal class ServiceStartPreparation(
             writeRunConfiguration(path, effective)
             ConfigurationSnapshotOutcome.Written(path)
         } catch (failure: Exception) {
-            // The slot the budget gave to this run is given back: the run is
-            // NOT going to happen, and a budget that keeps the slot of a run
+            // The ownership of the launch is closed: the slot the budget gave
+            // to this run goes back and the key is released, because the run
+            // is NOT going to happen. A budget that keeps the slot of a run
             // that never started is a budget that leaks.
-            releaseSlot()
             val refusal = ServiceRefusal.RunConfigurationRefused(
                 "the-configuration-cannot-be-written",
                 "the snapshot of the configuration could not be written, and a run whose " +
                     "configuration does not exist is a run that cannot be promised: " +
                     (failure.message ?: failure.javaClass.simpleName),
             )
-            if (key != null) registry.fail(key, refusal)
+            ownership.failBeforeTransfer(refusal)
             ConfigurationSnapshotOutcome.Refused(refusal)
         }
     }
@@ -914,7 +931,7 @@ internal class ServiceStartPreparation(
      */
     private fun writeInputsSnapshot(
         supervisionDir: Path,
-        key: String?,
+        ownership: LaunchOwnership,
         delivered: Map<String, String>,
         sensitiveParameters: List<String>,
     ): SnapshotOutcome {
@@ -926,14 +943,13 @@ internal class ServiceStartPreparation(
             writeRunInputsSnapshot(path, persisted)
             SnapshotOutcome.Written(path)
         } catch (failure: Exception) {
-            releaseSlot()
             val refusal = ServiceRefusal.ParametersRefused(
                 "the-parameters-cannot-be-written",
                 "the snapshot of the parameters could not be written, and a run that does not " +
                     "receive the parameters it was asked for is not a run that can be " +
                     "promised: " + (failure.message ?: failure.javaClass.simpleName),
             )
-            if (key != null) registry.fail(key, refusal)
+            ownership.failBeforeTransfer(refusal)
             SnapshotOutcome.Refused(refusal)
         }
     }

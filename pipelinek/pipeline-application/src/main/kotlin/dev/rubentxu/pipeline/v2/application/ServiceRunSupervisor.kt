@@ -28,6 +28,7 @@ import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -680,7 +681,6 @@ internal class ServiceRunSupervisor(
         runPolicy = runPolicy,
         limits = limits,
         supervisionRoot = supervisionRoot,
-        releaseSlot = { liveRuns.decrementAndGet() },
         trainingArchiveFor = { supervisionId -> trainingArchiveFor(supervisionId) },
     )
 
@@ -731,9 +731,20 @@ internal class ServiceRunSupervisor(
             if (prepared.key != null) registry.fail(prepared.key, ServiceRefusal.TooManySupervisedRuns)
             return ServiceStartOutcome.Refused(ServiceRefusal.TooManySupervisedRuns)
         }
-        return when (val outcome = preparation.prepareLaunch(prepared)) {
+        // From here the launch has an owner: the slot taken above, the broker
+        // preparation may open and the claim the key carries are settled
+        // through this ownership alone, exactly once each, by whichever path
+        // closes the launch first.
+        val ownership = LaunchOwnership(
+            key = prepared.key,
+            failClaimOf = { claimKey, refusal -> registry.fail(claimKey, refusal) },
+            completeClaimOf = { claimKey, record -> registry.complete(claimKey, record) },
+            releaseSlotOf = { liveRuns.decrementAndGet() },
+            closeLeaseOf = { lease -> preparation.closeLease(lease) },
+        )
+        return when (val outcome = preparation.prepareLaunch(prepared, ownership)) {
             is ServiceStartPreparation.LaunchOutcome.Refused -> outcome.outcome
-            is ServiceStartPreparation.LaunchOutcome.Prepared -> launchChild(outcome.launch)
+            is ServiceStartPreparation.LaunchOutcome.Prepared -> launchChild(outcome.launch, ownership)
         }
     }
 
@@ -748,42 +759,52 @@ internal class ServiceRunSupervisor(
      * and that directory, snapshots, broker and argv are made: from here on,
      * the only question is what the child said.
      */
-    private fun launchChild(launch: ServiceStartPreparation.PreparedLaunch): ServiceStartOutcome {
+    private fun launchChild(
+        launch: ServiceStartPreparation.PreparedLaunch,
+        ownership: LaunchOwnership,
+    ): ServiceStartOutcome {
         val prepared = launch.prepared
-        val key = prepared.key
         val digest = prepared.digest
         val correlationId = prepared.correlationId
         val configuration = prepared.configuration
         val delivered = prepared.delivered
-        val lease = launch.lease
         val training = launch.training
         val watcher = launch.watcher
         val supervisionId = launch.supervisionId
         val job = Job()
         val supervision = Supervision(job)
         val thread = Thread(
-            { superviseChild(job, watcher, supervision, launch.taskRequest, lease, training) },
+            { superviseChild(job, watcher, supervision, launch.taskRequest, training, ownership) },
             "pipelinek-supervisor-$supervisionId",
         )
         supervision.thread = thread
         thread.isDaemon = true
-        liveJobs.add(job)
-        liveThreads.add(thread)
         try {
+            liveJobs.add(job)
+            liveThreads.add(thread)
             thread.start()
         } catch (failure: Exception) {
-            // The thread never ran, so nobody else will close the broker.
-            preparation.closeLease(lease)
-            liveRuns.decrementAndGet()
-            liveJobs.remove(job)
-            liveThreads.remove(thread)
+            // The thread never ran, so nobody else will close the broker:
+            // the ownership gives the broker, the slot and the key back,
+            // each exactly once, and the registration is undone here.
+            try {
+                liveJobs.remove(job)
+                liveThreads.remove(thread)
+            } catch (_: Exception) {
+                // Nothing to undo is not a reason to skip the ownership.
+            }
             val refusal = ServiceRefusal.RunStartRefused(
                 "the-child-could-not-be-launched",
                 failure.message ?: "the run's process could not be started",
             )
-            if (key != null) registry.fail(key, refusal)
+            ownership.failBeforeTransfer(refusal)
             return ServiceStartOutcome.Refused(refusal)
         }
+        // The thread is running, and its finally is the one that gives the
+        // broker and the slot back when the child is over. From here the
+        // ownership only settles the claim: completed by the receipt, or
+        // failed by the paths below.
+        ownership.transferToChild()
 
         val waited = try {
             watcher.await(limits.startDeadlineMillis)
@@ -799,7 +820,21 @@ internal class ServiceRunSupervisor(
                 "the-start-was-interrupted",
                 "the service stopped while the run was starting",
             )
-            if (key != null) registry.fail(key, refusal)
+            ownership.failClaim(refusal)
+            return ServiceStartOutcome.Refused(refusal)
+        } catch (failure: Exception) {
+            // The wait itself failed without answering. The child thread
+            // owns the launch from the transfer on, so the slot and the
+            // broker are still that thread's to give back: what this path
+            // owes is stopping the child through the port, failing the
+            // claim with the first cause, and a refusal that names it —
+            // never an exception that leaves the claim taken forever.
+            job.cancel()
+            val refusal = ServiceRefusal.RunStartRefused(
+                "the-child-could-not-be-launched",
+                failure.message ?: "the run's process could not be started",
+            )
+            ownership.failClaim(refusal)
             return ServiceStartOutcome.Refused(refusal)
         }
 
@@ -816,7 +851,7 @@ internal class ServiceRunSupervisor(
                         "the-run-refused",
                         "the run refused to start; the operator's log says why",
                     )
-                    if (key != null) registry.fail(key, refusal)
+                    ownership.failClaim(refusal)
                     return ServiceStartOutcome.Refused(refusal)
                 }
                 val launched = receipt as ServiceLaunchReceipt.Launched
@@ -827,7 +862,7 @@ internal class ServiceRunSupervisor(
                         "the receipt of the launch belongs to another request; " +
                             "the operator's log says why",
                     )
-                    if (key != null) registry.fail(key, refusal)
+                    ownership.failClaim(refusal)
                     return ServiceStartOutcome.Refused(refusal)
                 }
                 val record = ServiceStartRecord(
@@ -841,9 +876,26 @@ internal class ServiceRunSupervisor(
                 // this is the only moment the service learns the id it has
                 // to answer that ask with: the receipt carries the id the
                 // CHILD minted.
-                supervision.launched(supervised, launched.runId)
-                if (key != null) registry.complete(key, record)
-                preparation.acceptedOf(record, configuration, delivered, prepared.paths.stashNames, prepared.binding.toolProvider)
+                try {
+                    supervision.launched(supervised, launched.runId)
+                    ownership.completeClaim(record)
+                    preparation.acceptedOf(record, configuration, delivered, prepared.paths.stashNames, prepared.binding.toolProvider)
+                } catch (failure: Exception) {
+                    // The child HAS launched: an exception here is not a
+                    // launch that never happened, and answering as if it
+                    // were would leave a run nobody told the client about.
+                    // The run is stopped through the port, exactly as the
+                    // refusals above stop theirs, the claim is failed with
+                    // the first cause, and the refusal says the launch
+                    // could not be recorded.
+                    job.cancel()
+                    val refusal = ServiceRefusal.RunStartRefused(
+                        "the-launch-could-not-be-recorded",
+                        failure.message ?: "the run was launched but its start could not be recorded",
+                    )
+                    ownership.failClaim(refusal)
+                    return ServiceStartOutcome.Refused(refusal)
+                }
             }
 
             LaunchWatcher.Wait.Finished -> {
@@ -851,7 +903,7 @@ internal class ServiceRunSupervisor(
                     "the-child-died",
                     "the run ended before it owned itself; the operator's log says why",
                 )
-                if (key != null) registry.fail(key, refusal)
+                ownership.failClaim(refusal)
                 ServiceStartOutcome.Refused(refusal)
             }
 
@@ -864,7 +916,7 @@ internal class ServiceRunSupervisor(
                     "no-ownership-in-time",
                     "the run did not own itself in time; the operator's log says why",
                 )
-                if (key != null) registry.fail(key, refusal)
+                ownership.failClaim(refusal)
                 ServiceStartOutcome.Refused(refusal)
             }
         }
@@ -897,8 +949,8 @@ internal class ServiceRunSupervisor(
         watcher: LaunchWatcher,
         supervision: Supervision,
         taskRequest: TaskExecutionRequest,
-        lease: RunBrokerLease?,
-        training: Path? = null,
+        training: Path?,
+        ownership: LaunchOwnership,
     ) {
         var end: SupervisedRunEnd? = null
         try {
@@ -918,22 +970,44 @@ internal class ServiceRunSupervisor(
             // and its own words are what name the resource that gave way.
             end = SupervisedRunEnd.Failed(causeOf(failure))
         } finally {
+            // Every step is guarded on its own, so a failure in one cannot
+            // skip the facts behind it: the cause of the end is already
+            // settled in `end`, and the steps below are the facts the rest
+            // of the service reads. Their ORDER is the contract above.
+            //
             // The archive the child was writing is published BEFORE anything
             // else, because the child is already gone: the JVM wrote the
             // archive when it exited, and the file it wrote is whole.
-            publishArchive(training)
-            preparation.closeLease(lease)
-            closeRunWithoutTerminal(supervision, end)
-            supervision.over(supervised)
-            liveJobs.remove(job)
-            liveThreads.remove(Thread.currentThread())
-            // The slot the budget gave to this run is given back HERE and
-            // nowhere else: one run, one slot, one decrement. A counter that
-            // is incremented twice and decremented once is a budget that
-            // leaks, and a budget that leaks refuses every run after the
-            // fourth.
-            liveRuns.decrementAndGet()
-            watcher.signalFinished()
+            runCleanup { publishArchive(training) }
+            ownership.closeLeaseOnce()
+            runCleanup { closeRunWithoutTerminal(supervision, end) }
+            runCleanup { supervision.over(supervised) }
+            runCleanup { liveJobs.remove(job) }
+            runCleanup { liveThreads.remove(Thread.currentThread()) }
+            // The slot the budget gave to this run is given back through the
+            // ownership, here and nowhere else once the child owns the
+            // launch: one run, one slot, one decrement. A counter that is
+            // incremented twice and decremented once is a budget that leaks,
+            // and a budget that leaks refuses every run after the fourth.
+            ownership.releaseSlotOnce()
+            runCleanup { watcher.signalFinished() }
+        }
+    }
+
+    /**
+     * Runs one step of the child's closing, and nothing when it fails.
+     *
+     * The step's own failure is not the run's failure —the end already
+     * carries what failed in the child— and letting it escape would skip
+     * every fact behind it in the closing order. What the step guards is
+     * the ORDER, not the step: each helper keeps its own silence where it
+     * already had one.
+     */
+    private fun runCleanup(step: () -> Unit) {
+        try {
+            step()
+        } catch (_: Exception) {
+            // The facts behind this one still have to be settled.
         }
     }
 
@@ -1386,6 +1460,200 @@ internal class ServiceRunSupervisor(
  * back into the index. The flag makes the removal and the registration
  * agree, whichever comes first.
  */
+/**
+ * The ownership of ONE start: the slot it took, the broker it opened and the
+ * claim it made, from the moment the slot is taken until the child is over.
+ *
+ * ## The states, and who may move between them
+ *
+ * A launch is PREPARED while the caller still owns it: preparation may fail,
+ * and [failBeforeTransfer] gives everything back. Once the child thread is
+ * started the launch is OWNED BY THE CHILD, and only the thread that watches
+ * the child gives the slot and the broker back, when the child is over. A
+ * launch that is already closed answers every later transition with false:
+ * the second caller is not a second release, it is a no-op that says so.
+ *
+ * ## Exactly once, and the first cause preserved
+ *
+ * The slot, the broker and the claim are settled through compare-and-set
+ * guards, so racing callers —preparation failing while the child thread
+ * ends, a refusal recorded while the timeout fires— settle each of them one
+ * time and one time only. A cleanup step that itself fails does not replace
+ * the refusal the caller already holds, and does not skip the steps behind
+ * it: the first cause is the one in the refusal, and the rest of the cleanup
+ * still runs.
+ *
+ * ## The claim is settled apart from the slot and the broker
+ *
+ * A run that was launched and then refused, or that did not own itself in
+ * time, fails its claim while its slot and its broker still belong to the
+ * child thread: the child is stopped through the port, and the thread that
+ * watches it is the one that gives the slot and the broker back. Failing the
+ * claim here must not give them back early, and giving them back at the end
+ * must not fail a claim that was already completed.
+ *
+ * @property key the key of the claim, or null when the client chose none.
+ * @property failClaimOf releases the claim with its refusal.
+ * @property completeClaimOf completes the claim with the record of the start.
+ * @property releaseSlotOf gives back the slot of the budget.
+ * @property closeLeaseOf closes the broker of the run, when it had one.
+ */
+internal class LaunchOwnership(
+    private val key: String?,
+    private val failClaimOf: (String, ServiceRefusal) -> Unit,
+    private val completeClaimOf: (String, ServiceStartRecord) -> Unit,
+    private val releaseSlotOf: () -> Unit,
+    private val closeLeaseOf: (RunBrokerLease?) -> Unit,
+) {
+
+    /** Where the launch stands between prepared, owned by the child and closed. */
+    private enum class Stage {
+        Prepared,
+        OwnedByChild,
+        Closed,
+    }
+
+    /** The stage of the launch, moved only by compare-and-set. */
+    private val stage = AtomicReference(Stage.Prepared)
+
+    /** Whether the claim was already failed or completed. */
+    private val claimSettled = AtomicBoolean(false)
+
+    /** Whether the slot was already given back. */
+    private val slotReleased = AtomicBoolean(false)
+
+    /** Whether the broker was already closed. */
+    private val leaseClosed = AtomicBoolean(false)
+
+    /** The broker of the run, attached when it is opened and before anything may close it. */
+    @Volatile
+    private var lease: RunBrokerLease? = null
+
+    /**
+     * Takes the broker [opened] into this ownership.
+     *
+     * Attachment happens in the launch order —after the broker opened and
+     * before the argv that names it—, so a closing that follows always finds
+     * the lease. One that somehow arrives first is answered here: a broker
+     * attached to an ownership that is already closed is closed at once,
+     * never kept by a launch that is over.
+     */
+    fun attachLease(opened: RunBrokerLease?) {
+        lease = opened
+        if (opened != null && leaseClosed.get()) closeQuietly(opened)
+    }
+
+    /**
+     * Says the child thread owns the launch from now on.
+     *
+     * True when this call made the move; false when the launch was already
+     * closed, which means the child ended before the move was recorded and
+     * its own thread has already given the slot and the broker back.
+     */
+    fun transferToChild(): Boolean = stage.compareAndSet(Stage.Prepared, Stage.OwnedByChild)
+
+    /**
+     * Gives back everything a launch that never transferred still holds.
+     *
+     * The broker is closed first, then the slot is given back, then the
+     * claim is released with [refusal]: the same order the separate paths
+     * took before this ownership existed. Only the caller that moves the
+     * launch to closed does any of it, and only when the child never took
+     * it: after the transfer this is a no-op, because the child thread is
+     * the one that gives the slot and the broker back.
+     */
+    fun failBeforeTransfer(refusal: ServiceRefusal): Boolean {
+        if (!stage.compareAndSet(Stage.Prepared, Stage.Closed)) return false
+        closeLeaseOnce()
+        releaseSlotOnce()
+        failClaim(refusal)
+        return true
+    }
+
+    /**
+     * Releases the claim with [refusal], exactly once.
+     *
+     * False when the claim was already settled —completed by a receipt that
+     * proved the run owns itself, or failed by an earlier refusal—: a claim
+     * settled twice would tell a waiting caller one fact and then another.
+     */
+    fun failClaim(refusal: ServiceRefusal): Boolean {
+        if (!claimSettled.compareAndSet(false, true)) return false
+        val claimKey = key ?: return true
+        try {
+            failClaimOf(claimKey, refusal)
+        } catch (_: Exception) {
+            // The refusal is already the caller's answer; a registry that
+            // cannot record it must not replace it with an exception, nor
+            // unsettle a claim the caller has already been told about.
+        }
+        return true
+    }
+
+    /**
+     * Completes the claim with [record], exactly once.
+     *
+     * A completion that itself fails is NOT settled: the launch is already
+     * out —the child launched— so the caller answers for that failure, and
+     * failing the claim afterwards has to stay possible. The failure is
+     * thrown back to the caller that owns the recording, never swallowed.
+     */
+    fun completeClaim(record: ServiceStartRecord): Boolean {
+        if (!claimSettled.compareAndSet(false, true)) return false
+        val claimKey = key ?: return true
+        try {
+            completeClaimOf(claimKey, record)
+        } catch (failure: Exception) {
+            claimSettled.set(false)
+            throw failure
+        }
+        return true
+    }
+
+    /** Closes the broker of the run, exactly once and in whichever state the launch stands. */
+    fun closeLeaseOnce() {
+        if (!leaseClosed.compareAndSet(false, true)) return
+        closeQuietly(lease)
+    }
+
+    /**
+     * Gives the slot of the budget back, exactly once.
+     *
+     * Giving it back also closes the launch: a slot returned by the thread
+     * that watches the child is the last fact of the launch, and a caller
+     * that arrives afterwards with a failure before transfer finds the
+     * launch closed and the slot already back.
+     */
+    fun releaseSlotOnce() {
+        if (!slotReleased.compareAndSet(false, true)) return
+        try {
+            releaseSlotOf()
+        } catch (_: Exception) {
+            // A budget that cannot count back must not skip the facts that
+            // follow it in the caller, and must not be counted twice either.
+        }
+        markClosed()
+    }
+
+    /** Closes a broker without letting its failure replace the fact being settled. */
+    private fun closeQuietly(opened: RunBrokerLease?) {
+        try {
+            closeLeaseOf(opened)
+        } catch (_: Exception) {
+            // What a broker that cannot be closed leaves is swept at the
+            // next start; failing here would skip the facts behind it.
+        }
+    }
+
+    /** Moves the launch to closed from whichever stage it still stands in. */
+    private fun markClosed() {
+        while (true) {
+            val current = stage.get()
+            if (current == Stage.Closed || stage.compareAndSet(current, Stage.Closed)) return
+        }
+    }
+}
+
 private class Supervision(
     /** The job that ends the child. */
     val job: Job,

@@ -1062,7 +1062,7 @@ class ServiceRunSupervisorTest {
             )
             assertEquals(
                 List(4) { CleanupFailure("shutdown-wait", "ShutdownDeadlineExceeded") },
-                supervisor.cleanupFailures(),
+                supervisor.cleanupDiagnosis().retained,
                 "each survivor was told once, by the step that waited for it",
             )
         } finally {
@@ -1173,7 +1173,7 @@ class ServiceRunSupervisorTest {
             )
             assertEquals(
                 listOf(CleanupFailure("shutdown-wait", "ShutdownDeadlineExceeded")),
-                supervisor.cleanupFailures(),
+                supervisor.cleanupDiagnosis().retained,
                 "the survivor the abandoned stop left behind was told",
             )
         } finally {
@@ -1228,12 +1228,13 @@ class ServiceRunSupervisorTest {
                 supervisor.supervisedRunsInFlight(),
                 "and its slot was never given back",
             )
+            val retained = supervisor.cleanupDiagnosis().retained
             assertTrue(
-                supervisor.cleanupFailures().isNotEmpty() &&
-                    supervisor.cleanupFailures().all {
+                retained.isNotEmpty() &&
+                    retained.all {
                         it == CleanupFailure("shutdown-wait", "ShutdownDeadlineExceeded")
                     },
-                "every telling names the step that waited: ${supervisor.cleanupFailures()}",
+                "every telling names the step that waited: $retained",
             )
         } finally {
             release.countDown()

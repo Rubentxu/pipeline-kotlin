@@ -221,6 +221,55 @@ class FileBasedWaitUntilControlJournalTest {
     }
 
     @Test
+    fun mismatchedControlIdentityIsRejectedWithoutEchoingTheStoredValue() {
+        assertRejectedWithoutEcho(
+            "{\"schemaVersion\":1,\"controlOpId\":\"SENTINEL-OP\"," +
+                "\"fingerprint\":\"${fpA.hex}\",\"attempts\":[${attemptJson(1, "RUNNING", fpA.hex)}]}",
+            "controlOpId mismatch",
+            "SENTINEL-OP",
+        )
+    }
+
+    @Test
+    fun missingOrMalformedControlIdentityIsRejectedSpecifically() {
+        val tail = "\"fingerprint\":\"${fpA.hex}\",\"attempts\":[${attemptJson(1, "RUNNING", fpA.hex)}]"
+        assertRejectedWithoutEcho(
+            "{\"schemaVersion\":1,$tail}",
+            "controlOpId missing",
+            "SENTINEL-OP",
+        )
+        assertRejectedWithoutEcho(
+            "{\"schemaVersion\":1,\"controlOpId\":{\"v\":\"SENTINEL-OP\"},$tail}",
+            "controlOpId malformed",
+            "SENTINEL-OP",
+        )
+    }
+
+    @Test
+    fun duplicateAttemptOrdinalIsRejectedSpecifically() {
+        val row = attemptJson(1, "RUNNING", fpA.hex)
+        assertRejectedWithoutEcho(fileJson(1, fpA.hex, listOf(row, row)), "duplicate attempt", fpA.hex)
+    }
+
+    @Test
+    fun unknownStatusIsRejectedWithoutEchoingTheToken() {
+        assertRejectedWithoutEcho(
+            fileJson(1, fpA.hex, listOf(attemptJson(1, "SENTINELSTATUS", fpA.hex))),
+            "not a known OperationStatus",
+            "SENTINELSTATUS",
+        )
+    }
+
+    @Test
+    fun malformedFingerprintIsRejectedWithoutEchoingTheValue() {
+        assertRejectedWithoutEcho(
+            fileJson(1, "SENTINEL-FP", listOf(attemptJson(1, "RUNNING", fpA.hex))),
+            "fingerprint malformed",
+            "SENTINEL-FP",
+        )
+    }
+
+    @Test
     fun updateStatusWithForeignFingerprintIsRejectedWithoutWriting() {
         val journal = journal()
         journal.beginAttempt(OP, 1, 10, fpA, OperationStatus.RUNNING)

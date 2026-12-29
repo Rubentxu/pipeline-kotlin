@@ -292,6 +292,51 @@ class ServiceCredentialBrokersIntegrationTest {
         }
     }
 
+    @Test
+    fun `a service with neither factory nor tool sessions sweeps nothing and says nothing`() {
+        val stale = Files.createDirectories(brokers.resolve("left-by-a-crash"))
+        Files.writeString(stale.resolve(RunBrokerLease.SOCKET_FILE_NAME), "nothing listens here")
+
+        val service = assertInstanceOf(
+            ServeComposition.Composed::class.java,
+            compose(
+                authorizations(emptySet()),
+                opening = { ServiceCredentialAccess.Refused("the store would have been opened") },
+            ),
+        )
+        try {
+            assertTrue(Files.exists(stale), "no factory and no tool sessions: the leftovers are not this service's to sweep")
+            assertFalse(errors.toString().contains("broker leftovers pending"), "and no pending line is invented: $errors")
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun `a second service that cannot bind neither sweeps a stuck leftover nor repeats its pending line`() {
+        val first = ProviderDouble()
+        val firstService = assertInstanceOf(
+            ServeComposition.Composed::class.java,
+            compose(authorizations(GRANTS), opening = { ServiceCredentialAccess.Opened(first) }),
+        )
+        val stale = stuckLeftover()
+        try {
+            errors.reset()
+            val second = ProviderDouble()
+            val composed = compose(authorizations(GRANTS), opening = { ServiceCredentialAccess.Opened(second) })
+
+            assertInstanceOf(ServeComposition.Refused::class.java, composed)
+            assertTrue(Files.exists(stale), "without holding the socket nothing is swept")
+            assertFalse(
+                errors.toString().contains("broker leftovers pending"),
+                "and no pending sweep is diagnosed by a service that never swept: $errors",
+            )
+        } finally {
+            Files.setPosixFilePermissions(stale, PosixFilePermissions.fromString("rwx------"))
+            firstService.close()
+        }
+    }
+
     /** A leftover below the brokers root that a sweep cannot remove while its mode holds. */
     private fun stuckLeftover(): Path {
         val stale = Files.createDirectories(brokers.resolve("left-by-a-crash"))

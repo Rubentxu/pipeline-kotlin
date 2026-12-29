@@ -10,6 +10,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.TimeUnit
 
 /**
@@ -151,6 +152,35 @@ class RunBrokerLeaseTest {
     }
 
     @Test
+    fun `two sweeps that cannot remove an entry report it pending by name alone and the third removes it`(
+        @TempDir directory: Path,
+    ) {
+        val root = Files.createDirectory(directory.resolve("brokers"))
+        val removable = Files.createDirectory(root.resolve("aaaaaaaaaaaa"))
+        Files.writeString(removable.resolve("file"), "x")
+        val stuck = Files.createDirectory(root.resolve("bbbbbbbbbbbb"))
+        Files.writeString(stuck.resolve(RunBrokerLease.TOKEN_FILE_NAME), "a-token-that-must-not-travel")
+        Files.setPosixFilePermissions(stuck, PosixFilePermissions.fromString("r-x------"))
+        try {
+            val first = RunBrokerLease.sweep(root)
+            assertEquals(listOf("bbbbbbbbbbbb"), first, "the entry that stayed is reported pending, by name")
+            assertFalse(Files.exists(removable), "what could be removed went away on the first pass")
+            assertTrue(Files.isDirectory(stuck), "what could not be removed stays for the next start")
+            assertTrue(first.none { it.contains('/') || it.contains(root.toString()) }, "no path travels in a pending name")
+            assertFalse(first.toString().contains("a-token-that-must-not-travel"), "nor does anything the leftover held")
+
+            val second = RunBrokerLease.sweep(root)
+            assertEquals(listOf("bbbbbbbbbbbb"), second, "a second failed pass reports the same pending entry")
+        } finally {
+            Files.setPosixFilePermissions(stuck, PosixFilePermissions.fromString("rwx------"))
+        }
+
+        val third = RunBrokerLease.sweep(root)
+        assertEquals(emptyList<String>(), third, "once it can be removed, nothing is pending")
+        assertEquals(emptyList<String>(), Files.list(root).use { it.map { p -> p.fileName.toString() }.toList() })
+    }
+
+    @Test
     fun `the sweep of a root that is not there or is not a directory does nothing`(@TempDir directory: Path) {
         val missing = directory.resolve("missing")
         val file = Files.writeString(directory.resolve("a-file"), "x")
@@ -158,9 +188,9 @@ class RunBrokerLeaseTest {
         Files.writeString(outside.resolve("precious"), "keep me")
         val link = Files.createSymbolicLink(directory.resolve("link-to-a-directory"), outside)
 
-        RunBrokerLease.sweep(missing)
-        RunBrokerLease.sweep(file)
-        RunBrokerLease.sweep(link)
+        assertEquals(emptyList<String>(), RunBrokerLease.sweep(missing), "a missing root has nothing pending")
+        assertEquals(emptyList<String>(), RunBrokerLease.sweep(file), "and neither has a root that is not a directory")
+        assertEquals(emptyList<String>(), RunBrokerLease.sweep(link))
 
         assertFalse(Files.exists(missing))
         assertEquals("x", Files.readString(file))

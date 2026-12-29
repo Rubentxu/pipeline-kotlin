@@ -88,13 +88,11 @@ internal open class RunBrokerLease internal constructor(
     open override fun close() {
         if (!closed.compareAndSet(false, true)) return
         val failures = mutableListOf<LeaseCloseFailure>()
-        val causes = mutableListOf<Throwable>()
         fun attempt(step: String, action: () -> Unit) {
             try {
                 action()
             } catch (failure: Exception) {
-                failures += LeaseCloseFailure(step, failure.javaClass.simpleName)
-                causes += failure
+                failures += LeaseCloseFailure(step, failure)
             }
         }
         attempt(STEP_BROKER) { broker?.close() }
@@ -107,7 +105,7 @@ internal open class RunBrokerLease internal constructor(
         }
         attempt(STEP_PROVIDER) { owned?.close() }
         attempt(STEP_TOOL_PORT) { ownedToolPort?.close() }
-        if (failures.isNotEmpty()) throw RunBrokerCloseException(failures, causes)
+        if (failures.isNotEmpty()) throw RunBrokerCloseException(failures)
     }
 
     internal companion object {
@@ -202,7 +200,7 @@ internal open class RunBrokerLease internal constructor(
                 return bind(root, grants, provider, owned, toolPort, ownedToolPort, serveCredentials)
             } catch (failure: RunBrokerLeaseException) {
                 closeForOpenFailure(owned)?.let { failure.addSuppressed(it) }
-                closeToolForOpenFailure(ownedToolPort)?.let { failure.addSuppressed(it) }
+                closeForOpenFailure(ownedToolPort)?.let { failure.addSuppressed(it) }
                 throw failure
             }
         }
@@ -231,20 +229,16 @@ internal open class RunBrokerLease internal constructor(
             val transports = mutableListOf<UnixSocketTransport>()
             try {
                 val broker = if (serveCredentials) {
-                    val token = CredentialBrokerWire.newSessionToken()
-                    writeToken(directory.resolve(TOKEN_FILE_NAME), token)
-                    val transport = UnixSocketTransport.bind(directory.resolve(SOCKET_FILE_NAME))
-                    transports.add(transport)
-                    RunCredentialBroker(transport, token, grants, provider).start()
+                    openChannel(directory, TOKEN_FILE_NAME, SOCKET_FILE_NAME, transports) { transport, token ->
+                        RunCredentialBroker(transport, token, grants, provider).start()
+                    }
                 } else {
                     null
                 }
                 val toolBroker = if (toolPort != null) {
-                    val toolToken = CredentialBrokerWire.newSessionToken()
-                    writeToken(directory.resolve(TOOL_TOKEN_FILE_NAME), toolToken)
-                    val toolTransport = UnixSocketTransport.bind(directory.resolve(TOOL_SOCKET_FILE_NAME))
-                    transports.add(toolTransport)
-                    RunToolBroker(toolTransport, toolToken, toolPort).start()
+                    openChannel(directory, TOOL_TOKEN_FILE_NAME, TOOL_SOCKET_FILE_NAME, transports) { transport, token ->
+                        RunToolBroker(transport, token, toolPort).start()
+                    }
                 } else {
                     null
                 }
@@ -274,45 +268,72 @@ internal open class RunBrokerLease internal constructor(
         }
 
         /**
-         * Removes what earlier processes of the service left below [root].
+         * Removes what earlier processes of the service left below [root] and says what stayed.
          *
-         * It is called once, after the service owns its own socket: from then on
-         * no other service of this machine can be using the directory, and the
-         * runs that a previous process supervised have lost their broker with it.
+         * It is called once, after the service owns its own socket: from then on no other
+         * service of this machine can be using the directory, and the runs that a previous
+         * process supervised have lost their broker with it.
+         *
+         * The pending entries are named by their file name alone — never by path, and nothing
+         * below the top entry is read — so reporting them cannot repeat a route or a secret the
+         * leftover held. A root that cannot be listed reports the single fixed name [UNKNOWN_PENDING]
+         * instead of pretending nothing stayed. Sweeping never fails the caller: what stays is
+         * swept again at the next start, and this return is how the caller learns it is there.
+         *
+         * @return the file names of the entries still below [root] after this pass; empty when
+         *   the root is gone, is not a directory, or was swept clean.
          */
-        fun sweep(root: Path) {
+        fun sweep(root: Path): List<String> {
             val absolute = root.toAbsolutePath()
-            if (!Files.isDirectory(absolute, LinkOption.NOFOLLOW_LINKS)) return
+            if (!Files.isDirectory(absolute, LinkOption.NOFOLLOW_LINKS)) return emptyList()
+            val pending = mutableListOf<String>()
             try {
                 Files.newDirectoryStream(absolute).use { entries ->
-                    entries.forEach { deleteTree(it) }
+                    entries.forEach { entry ->
+                        deleteTree(entry)
+                        if (Files.exists(entry, LinkOption.NOFOLLOW_LINKS)) {
+                            pending += entry.fileName?.toString() ?: UNKNOWN_PENDING
+                        }
+                    }
                 }
             } catch (_: IOException) {
                 // A leftover that cannot be listed is a leftover that stays; the next start tries again.
+                if (pending.isEmpty()) pending += UNKNOWN_PENDING
             }
+            return pending
+        }
+
+        /** The pending name reported when a sweep could not list what stays below its root. */
+        private const val UNKNOWN_PENDING: String = "unknown"
+
+        /**
+         * Opens one broker channel of a lease: writes its session token private, binds its
+         * socket and starts its broker, registering the transport so a later failure of the
+         * opening closes it on the way out. The lease decides which channels exist; this is
+         * the order every channel is opened in.
+         */
+        private fun <Broker : AutoCloseable> openChannel(
+            directory: Path,
+            tokenFileName: String,
+            socketFileName: String,
+            transports: MutableList<UnixSocketTransport>,
+            start: (ServiceTransport, String) -> Broker,
+        ): Broker {
+            val token = CredentialBrokerWire.newSessionToken()
+            writeToken(directory.resolve(tokenFileName), token)
+            val transport = UnixSocketTransport.bind(directory.resolve(socketFileName))
+            transports.add(transport)
+            return start(transport, token)
         }
 
         /**
-         * Closes [provider] after a lease that could not be opened, and hands its failure
+         * Closes what a lease owned after the lease could not be opened, and hands its failure
          * back instead of hiding it: the opening failure stays the first error and this one
          * travels suppressed behind it.
          */
-        private fun closeForOpenFailure(provider: CredentialProvider?): Exception? =
+        private fun closeForOpenFailure(owned: AutoCloseable?): Exception? =
             try {
-                provider?.close()
-                null
-            } catch (failure: Exception) {
-                failure
-            }
-
-        /**
-         * Closes [port] after a lease that could not be opened, and hands its failure back
-         * instead of hiding it: the opening failure stays the first error and this one
-         * travels suppressed behind it.
-         */
-        private fun closeToolForOpenFailure(port: ToolBrokerPort?): Exception? =
-            try {
-                port?.close()
+                owned?.close()
                 null
             } catch (failure: Exception) {
                 failure
@@ -371,35 +392,40 @@ internal open class RunBrokerLease internal constructor(
 internal class RunBrokerLeaseException(message: String) : RuntimeException(message)
 
 /**
- * One step of the closing of a lease that failed, by its fixed name and the kind of the
- * failure: never its message, which may name a path or carry what a diagnosis must not repeat.
+ * One step of the closing of a lease that failed: its phase and its cause, in one incidence.
+ *
+ * [kind] is the label a diagnosis may repeat — the simple name of the cause's class. The
+ * cause itself never travels into a diagnosis by step: its message may name a path or carry
+ * what a diagnosis must not repeat, so only its kind is told apart there, while a catcher
+ * still receives the failure itself as cause or suppressed.
  *
  * @property step the closing step that failed, by its fixed name.
- * @property kind the simple name of the failure's class.
+ * @property cause the failure the step threw.
  */
 internal data class LeaseCloseFailure(
     val step: String,
-    val kind: String,
-)
+    val cause: Throwable,
+) {
+
+    /** The simple name of the cause's class: the only part of it a diagnosis repeats. */
+    val kind: String get() = cause.javaClass.simpleName
+}
 
 /**
  * The closing of a lease reached every step and some of them failed.
  *
  * [failures] tells the steps apart in the order the closing attempted them. The first
- * failure is the cause a catcher sees first; the rest travel as suppressed, so a step that
- * failed late does not mask the one that failed early. The message is fixed: it says the
+ * failure's cause is the cause a catcher sees first; the rest travel as suppressed, so a step
+ * that failed late does not mask the one that failed early. The message is fixed: it says the
  * closing did not land cleanly and nothing read from the machine.
  */
 internal class RunBrokerCloseException(
     val failures: List<LeaseCloseFailure>,
-    causes: List<Throwable>,
-) : RuntimeException("the broker of a run could not be closed cleanly", causes.first()) {
+) : RuntimeException("the broker of a run could not be closed cleanly", failures.first().cause) {
 
     init {
-        require(failures.isNotEmpty() && failures.size == causes.size) {
-            "every failure of a closing needs its cause"
-        }
-        causes.drop(1).forEach { addSuppressed(it) }
+        require(failures.isNotEmpty()) { "a failed closing names at least one step" }
+        failures.drop(1).forEach { addSuppressed(it.cause) }
     }
 }
 
@@ -484,8 +510,8 @@ internal class RunBrokerFactory(
             ownsToolPort = toolPort != null,
         )
 
-    /** Removes the leftovers of earlier processes of the service. */
-    fun sweep() = RunBrokerLease.sweep(root)
+    /** Removes the leftovers of earlier processes of the service and names what stayed, by file name. */
+    fun sweep(): List<String> = RunBrokerLease.sweep(root)
 
     /** Whether the socket path of a lease fits what the runtime binds. */
     fun fits(): Boolean = RunBrokerLease.fitsBelow(root)

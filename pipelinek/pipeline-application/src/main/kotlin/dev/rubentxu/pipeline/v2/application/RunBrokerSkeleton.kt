@@ -1,0 +1,175 @@
+package dev.rubentxu.pipeline.v2.application
+
+import java.security.MessageDigest
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * The transport cycle every broker of a run shares: one thread accepts, a small pool answers,
+ * and closing stops both without waiting forever.
+ *
+ * ## What the skeleton owns, and what it does not decide
+ *
+ * The skeleton owns the transport it was given, the session token check, the accept loop, the
+ * reading of one request line per connection and the closing of the transport and the threads.
+ * It does not decide what a request means: [answerFor] is each broker's own judgement, and the
+ * two refusal lines a connection can be owed — one for a line too big to read, one for a failure
+ * while answering — are each broker's own words, because each broker speaks its own wire.
+ *
+ * Membership of the pool is decided here and nowhere else: a connection the pool refuses is
+ * closed at once instead of being left hanging, and a connection that fails while it is answered
+ * is told the broker failed — with no message of the failure, which may have been made of a
+ * secret — and the worker goes on to the next connection.
+ *
+ * @param transport where the connections of the run arrive; the skeleton closes it.
+ * @param sessionToken the token only this run holds; [isSessionToken] judges against it.
+ * @param workerThreadPrefix the name prefix of the answering threads.
+ * @param acceptorThreadName the name of the thread that accepts.
+ * @param readDeadlineMillis how long a client has to send its request line.
+ */
+internal abstract class RunBrokerSkeleton(
+    private val transport: ServiceTransport,
+    private val sessionToken: String,
+    workerThreadPrefix: String,
+    acceptorThreadName: String,
+    private val readDeadlineMillis: Long,
+) : AutoCloseable {
+
+    /** How big a request line this broker reads; above it the line is refused unreadable. */
+    protected abstract val maxRequestLineBytes: Int
+
+    /**
+     * The answer line for [line], whatever [line] is. Each broker judges it in its own order and
+     * never throws: an unreadable line and a failure inside the broker are both answered, each
+     * with the word that says so.
+     */
+    internal abstract fun answerFor(line: String): String
+
+    /** The line owed to a request line too big to read. */
+    protected abstract fun unreadableLine(): String
+
+    /** The line owed when answering a connection fails: a fixed word, never the failure. */
+    protected abstract fun failureLine(): String
+
+    private val closed = AtomicBoolean(false)
+
+    private val workers = ThreadPoolExecutor(
+        WORKERS,
+        WORKERS,
+        0L,
+        TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue(WAITING_CONNECTIONS),
+        daemonThreads(workerThreadPrefix),
+        ThreadPoolExecutor.AbortPolicy(),
+    )
+
+    private val acceptor = Thread(::acceptLoop, acceptorThreadName).apply { isDaemon = true }
+
+    /** Starts accepting. Returns nothing: each broker's `start` hands back its own type. */
+    protected fun startAccepting() {
+        acceptor.start()
+    }
+
+    /**
+     * Whether [presented] is the token of this run.
+     *
+     * The comparison does not stop at the first different byte: how long it takes must not tell a
+     * process how much of the token it guessed.
+     */
+    protected fun isSessionToken(presented: String): Boolean =
+        MessageDigest.isEqual(
+            presented.toByteArray(Charsets.UTF_8),
+            sessionToken.toByteArray(Charsets.UTF_8),
+        )
+
+    private fun acceptLoop() {
+        while (!closed.get()) {
+            val connection = try {
+                transport.accept()
+            } catch (_: Exception) {
+                // The transport is closed, or it cannot accept any more. A broker
+                // that cannot accept is a broker the run finds unreachable, which
+                // is a named refusal and not a fallback to another source.
+                null
+            } ?: return
+            try {
+                workers.execute { serve(connection) }
+            } catch (_: RejectedExecutionException) {
+                closeQuietly(connection)
+            }
+        }
+    }
+
+    /** Reads the request of one connection, answers it, and closes the connection. */
+    private fun serve(connection: ServiceConnection) {
+        try {
+            when (val read = connection.readLine(maxRequestLineBytes, readDeadlineMillis)) {
+                is ServiceRead.Line -> connection.writeLine(answerFor(read.text))
+                ServiceRead.TooLarge -> connection.writeLine(unreadableLine())
+                ServiceRead.Closed, ServiceRead.TimedOut -> Unit
+            }
+        } catch (_: Throwable) {
+            // The failure is the connection's, and what failed may have been made
+            // of a secret: a best-effort word is all that is said, and the
+            // worker goes on to the next connection.
+            try {
+                connection.writeLine(failureLine())
+            } catch (_: Throwable) {
+                // The peer is gone; there is nobody to tell.
+            }
+        } finally {
+            closeQuietly(connection)
+        }
+    }
+
+    private fun closeQuietly(connection: ServiceConnection) {
+        try {
+            connection.close()
+        } catch (_: Exception) {
+            // A connection that is already closed is a connection that is closed.
+        }
+    }
+
+    /** Stops answering and releases the transport. Idempotent. */
+    open override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        try {
+            transport.close()
+        } catch (_: Exception) {
+            // The transport is going away either way.
+        }
+        workers.shutdownNow()
+        acceptor.interrupt()
+        if (Thread.currentThread() !== acceptor) {
+            acceptor.join(JOIN_MILLIS)
+            workers.awaitTermination(JOIN_MILLIS, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    internal companion object {
+
+        /** How long a client has to send its request line, in milliseconds. */
+        const val DEFAULT_READ_DEADLINE_MILLIS: Long = 5_000L
+
+        /** How many connections are answered at once. */
+        private const val WORKERS: Int = 4
+
+        /** How many connections may wait for a worker before the next one is refused. */
+        private const val WAITING_CONNECTIONS: Int = 8
+
+        /** How long a close waits for the threads to end, in milliseconds. */
+        private const val JOIN_MILLIS: Long = 2_000L
+
+        private fun daemonThreads(prefix: String): ThreadFactory {
+            val counter = AtomicInteger(0)
+            return ThreadFactory { task ->
+                Thread(task, "$prefix-${counter.incrementAndGet()}").apply { isDaemon = true }
+            }
+        }
+    }
+}

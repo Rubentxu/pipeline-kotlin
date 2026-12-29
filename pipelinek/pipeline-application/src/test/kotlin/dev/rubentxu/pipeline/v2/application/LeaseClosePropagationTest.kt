@@ -146,6 +146,15 @@ class LeaseClosePropagationTest {
             listOf(providerFailure, toolPortFailure), failure.suppressed.toList(),
             "the later failures are kept behind it, not masked by it",
         )
+        assertEquals(
+            listOf(brokerFailure, providerFailure, toolPortFailure), failure.failures.map { it.cause },
+            "each incidence carries its own cause with its phase",
+        )
+        assertEquals(
+            listOf("IllegalStateException", "IllegalArgumentException", "IllegalStateException"),
+            failure.failures.map { it.kind },
+            "and names its kind without repeating what the failure said",
+        )
         lease.close()
     }
 

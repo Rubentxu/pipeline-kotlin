@@ -79,6 +79,60 @@ class FileBasedRetryControlJournalTest {
         assertEquals(listOf(fpA), state(journal).controlRows.map { it.fingerprint })
     }
 
+    @Test
+    fun mixedFingerprintHistoryIsRejectedOnRead() {
+        writeRaw(
+            fileJson(
+                1, fpB.hex,
+                listOf(
+                    attemptJson(1, "FAILED", fpA.hex),
+                    attemptJson(2, "RUNNING", fpB.hex),
+                ),
+            ),
+        )
+
+        assertThrows(RetryControlJournalDivergenceException::class.java) {
+            state(journal())
+        }
+    }
+
+    @Test
+    fun coherentHistoryKeepsPerAttemptFingerprint() {
+        val journal = journal()
+        journal.beginAttempt(OP, 1, fpA, OperationStatus.FAILED)
+        journal.beginAttempt(OP, 2, fpA, OperationStatus.RUNNING)
+
+        val read = state(journal).controlRows
+        assertEquals(listOf(1, 2), read.map { it.attempt })
+        assertEquals(listOf(fpA, fpA), read.map { it.fingerprint })
+        assertEquals(
+            listOf(OperationStatus.FAILED, OperationStatus.RUNNING),
+            read.map { it.status },
+        )
+    }
+
+    @Test
+    fun legacyRowsWithoutRowFingerprintInheritHeaderFingerprint() {
+        writeRaw(
+            fileJson(
+                1, fpA.hex,
+                listOf(
+                    attemptJson(1, "FAILED", null),
+                    attemptJson(2, "RUNNING", null),
+                ),
+            ),
+        )
+
+        assertEquals(listOf(fpA, fpA), state(journal()).controlRows.map { it.fingerprint })
+    }
+
+    @Test
+    fun headerlessRowsKeepTheirOwnFingerprint() {
+        writeRaw(fileJson(1, "", listOf(attemptJson(1, "RUNNING", fpA.hex))))
+
+        assertEquals(listOf(fpA), state(journal()).controlRows.map { it.fingerprint })
+    }
+
 
     private companion object {
         const val OP = "op-1"

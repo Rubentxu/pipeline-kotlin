@@ -3,7 +3,7 @@
   <ManuallySuppressedIssues/>
   <CurrentIssues>
     <ID>ImplicitDefaultLocale:StageScopeTopSteps.kt:StageScopeTopSteps$"%04x".format(c.code)</ID>
-    <ID>LongParameterList:PipelineDsl.kt:PostStepsScope$fun publishJUnitReports</ID>
+    <ID>LongParameterList:PostScope.kt:PostStepsScope$fun publishJUnitReports</ID>
     <ID>LongParameterList:PublishJUnitReports.kt:JUnitPublicationPayload$fun encode: EncodedStepValue</ID>
     <ID>LongParameterList:PublishJUnitReports.kt:fun StageScope.publishJUnitReports</ID>
     <ID>MatchingDeclarationName:PublishJUnitReports.kt:JUnitPublicationPayload</ID>

@@ -708,6 +708,41 @@ collect_stage1_guards() {
     # says. Skipping it because the operator did not want the census of lines
     # would be the wrong reason to stop saying what the code does.
     plan_stage1_guards+=("comment provenance|scripts/check-comment-provenance.py|comments.out|stage 1: the comment provenance guard")
+
+    # --- The serializer the static analysis can see ----------------------------
+    # The `kotlinx.serialization` plugin generates a `serializer()` function in
+    # the companion of every `@Serializable` class, and the static analysis
+    # (detekt 2.x) resolves types in a standalone session that never registers
+    # the plugin's services. So a `T.serializer()` on a type the analysed
+    # module declares is invisible to the analysis, and an analysis that
+    # cannot resolve a type cannot tell a real finding from an invented one.
+    #
+    # The repository therefore obtains the serializer of a type it declares
+    # through the reified lookup, which the analysis resolves and which the
+    # plugin rewrites into the very same generated serializer. This guard
+    # reads the tree to ask whether that rule still holds: a module that calls
+    # `T.serializer()` on a type of its own would blind the analysis again,
+    # and the gate would go on reporting findings it can no longer judge.
+    plan_stage1_guards+=("the serializer the static analysis can see|scripts/check-serializer-visibility.py|serializer-visibility.out|stage 1: the serializer-visibility guard")
+
+    # --- The wire a codec already owns ---------------------------------------
+    # A wire format that a Step owns is written by ONE object: the codec. The
+    # DSL compiler used to write some of those envelopes by hand, which made it
+    # a SECOND producer of a format that already had an owner -- and two
+    # producers drift: the reader ends up carrying aliases nobody declared, or
+    # a field is silently defaulted, and the run does something the author
+    # never asked for.
+    #
+    # The drift is not theoretical. The `archiveArtifacts` format hides three
+    # defaults on the read side, so a producer that forgets one of them does
+    # not fail -- it archives something else. The `deleteDir` format read an
+    # absent `path` as the stage root, and the step deleted the wrong
+    # directory without saying so.
+    #
+    # This guard reads the tree and asks BOTH questions: does the compiler name
+    # a `kind` that a codec owns, and does it still delegate to that codec? A
+    # one-sided question can be satisfied by doing nothing.
+    plan_stage1_guards+=("the wire a codec already owns|scripts/check-compiler-wire-authority.py|compiler-wire-authority.out|stage 1: the compiler-wire-authority guard")
 }
 
 # --- The plan of this run -----------------------------------------------------
@@ -976,41 +1011,6 @@ if want_stage 1; then
     if [[ "$skip_budget" == 1 ]]; then
         log "stage 1/5  LOC census SKIPPED by --no-budget"
     fi
-
-    # --- The serializer the static analysis can see ----------------------------
-    # The `kotlinx.serialization` plugin generates a `serializer()` function in
-    # the companion of every `@Serializable` class, and the static analysis
-    # (detekt 2.x) resolves types in a standalone session that never registers
-    # the plugin's services. So a `T.serializer()` on a type the analysed
-    # module declares is invisible to the analysis, and an analysis that
-    # cannot resolve a type cannot tell a real finding from an invented one.
-    #
-    # The repository therefore obtains the serializer of a type it declares
-    # through the reified lookup, which the analysis resolves and which the
-    # plugin rewrites into the very same generated serializer. This guard
-    # reads the tree to ask whether that rule still holds: a module that calls
-    # `T.serializer()` on a type of its own would blind the analysis again,
-    # and the gate would go on reporting findings it can no longer judge.
-    stage1_guards+=("the serializer the static analysis can see|scripts/check-serializer-visibility.py|serializer-visibility.out|stage 1: the serializer-visibility guard")
-
-    # --- The wire a codec already owns ---------------------------------------
-    # A wire format that a Step owns is written by ONE object: the codec. The
-    # DSL compiler used to write some of those envelopes by hand, which made it
-    # a SECOND producer of a format that already had an owner -- and two
-    # producers drift: the reader ends up carrying aliases nobody declared, or
-    # a field is silently defaulted, and the run does something the author
-    # never asked for.
-    #
-    # The drift is not theoretical. The `archiveArtifacts` format hides three
-    # defaults on the read side, so a producer that forgets one of them does
-    # not fail -- it archives something else. The `deleteDir` format read an
-    # absent `path` as the stage root, and the step deleted the wrong
-    # directory without saying so.
-    #
-    # This guard reads the tree and asks BOTH questions: does the compiler name
-    # a `kind` that a codec owns, and does it still delegate to that codec? A
-    # one-sided question can be satisfied by doing nothing.
-    stage1_guards+=("the wire a codec already owns|scripts/check-compiler-wire-authority.py|compiler-wire-authority.out|stage 1: the compiler-wire-authority guard")
 
     # --- The set of the signing keys -----------------------------------------
     # The release path signs the release tags with a key this repository

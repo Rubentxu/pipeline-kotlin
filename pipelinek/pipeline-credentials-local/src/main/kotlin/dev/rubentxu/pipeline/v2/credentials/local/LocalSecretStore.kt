@@ -1,6 +1,5 @@
 package dev.rubentxu.pipeline.v2.credentials.local
 
-import dev.rubentxu.pipeline.v2.credentials.api.CredentialsStoreCommitException
 import dev.rubentxu.pipeline.v2.credentials.api.CredentialsStoreProjectionException
 import dev.rubentxu.pipeline.v2.credentials.api.LinkedSecretReferenceNotFoundException
 import dev.rubentxu.pipeline.v2.credentials.api.LinkedSecretReferenceTypeMismatchException
@@ -17,17 +16,13 @@ import dev.rubentxu.pipeline.v2.domain.credentials.SshPrivateKey
 import dev.rubentxu.pipeline.v2.domain.credentials.UsernameColonPassword
 import dev.rubentxu.pipeline.v2.domain.credentials.UsernamePassword
 import dev.rubentxu.pipeline.v2.domain.credentials.Zip
-import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardOpenOption
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.locks.ReentrantLock
 
 /**
  * Local credential store using envelope encryption.
@@ -44,11 +39,14 @@ import java.util.concurrent.locks.ReentrantLock
  * worked has changed the file. Two writers of the same store wait for each
  * other, in this process and in another one.
  * ## What this class owns, and what it does not
- * This class owns the IO of the store: the file, the lock, the passphrase and
- * the lifecycle. It does NOT own the format: which version the file is in,
- * how an entry is framed, with what AAD it is sealed and what its bytes mean
- * once they are open are properties of the VERSION, and [StoreCodec] is where
- * the version lives.
+ * This class owns the session: the passphrase, the keys it derives and their
+ * wiping, and the operations a caller asks of it. How the file is read,
+ * locked and replaced is the persistence adapter's ([StorePersistence]); what
+ * a mutation decides — the header it publishes, the entries it carries and how
+ * they are sealed — is the transition's ([StoreTransition]). It does NOT own
+ * the format: which version the file is in, how an entry is framed, with what
+ * AAD it is sealed and what its bytes mean once they are open are properties
+ * of the VERSION, and [StoreCodec] is where the version lives.
  * ## The session
  * A session of credentials has an end, and the end is visible.
  * - The store keeps NO decrypted key between operations. The key that opens
@@ -86,8 +84,8 @@ import java.util.concurrent.locks.ReentrantLock
 class LocalSecretStore(
     private val file: Path,
     private val passphrase: CharArray,
-    private val committer: StoreCommit = AtomicStoreCommit,
-    private val permissions: CredentialStorePermissionGuard = PosixCredentialStorePermissionGuard,
+    committer: StoreCommit = AtomicStoreCommit,
+    permissions: CredentialStorePermissionGuard = PosixCredentialStorePermissionGuard,
 ) : SecretStore {
     private val secureRandom = SecureRandom()
 
@@ -184,6 +182,16 @@ class LocalSecretStore(
     internal val entryParses = AtomicInteger()
 
     /**
+     * The adapter that reads, locks and replaces this store's file.
+     *
+     * The store hands it the counter, so every read of the file is counted in
+     * the one place the counter above describes, whoever performs the read.
+     */
+    private val persistence = StorePersistence(file, committer, permissions) {
+        storeReads.incrementAndGet()
+    }
+
+    /**
      * Derives the key that wraps this store's data key, as a buffer this store
      * owns, under the parameters [header] persisted.
      *
@@ -241,8 +249,8 @@ class LocalSecretStore(
      */
     fun verifyPassphrase() {
         requireOpen()
-        if (!Files.exists(file) || Files.size(file) == 0L) return
-        validatePassphrase(readStoreFile())
+        if (!persistence.hasContent()) return
+        validatePassphrase(persistence.read())
     }
 
     /**
@@ -357,24 +365,13 @@ class LocalSecretStore(
      * of a chain pays that cost once per hop.
      */
     private fun snapshot(): Snapshot {
-        if (!Files.exists(file)) {
+        if (!persistence.exists()) {
             throw SecretStoreTamperException("Store file does not exist")
         }
-        val fileBytes = readStoreFile()
+        val fileBytes = persistence.read()
         val header = readHeader(fileBytes)
         val kek = deriveKek(header)
         return Snapshot(header, fileBytes, kek)
-    }
-
-    /**
-     * Reads this store's file.
-     *
-     * Every read of the store file goes through here, so the counter above
-     * counts all of them and not only the ones somebody remembered to count.
-     */
-    private fun readStoreFile(): ByteArray {
-        storeReads.incrementAndGet()
-        return Files.readAllBytes(file)
     }
 
     /**
@@ -390,32 +387,7 @@ class LocalSecretStore(
         val wrappedDek: ByteArray,
     )
 
-    /**
-     * The store a mutation publishes: the header it will carry and the
-     * entries it will hold under that header.
-     *
-     * @property header the header the store will carry once the mutation is done
-     * @property entries the entries the store will hold under that header
-     * @property migrated whether every one of those entries was sealed by this
-     *   mutation, and so can be opened before the store replaces the one that
-     *   is there
-     */
-    private class Upgrade(
-        val header: StoreHeader,
-        val entries: MutableMap<String, StoreEntry>,
-        val migrated: Boolean,
-    )
-
     companion object {
-        /**
-         * The monitor each store file's writers share inside one JVM.
-         *
-         * It lives in the companion because it belongs to the FILE: two
-         * instances of the store over the same path have to wait for each
-         * other exactly like two processes do.
-         */
-        private val jvmMonitors = ConcurrentHashMap<Path, ReentrantLock>()
-
         /** OWASP floor KDF params (2023 recommendation) */
         const val OWASP_M = CredentialCrypto.OWASP_M  // KiB
         const val OWASP_T = CredentialCrypto.OWASP_T  // iterations
@@ -483,7 +455,7 @@ class LocalSecretStore(
         dev.rubentxu.pipeline.v2.credentials.api.CredentialsStorePosixPermissionsException(message)
 
     init {
-        enforcePermissions(file)
+        enforcePermissions()
     }
 
     /**
@@ -501,9 +473,9 @@ class LocalSecretStore(
      * cannot be guaranteed does not open, because a store that opens without
      * that promise is a store holding secrets nobody has promised to protect.
     */
-    private fun enforcePermissions(file: Path) {
+    private fun enforcePermissions() {
         try {
-            permissions.enforce(file, file.parent)
+            persistence.enforcePermissions()
         } catch (e: dev.rubentxu.pipeline.v2.credentials.api.CredentialsStorePosixPermissionsException) {
             throw CredentialsStorePosixPermissionsException(
                 e.message ?: "the credential store at $file cannot hold its secrets with safe " +
@@ -514,98 +486,6 @@ class LocalSecretStore(
                 "the credential store at $file cannot hold its secrets with safe permissions: " +
                     "${e.message}",
             )
-        }
-    }
-
-    /**
-     * Returns the path to the lock file for this store.
-*/
-    private fun lockFile(): Path = file.resolveSibling(file.fileName.toString() + ".lock")
-
-    /**
-     * The monitor every writer of this store file shares inside one JVM.
-     *
-     * The monitor belongs to the FILE and not to the instance: two stores over
-     * the same path are two views of one store, and the operating system's
-     * lock is not reentrant, so the second view would be told that the lock is
-     * already held instead of being made to wait for its turn.
-     */
-    private fun jvmMonitor(): ReentrantLock =
-        jvmMonitors.computeIfAbsent(lockFile().toAbsolutePath().normalize()) { ReentrantLock() }
-
-    /**
-     * Executes a mutation operation with an exclusive file lock.
-     *
-     * The monitor of the JVM serializes the writers that share this file
-     * inside this JVM, and the file lock serializes the writers of other
-     * processes. Both are needed: the file lock alone refuses a second
-     * writer of the same JVM instead of making it wait, and the monitor alone
-     * says nothing to a process.
-*/
-    private inline fun <T> withExclusiveLock(block: () -> T): T {
-        val monitor = jvmMonitor()
-        monitor.lock()
-        try {
-            val lock = lockFile()
-            val channel = FileChannel.open(lock,
-                StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)
-            try {
-                // Acquire exclusive OS-level lock (blocks until available)
-                channel.lock().use {
-                    return block()
-                }
-            } finally {
-                channel.close()
-            }
-        } finally {
-            monitor.unlock()
-        }
-    }
-
-    /**
-     * Puts what a mutation wrote in the store's place.
-     *
-     * This is the ONE place where the store file is replaced. A mutation that
-     * calls it either sees the new store or sees the failure, and never sees
-     * a success it did not achieve: the question of whether the replacement
-     * happened is asked here and nowhere else, so every mutation of the store
-     * gets the same answer.
-     */
-    private fun commit(bytes: ByteArray) {
-        val temporary = writeTemporary(bytes)
-        try {
-            committer.commit(temporary, file)
-        } catch (e: Throwable) {
-            // A temporary that will never be committed must not stay in the
-            // store's directory: it holds the secret in clear, and the next
-            // writer would find it there.
-            Files.deleteIfExists(temporary)
-            throw e
-        }
-    }
-
-    /**
-     * The temporary file a mutation writes before it replaces the store.
-     *
-     * The name is PRIVATE to the write: two writers of the same store never
-     * meet on the same file, and a reader that lists the directory sees a
-     * name that says nothing about the store it belongs to. The permissions
-     * are the ones the store demands, so the secret is not readable by
-     * another user while it waits to be put in place, and the content is
-     * forced to the device before the replacement, so what the replacement
-     * publishes is already on the disk.
-     */
-    private fun writeTemporary(bytes: ByteArray): Path {
-        val directory = file.toAbsolutePath().parent ?: Path.of(".")
-        val temporary = Files.createTempFile(directory, "${file.fileName}.tmp-", ".tmp")
-        try {
-            Files.write(temporary, bytes)
-            CredentialsStorePosix.setFilePermissions(temporary)
-            FileChannel.open(temporary, StandardOpenOption.WRITE).use { it.force(true) }
-            return temporary
-        } catch (e: Throwable) {
-            Files.deleteIfExists(temporary)
-            throw e
         }
     }
 
@@ -643,8 +523,8 @@ class LocalSecretStore(
 */
     override fun add(id: CredentialsId, credential: Credential) {
         requireOpen()
-        withExclusiveLock {
-            val source = loadOrCreateHeader()
+        persistence.withExclusiveLock {
+            val source = persistence.loadOrCreateHeader()
             val kek = deriveKek(source)
             try {
                 // Load or generate DEK
@@ -661,34 +541,34 @@ class LocalSecretStore(
                     val kindId = CredentialKinds.idOf(credential)
 
                     // Atomic write
-                    val existingBytes = if (Files.exists(file) && Files.size(file) > 0) readStoreFile() else null
+                    val existingBytes = if (persistence.hasContent()) persistence.read() else null
 
                     // The header the store will carry and the entries it will hold
                     // under it. The upgrade is decided in ONE place, so the rule that
                     // seals an entry cannot be one thing here and another there.
-                    val upgrade = upgrade(dek.bytes(), source, existingBytes)
-
-                    // The format of the header the store will carry. It decides how
-                    // the entry is framed and with what AAD it is sealed.
-                    val format = StoreCodec.of(upgrade.header.version)
-                    val sealed = AeadCipher.encrypt(
+                    val upgrade = StoreTransition.upgrade(
                         dek.bytes(),
+                        source,
+                        parsedEntries(source, existingBytes),
+                    )
+
+                    upgrade.entries[id.value] = StoreTransition.seal(
+                        dek.bytes(),
+                        upgrade.header,
+                        id,
                         credentialBytes,
-                        format.aad(upgrade.header, id, kindId),
+                        kindId,
                     )
-                    upgrade.entries[id.value] = StoreEntry(id, sealed, kindId)
 
-                    val out = ByteArrayOutputStream()
                     // Always write header for new entries; migrate entries to
-                    StoreCodec.writeHeader(
-                        out,
-                        upgrade.header.copy(wrappedDek = CredentialCrypto.wrapDek(kek.bytes(), dek.bytes())),
+                    val publishedHeader = upgrade.header.copy(
+                        wrappedDek = CredentialCrypto.wrapDek(kek.bytes(), dek.bytes()),
                     )
-                    for (entry in upgrade.entries.values) {
-                        out.write(format.encode(entry))
-                    }
+                    val bytes = StoreTransition.encode(publishedHeader, upgrade.entries.values)
 
-                    commit(publishable(out.toByteArray(), upgrade, dek.bytes()))
+                    persistence.commit(
+                        StoreTransition.requirePublishable(bytes, upgrade.migrated, dek.bytes()),
+                    )
                 } finally {
                     dek.wipe()
                 }
@@ -866,8 +746,8 @@ class LocalSecretStore(
 */
     override fun list(): List<CredentialsId> {
         requireOpen()
-        if (!Files.exists(file) || Files.size(file) == 0L) return emptyList()
-        val fileBytes = readStoreFile()
+        if (!persistence.hasContent()) return emptyList()
+        val fileBytes = persistence.read()
         validatePassphrase(fileBytes)
         val hdr = readHeader(fileBytes)
         // The codec reads the body in the framing of the version the header
@@ -893,8 +773,8 @@ class LocalSecretStore(
      */
     internal fun listMetadata(): List<CredentialMetadata> {
         requireOpen()
-        if (!Files.exists(file) || Files.size(file) == 0L) return emptyList()
-        val fileBytes = readStoreFile()
+        if (!persistence.hasContent()) return emptyList()
+        val fileBytes = persistence.read()
         validatePassphrase(fileBytes)
         val hdr = readHeader(fileBytes)
         // The codec reads the body in the framing of the version the header
@@ -924,9 +804,9 @@ class LocalSecretStore(
 */
     override fun remove(id: CredentialsId) {
         requireOpen()
-        withExclusiveLock {
-            if (!Files.exists(file) || Files.size(file) == 0L) return
-            val fileBytes = readStoreFile()
+        persistence.withExclusiveLock {
+            if (!persistence.hasContent()) return
+            val fileBytes = persistence.read()
             validatePassphrase(fileBytes)
             val hdr = readHeader(fileBytes)
 
@@ -937,12 +817,7 @@ class LocalSecretStore(
             entries.remove(id.value) ?: return // Not found, no-op
 
             // Rewrite without the removed entry
-            val out = ByteArrayOutputStream()
-            StoreCodec.writeHeader(out, hdr)
-            for (entry in entries.values) {
-                out.write(format.encode(entry))
-            }
-            commit(out.toByteArray())
+            persistence.commit(StoreTransition.encode(hdr, entries.values))
         }
     }
 
@@ -962,15 +837,15 @@ class LocalSecretStore(
 */
     override fun rotate(id: CredentialsId, credential: Credential) {
         requireOpen()
-        withExclusiveLock {
-            if (!Files.exists(file)) {
+        persistence.withExclusiveLock {
+            if (!persistence.exists()) {
                 throw SecretStoreTamperException("Store file does not exist")
             }
-            if (Files.size(file) == 0L) {
+            if (!persistence.hasContent()) {
                 throw SecretStoreTamperException("Credential not found: ${id.value}")
             }
 
-            val fileBytes = readStoreFile()
+            val fileBytes = persistence.read()
             val source = readHeader(fileBytes)
             val kek = deriveKek(source)
             try {
@@ -980,7 +855,11 @@ class LocalSecretStore(
                     // The header the store will carry and the entries it will hold
                     // under it. The upgrade is decided in ONE place, so the rule that
                     // seals an entry cannot be one thing here and another there.
-                    val upgrade = upgrade(dek.bytes(), source, fileBytes)
+                    val upgrade = StoreTransition.upgrade(
+                        dek.bytes(),
+                        source,
+                        parsedEntries(source, fileBytes),
+                    )
 
                     if (!upgrade.entries.containsKey(id.value)) {
                         throw SecretStoreTamperException("Credential not found: ${id.value}")
@@ -990,26 +869,21 @@ class LocalSecretStore(
                     val credentialBytes = CredentialSerializer.serializeCredential(credential)
                     val kindId = CredentialKinds.idOf(credential)
 
-                    // The format of the header the store will carry decides how the
-                    // entry is framed and with what AAD it is sealed.
-                    val format = StoreCodec.of(upgrade.header.version)
-                    val sealed = AeadCipher.encrypt(
+                    // Update entries
+                    upgrade.entries[id.value] = StoreTransition.seal(
                         dek.bytes(),
+                        upgrade.header,
+                        id,
                         credentialBytes,
-                        format.aad(upgrade.header, id, kindId),
+                        kindId,
                     )
 
-                    // Update entries
-                    upgrade.entries[id.value] = StoreEntry(id, sealed, kindId)
-
                     // Atomic write - always write header
-                    val out = ByteArrayOutputStream()
-                    StoreCodec.writeHeader(out, upgrade.header)
-                    for (entry in upgrade.entries.values) {
-                        out.write(format.encode(entry))
-                    }
+                    val bytes = StoreTransition.encode(upgrade.header, upgrade.entries.values)
 
-                    commit(publishable(out.toByteArray(), upgrade, dek.bytes()))
+                    persistence.commit(
+                        StoreTransition.requirePublishable(bytes, upgrade.migrated, dek.bytes()),
+                    )
                 } finally {
                     dek.wipe()
                 }
@@ -1070,112 +944,24 @@ class LocalSecretStore(
     // === Private helpers ===
 
     /**
-     * The upgrade of the store to the header it will carry.
+     * The entries a mutation starts from, parsed under the header they live
+     * under.
      *
-     * The header is built BEFORE anything is encrypted, because the AAD of an
-     * entry carries the version of the header it lives under: an entry sealed
-     * under one version and published under another cannot be opened by
-     * anybody, and the store would answer with a diagnostic that blames
-     * tampering for a mistake of its own.
+     * A store with no file, or with a header and nothing under it, starts
+     * from no entries; any other store is read in the framing of the version
+     * its header declares. What the mutation decides from these entries is
+     * the transition's; parsing them out of the file bytes is reading.
      *
-     * The v1 entries are read with the header they were sealed under and
-     * re-sealed under the one the store will carry. `add` and `rotate` both
-     * publish through here, so the rule that decides how an entry is sealed
-     * is ONE rule and not two that can drift apart.
-     *
-     * @param dek the key that opens the entries
      * @param source the header the store carries now
      * @param fileBytes the bytes of the store file, or null when there is none
-     * @throws SecretStoreTamperException when an entry of the v1 store does
-     *   not open. The store is not migrated and keeps the content it had.
+     * @return the entries the store holds now
      */
-    private fun upgrade(dek: ByteArray, source: StoreHeader, fileBytes: ByteArray?): Upgrade {
-        val destination = source.copy(version = StoreCodec.VERSION_CURRENT)
-        val sourceFormat = StoreCodec.of(source.version)
-        val destinationFormat = StoreCodec.of(destination.version)
-        val migrating = source.version != destination.version
-        val entries: MutableMap<String, StoreEntry> = when {
-            fileBytes == null || fileBytes.size <= StoreCodec.HEADER_SIZE -> mutableMapOf()
-            migrating -> sourceFormat.read(fileBytes).mapValues { (entryId, entry) ->
-                val id = CredentialsId.from(entryId)
-                val plaintext = try {
-                    AeadCipher.decrypt(dek, entry.sealed, sourceFormat.aad(source, id, entry.kindId))
-                } catch (e: javax.crypto.AEADBadTagException) {
-                    throw SecretStoreTamperException(
-                        "the v1 entry '${id.value}' does not open; the store was not migrated " +
-                            "and keeps the content it had",
-                        e,
-                    )
-                }
-                // A v1 entry holds the secret itself; an entry of the current
-                // format holds the credential in the canonical part form its
-                // reader deserializes. The migration moves the secret from one
-                // form to the other, so the entry reads back as the credential
-                // it was instead of as a blob nobody can interpret.
-                val canonical = CredentialSerializer.serializeCredential(
-                    SecretText(id, CredentialScope.GLOBAL, plaintext),
-                )
-                StoreEntry(
-                    id,
-                    AeadCipher.encrypt(
-                        dek,
-                        canonical,
-                        destinationFormat.aad(destination, id, CredentialKinds.SECRET_TEXT),
-                    ),
-                    CredentialKinds.SECRET_TEXT,
-                )
-            }.toMutableMap()
-            else -> sourceFormat.read(fileBytes).toMutableMap()
+    private fun parsedEntries(source: StoreHeader, fileBytes: ByteArray?): Map<String, StoreEntry> =
+        if (fileBytes == null || fileBytes.size <= StoreCodec.HEADER_SIZE) {
+            emptyMap()
+        } else {
+            StoreCodec.of(source.version).read(fileBytes)
         }
-        return Upgrade(destination, entries, migrating)
-    }
-
-    /**
-     * The bytes a mutation is about to publish, once they have been opened.
-     *
-     * An upgrade re-seals every entry the store will carry, so every entry
-     * of these bytes was sealed by this mutation and every one of them can be
-     * opened before they replace the store: a store that cannot be opened is
-     * a store nobody can use, and a store that is half upgraded is worse than
-     * one that was not upgraded at all.
-     *
-     * The entries are opened with the header the READER will read, taken from
-     * the bytes that are about to be published and not from the header this
-     * mutation built. The guarantee is that the file opens, and the reader
-     * reads the file.
-     *
-     * @throws CredentialsStoreCommitException when the store would not open
-     *   under the header it would be published with. The store keeps the
-     *   content it had.
-     */
-    private fun publishable(bytes: ByteArray, upgrade: Upgrade, dek: ByteArray): ByteArray {
-        if (!upgrade.migrated) return bytes
-        val published = readHeader(bytes)
-        val format = StoreCodec.of(published.version)
-        for (entry in format.read(bytes).values) {
-            try {
-                AeadCipher.decrypt(dek, entry.sealed, format.aad(published, entry.id, entry.kindId))
-            } catch (e: javax.crypto.AEADBadTagException) {
-                throw CredentialsStoreCommitException(
-                    "the migrated store does not open: the entry '${entry.id.value}' cannot be " +
-                        "read under the header it would be published with; the store keeps the " +
-                        "content it had",
-                    e,
-                )
-            }
-        }
-        return bytes
-    }
-
-    private fun loadOrCreateHeader(): StoreHeader {
-        if (Files.exists(file) && Files.size(file) > 0) {
-            return readHeader(readStoreFile())
-        }
-        // Create new header with fresh salt - use format for new stores
-        val salt = ByteArray(SALT_SIZE)
-        secureRandom.nextBytes(salt)
-        return StoreCodec.newHeader(salt, ByteArray(WRAPPED_DEK_SIZE))
-    }
 
     private fun readHeader(bytes: ByteArray): StoreHeader =
         StoreCodec.readHeader(bytes)

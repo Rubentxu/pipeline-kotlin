@@ -71,6 +71,7 @@ internal object ErrorHandlingStepBuilders {
     }
 
     /** Declares the soft `unstable` marking in [scope]. */
+    @Suppress("DEPRECATION") // the only construction site; the member carries the deprecation
     fun unstable(scope: StageScopeCore, message: String) {
         scope.sequence.declare(StepSpec.Unstable(message = message))
     }

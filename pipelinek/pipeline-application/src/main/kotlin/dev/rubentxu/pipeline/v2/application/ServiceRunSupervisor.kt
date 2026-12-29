@@ -1556,6 +1556,26 @@ internal data class CleanupFailure(
 )
 
 /**
+ * What a reader can ask after about the closings this service absorbed.
+ *
+ * [retained] holds the newest diagnoses, in the order they were absorbed,
+ * and never more than the retention that holds them. [discarded] counts
+ * how many recorded diagnoses are no longer retained because a newer one
+ * took their place: retained and discarded together are every diagnosis
+ * ever recorded, so a reader can tell a quiet service from a service whose
+ * closings keep failing into a full log — the second says so in its count
+ * even though the early failures themselves are gone.
+ *
+ * @property retained the diagnoses still held, in the order they were absorbed.
+ * @property discarded how many recorded diagnoses were displaced by newer ones.
+ */
+internal data class CleanupDiagnosis(
+    val retained: List<CleanupFailure>,
+    val discarded: Long,
+)
+
+
+/**
  * The ownership of ONE start: the slot it took, the broker it opened and the
  * claim it made, from the moment the slot is taken until the child is over.
  *

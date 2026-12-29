@@ -721,19 +721,32 @@ if [[ -z "$module_filter" ]]; then
     plan_diff_mutants=1
 fi
 
-# `--list` answers what the gate WOULD run and runs nothing. It is asked
-# before the first stage so the answer costs no build and no test run.
+# `--list` answers what the gate WOULD run and runs nothing: the same plan
+# the executor applies below, printed before the first stage so the answer
+# costs no build and no test run.
 if [[ "$list_only" == 1 ]]; then
-    discover_modules
     printf 'the gate would run, in this order:\n'
     printf '  1. the checks that read only the tree\n'
-    printf '  2. the build, the static analysis, the API check and the published reference\n'
-    printf '  3. the unit tests of %d module(s)\n' "${#modules_with_unit_tests[@]}"
-    printf '  4. the integration tests of %d module(s)\n' "${#modules_with_integration_tests[@]}"
-    printf '  5. the mutants of %d module(s)\n' "${#modules_with_mutants[@]}"
     if [[ "$by_diff_reduced" == 1 ]]; then
-        printf 'by-diff: instead of the plan above this diff would pay stage 1 and:\n'
+        printf 'by-diff: instead of stages 2 to 5 this diff would pay stage 1 and:\n'
         printf '    %s\n' "${by_diff_runs[@]}"
+    else
+        if [[ "$plan_stage_upto" -ge 2 ]]; then
+            printf '  2. the build, the static analysis, the API check and the published reference\n'
+        fi
+        if [[ "$plan_stage_upto" -ge 3 ]]; then
+            printf '  3. the unit tests of %d module(s)\n' "${#plan_unit_tasks[@]}"
+        fi
+        if [[ "$plan_stage_upto" -ge 4 ]]; then
+            printf '  4. the integration tests of %d module(s)\n' "${#plan_integration_tasks[@]}"
+        fi
+        if [[ "$plan_stage_upto" -ge 5 ]]; then
+            printf '  5. the mutants of %d module(s)\n' "${#plan_mutant_tasks[@]}"
+        fi
+        if [[ "$gate_is_subset" == 1 ]]; then
+            printf 'filters in effect: module=%s test=%s stage=%s\n' \
+                "${module_filter:-none}" "${test_filters[*]:-none}" "$plan_stage_upto"
+        fi
     fi
     exit 0
 fi
@@ -1317,13 +1330,7 @@ if want_stage 2; then
     stage2_ran=1
     log "stage 2/5  the build, the static analysis and the API check"
 
-    gradle_tasks=(
-        detektMain
-        detektTest
-        detektIntegrationTest
-        apiCheck
-        :pipeline-application:installDist
-    )
+    gradle_tasks=("${plan_stage2_tasks[@]}")
 
     if ! ./pipelinek/gradlew -p pipelinek "${gradle_tasks[@]}" \
         > "$log_dir/stage2.log" 2>&1; then
@@ -1524,12 +1531,7 @@ if want_stage 3; then
     stage3_ran=1
     log "stage 3/5  the permanent unit tests"
 
-    discover_modules
-    unit_tasks=()
-    for m in "${modules_with_unit_tests[@]}"; do
-        module_selected "$(gradle_path_of "$m")" || continue
-        unit_tasks+=("$(gradle_path_of "$m"):test")
-    done
+    unit_tasks=("${plan_unit_tasks[@]}")
 
     if [[ ${#unit_tasks[@]} -eq 0 ]]; then
         if [[ ${#modules_with_unit_tests[@]} -eq 0 ]]; then
@@ -1698,12 +1700,7 @@ if want_stage 4; then
     stage4_ran=1
     log "stage 4/5  the integration tests"
 
-    discover_modules
-    integration_tasks=()
-    for m in "${modules_with_integration_tests[@]}"; do
-        module_selected "$(gradle_path_of "$m")" || continue
-        integration_tasks+=("$(gradle_path_of "$m"):integrationTest")
-    done
+    integration_tasks=("${plan_integration_tasks[@]}")
 
     if [[ ${#integration_tasks[@]} -eq 0 ]]; then
         if [[ ${#modules_with_integration_tests[@]} -eq 0 ]]; then
@@ -1898,8 +1895,9 @@ if want_stage 5; then
     # The selection by diff is not Kotlin, so pitest cannot mutate it: its own
     # mutants (one per branch of the classifier and of --by-diff) are applied to
     # copies of the two files and the law has to fail on each. A module filter
-    # asks for a module, and these two files are not a module.
-    if [[ -z "$module_filter" ]]; then
+    # asks for a module, and these two files are not a module: the plan
+    # resolved that before anything ran.
+    if [[ "$plan_diff_mutants" == 1 ]]; then
         if ! python3 scripts/test_classify_diff.py --mutants > "$log_dir/selection-mutants.out" 2>&1; then
             cat "$log_dir/selection-mutants.out" >&2
             fail "stage 5: a mutant of the selection by diff survived"
@@ -1907,12 +1905,7 @@ if want_stage 5; then
         cat "$log_dir/selection-mutants.out"
     fi
 
-    discover_modules
-    mutant_tasks=()
-    for m in "${modules_with_mutants[@]}"; do
-        module_selected "$(gradle_path_of "$m")" || continue
-        mutant_tasks+=("$(gradle_path_of "$m"):pitest")
-    done
+    mutant_tasks=("${plan_mutant_tasks[@]}")
 
     if [[ ${#mutant_tasks[@]} -eq 0 ]]; then
         if [[ ${#modules_with_mutants[@]} -eq 0 ]]; then

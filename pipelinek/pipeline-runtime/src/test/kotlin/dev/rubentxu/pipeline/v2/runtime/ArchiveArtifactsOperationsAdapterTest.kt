@@ -485,6 +485,41 @@ class ArchiveArtifactsOperationsAdapterTest {
     }
 
     @Test
+    fun `a source symlink that stays inside the workspace is captured under its own name`() {
+        val sink = prepare()
+        Files.writeString(workspace.resolve("real.txt"), "bytes")
+        Files.createSymbolicLink(workspace.resolve("alias.txt"), workspace.resolve("real.txt").toAbsolutePath())
+
+        val result = adapter(sink).archive(ArchiveArtifactsInput(artifacts = "alias.txt"))
+
+        val success = assertInstanceOf(ArchiveArtifactsSuccess::class.java, result)
+        val receipt = success.files.single()
+        assertEquals("alias.txt", receipt.name.value)
+        assertEquals(5L, receipt.size)
+        val delivered = assertInstanceOf(CapturedBytes::class.java, adapter(sink).openCapture(receipt))
+        assertEquals("bytes", String(delivered.bytes, Charsets.UTF_8))
+    }
+
+    @Test
+    fun `the artifacts pattern is one pattern, so a comma in it is literal and never a separator`() {
+        val sink = prepare()
+        Files.writeString(workspace.resolve("a,b.txt"), "comma")
+        Files.writeString(workspace.resolve("a.txt"), "a")
+        Files.writeString(workspace.resolve("b.txt"), "b")
+
+        val named = adapter(sink).archive(ArchiveArtifactsInput(artifacts = "a,b.txt"))
+        val success = assertInstanceOf(ArchiveArtifactsSuccess::class.java, named)
+        assertEquals(listOf("a,b.txt"), success.files.map { it.name.value })
+
+        val listed = adapter(sink).archive(ArchiveArtifactsInput(artifacts = "a.txt,b.txt"))
+        assertInstanceOf(
+            ArchiveArtifactsFailed::class.java,
+            listed,
+            "the whole string is one pattern and matches no file",
+        )
+    }
+
+    @Test
     fun `a symbolic link stored at the target position is refused before bytes are written through it`() {
         val sink = prepare()
         val outside = tempDir.resolve("outside")

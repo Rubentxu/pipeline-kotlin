@@ -28,7 +28,7 @@ UNIT_MODULES = ("alpha", "beta")
 INTEGRATION_MODULES = ("alpha", "gamma")
 MUTANT_MODULES = ("alpha",)
 SCRIPT_RE = re.compile(r"scripts/([A-Za-z0-9_]+\.py)")
-RECORD_RE = re.compile(r'plan_stage1_guards\+=\("[^"]*\|scripts/([A-Za-z0-9_]+\.py)\|')
+RECORD_RE = re.compile(r'plan_stage1_guards\+=\("[^"]*\|scripts/([A-Za-z0-9_-]+\.py)\|')
 SEAL_GUARD = "check-seal-adoption.py"
 CENSUS_GUARD = "check-budgets.py"
 
@@ -80,6 +80,7 @@ def build_tree(root: Path) -> None:
         (scripts / name).write_text(stub.replace("EXTRA", extra), encoding="utf-8")
         (scripts / name).chmod(0o755)
     gradle = root / "pipelinek" / "gradlew"
+    gradle.parent.mkdir(parents=True, exist_ok=True)
     gradle.write_text(GRADLE_STUB, encoding="utf-8")
     gradle.chmod(0o755)
     for module in ("alpha", "beta", "gamma"):
@@ -137,7 +138,9 @@ def gradle_tasks(lines) -> set:
 
 
 def planned_guards(no_budget: bool = False) -> list:
-    names = RECORD_RE.findall(VERIFY_ALL.read_text(encoding="utf-8"))
+    names = []
+    for line in VERIFY_ALL.read_text(encoding="utf-8").splitlines():
+        names.extend(RECORD_RE.findall(line))
     names = [name for name in names if name != SEAL_GUARD]
     if no_budget:
         names = [name for name in names if name != CENSUS_GUARD]
@@ -218,5 +221,64 @@ class SyntheticTree(unittest.TestCase):
         result = run_gate(self.root, *args, "--list")
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         return result, parse_plan(result.stdout)
+
+
+class PlanListLaw(SyntheticTree):
+    def test_plain_list_is_the_whole_plan(self):
+        _, plan = self.list_plan()
+        self.assertEqual([1, 2, 3, 4, 5], plan["stages"])
+        self.assertEqual({3: 2, 4: 2, 5: 1}, plan["counts"])
+        self.assertEqual(len(planned_guards()), plan["checks"])
+        self.assertEqual(expected_processes(plan), plan["processes"])
+        self.assertIsNone(plan["filters"])
+
+    def test_stage_filter_narrows_the_list(self):
+        _, plan = self.list_plan("--stage", "1")
+        self.assertEqual([1], plan["stages"])
+        self.assertEqual(plan["checks"], plan["processes"])
+        _, plan = self.list_plan("--stage", "3")
+        self.assertEqual([1, 2, 3], plan["stages"])
+        self.assertEqual(expected_processes(plan), plan["processes"])
+
+    def test_module_filter_narrows_the_list(self):
+        _, plan = self.list_plan("--stage", "5", "--module", ":alpha")
+        self.assertEqual({3: 1, 4: 1, 5: 1}, plan["counts"])
+        _, plan = self.list_plan("--stage", "5", "--module", ":beta")
+        self.assertEqual({3: 1, 4: 0, 5: 0}, plan["counts"])
+        self.assertEqual(expected_processes(plan), plan["processes"])
+
+    def test_unknown_module_plans_zero(self):
+        _, plan = self.list_plan("--stage", "5", "--module", ":nope")
+        self.assertEqual({3: 0, 4: 0, 5: 0}, plan["counts"])
+        self.assertEqual(expected_processes(plan), plan["processes"])
+        self.assertIn("module=:nope", plan["filters"])
+
+    def test_no_budget_removes_exactly_one_check(self):
+        _, plain = self.list_plan()
+        _, plan = self.list_plan("--no-budget")
+        self.assertEqual(len(planned_guards(no_budget=True)), plan["checks"])
+        self.assertEqual(plain["checks"] - 1, plan["checks"])
+        self.assertEqual(plain["processes"] - 1, plan["processes"])
+
+    def test_test_filter_is_named_and_keeps_every_module_task(self):
+        _, plan = self.list_plan("--stage", "3", "--test", "*AMatched*", "--test", "*BOther*")
+        self.assertEqual([1, 2, 3], plan["stages"])
+        self.assertEqual(2, plan["counts"][3])
+        self.assertIn("*AMatched*", plan["filters"])
+        self.assertIn("*BOther*", plan["filters"])
+
+    def test_the_list_runs_nothing_and_passes_nothing(self):
+        for args in ((), ("--stage", "1"), ("--stage", "5", "--module", ":nope")):
+            result = run_gate(self.root, *args, "--list")
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual([], records(self.root))
+            for line in result.stdout.splitlines():
+                self.assertFalse(line.startswith(("PASS", "FAIL", "REUSED", "REDUCED")), line)
+
+    def test_an_unknown_option_is_a_misuse(self):
+        result = run_gate(self.root, "--bogus", "--list")
+        self.assertEqual(2, result.returncode)
+        self.assertIn("unknown option", result.stderr)
+
 
 

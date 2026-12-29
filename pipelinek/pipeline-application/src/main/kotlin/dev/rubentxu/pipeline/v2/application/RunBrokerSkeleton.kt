@@ -6,6 +6,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -156,6 +157,19 @@ internal abstract class RunBrokerSkeleton(
         /** How long a client has to send its request line, in milliseconds. */
         const val DEFAULT_READ_DEADLINE_MILLIS: Long = 5_000L
 
+        /** The closing step that releases the transport of a broker. */
+        const val STEP_TRANSPORT: String = "transport"
+
+        /** The closing step that ends the acceptor thread of a broker. */
+        const val STEP_ACCEPTOR: String = "acceptor"
+
+        /** The closing step that ends the worker pool of a broker. */
+        const val STEP_WORKERS: String = "workers"
+
+        private const val ACCEPTOR_TIMEOUT_MESSAGE: String = "the acceptor thread did not end inside the join"
+
+        private const val WORKERS_TIMEOUT_MESSAGE: String = "the worker pool did not end inside the join"
+
         /** How many connections are answered at once. */
         private const val WORKERS: Int = 4
 
@@ -171,5 +185,46 @@ internal abstract class RunBrokerSkeleton(
                 Thread(task, "$prefix-${counter.incrementAndGet()}").apply { isDaemon = true }
             }
         }
+    }
+}
+
+/**
+ * One step of the closing of a broker that failed: its phase and its cause, in one incidence.
+ *
+ * [kind] is the label a diagnosis may repeat — the simple name of the cause's class. The cause
+ * itself never travels into a diagnosis by step: its message may name a path or carry what a
+ * diagnosis must not repeat, so only its kind is told apart there, while a catcher still
+ * receives the failure itself as cause or suppressed.
+ *
+ * @property step the closing step that failed, by its fixed name.
+ * @property cause the failure the step threw.
+ */
+internal data class BrokerCloseFailure(
+    val step: String,
+    val cause: Throwable,
+) {
+
+    /** The simple name of the cause's class: the only part of it a diagnosis repeats. */
+    val kind: String get() = cause.javaClass.simpleName
+}
+
+/**
+ * The closing of a broker reached every step and some of them failed.
+ *
+ * [failures] tells the steps apart in the order the closing attempted them. The first
+ * failure's cause is the cause a catcher sees first; the rest travel as suppressed, so a step
+ * that failed late does not mask the one that failed early. [acceptorStillRunning] and
+ * [workersStillRunning] say which resources the closing left behind. The message is fixed: it
+ * says the closing did not land cleanly and nothing read from the machine.
+ */
+internal class BrokerCloseException(
+    val failures: List<BrokerCloseFailure>,
+    val acceptorStillRunning: Boolean,
+    val workersStillRunning: Boolean,
+) : RuntimeException("the broker could not be closed cleanly", failures.first().cause) {
+
+    init {
+        require(failures.isNotEmpty()) { "a failed closing names at least one step" }
+        failures.drop(1).forEach { addSuppressed(it.cause) }
     }
 }

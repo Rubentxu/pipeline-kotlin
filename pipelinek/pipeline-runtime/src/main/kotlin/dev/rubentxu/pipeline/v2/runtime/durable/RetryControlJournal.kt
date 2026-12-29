@@ -42,7 +42,11 @@ interface RetryControlJournal {
      *
      * Idempotent for the same (controlOpId, attempt, fingerprint) triple. A
      * second call with a different fingerprint is a contract divergence and
-     * throws [RetryControlJournalDivergenceException].
+     * throws [RetryControlJournalDivergenceException], as does a new attempt
+     * whose fingerprint differs from the one every persisted row for this
+     * invocation agrees on; in both cases nothing is written. The
+     * controlOpId identifies the logical invocation and is not derived from
+     * the fingerprint, so changed rules arrive under the same identity.
      */
     fun beginAttempt(
         controlOpId: String,

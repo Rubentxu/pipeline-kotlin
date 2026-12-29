@@ -14,9 +14,16 @@ import dev.rubentxu.pipeline.v2.domain.durable.OperationStatus
  * A journal operation writes its state to durable storage BEFORE returning. The caller
  * MUST launch any child effect only after the operation has returned without throwing.
  * ## Scope
- * Created in. The interface is the wiring point introduced in
- * The nullable default (`= null`) in the coordinator preserves all existing bare
- * constructions.
+ * This interface is the wiring point the coordinator uses. Implementations
+ * persist before effects; the nullable default (`= null`) in the
+ * coordinator preserves bare constructions without a journal.
+ * ## Fingerprint law
+ * Every persisted row for one invocation carries the same fingerprint,
+ * preserved per row on read. A new attempt, or a readback, whose rows
+ * disagree on fingerprint — or disagree with the current contract
+ * fingerprint at reconciliation — is a divergence and no effect follows.
+ * The controlOpId identifies the logical invocation; it is not derived
+ * from the fingerprint, so changed rules arrive under the same identity.
 */
 interface WaitUntilControlJournal {
 
@@ -26,7 +33,9 @@ interface WaitUntilControlJournal {
      * [OperationStatus.RUNNING] or [OperationStatus.PENDING]).
      * Idempotent for the same (controlOpId, attempt, fingerprint) triple.
      * A second call with a different fingerprint throws
-     * [WaitUntilControlJournalDivergenceException].
+     * [WaitUntilControlJournalDivergenceException], as does a new attempt
+     * whose fingerprint differs from the one every persisted row for this
+     * invocation agrees on; in both cases nothing is written.
      * ## Persist-before-effects
      * MUST be called BEFORE launching any predicate body effect for this attempt.
 */
@@ -41,7 +50,8 @@ interface WaitUntilControlJournal {
     /**
      * Update the aggregate status of an existing attempt. Throws
      * [WaitUntilControlJournalDivergenceException] if the persisted fingerprint
-     * differs from [fingerprint]. The control row is rewritten atomically.
+     * differs from [fingerprint]. The control row is rewritten via a
+     * temp file moved over the control file.
 */
     fun updateStatus(
         controlOpId: String,

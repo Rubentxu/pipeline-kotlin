@@ -839,6 +839,46 @@ collect_stage1_guards() {
     # longer has fails too, and a cost whose purpose is a probe or a fixed
     # wait is refused by name.
     plan_stage1_guards+=("the durable path's costs|scripts/check-durable-shell-cost.py|durable.out|stage 1: the durable-path cost guard")
+
+    # --- The tree holds no layer that boots a product -------------------------
+    # A layer that starts the product to certify it lives in a harness
+    # repository, which certifies the published artifact and keeps the record
+    # of that certification in its own board. This tree certifies itself with
+    # three legs -- unit tests, integration tests with mocks and mutants -- so
+    # it holds no scenario suite, no acceptance harness, no launcher of the
+    # product under test, no receipt of a booted run and no executable
+    # end-to-end program.
+    #
+    # The guard reads the tree and compares it with a closed declaration: an
+    # executable program that the declaration does not name is a failure, and a
+    # declared program that is no longer there is a failure too, so the list
+    # cannot rot into a set of names that would allow whatever arrives next.
+    # The one executable program that starts the product is the compatibility
+    # gate of the publication, and the declaration says so with its reason.
+    plan_stage1_guards+=("the layer that boots a product|scripts/check-product-boot-layer.py|boot-layer.out|stage 1: the product-boot layer guard")
+
+    # --- The shape of the catalogue of examples ------------------------------
+    # The catalogue of examples is a DECLARED documentation root: the boot
+    # layer guard admits its pipelines as documentation instead of as a layer
+    # that boots the product. What enters through that door is watched by a
+    # guard of its own: an example directory holds its pipeline and its two
+    # READMEs, nothing more and nothing less; its name says what the example
+    # is about; and every index declares the examples there are. The guard
+    # does not reimplement the catalogue --it does not know what an example
+    # expects-- because that is the harness's business and the harness's
+    # authority.
+    plan_stage1_guards+=("the shape of the catalogue of examples|scripts/check-catalogue-shape.py|catalogue-shape.out|stage 1: the catalogue-shape guard")
+
+    # --- The provenance of the harness-paired catalogue bodies ---------------
+    # The shape guard says what a catalogue directory holds; it cannot say
+    # whether the body inside is still the body the harness generated. The
+    # consumer pin in scripts/catalogue-provenance.pin.json names every
+    # harness-paired body with its canonical commit and hash and the one
+    # difference generation may make, and this guard fails by name when a
+    # body drifts from that pin. A sibling harness clone that is not there
+    # leaves the canonical half skipped, never green, while the derived
+    # half is still measured against the pin.
+    plan_stage1_guards+=("the provenance of the harness-paired catalogue bodies|scripts/check-catalogue-provenance.py|catalogue-provenance.out|stage 1: the catalogue-provenance guard")
 }
 
 # --- The plan of this run -----------------------------------------------------
@@ -1107,46 +1147,6 @@ if want_stage 1; then
     if [[ "$skip_budget" == 1 ]]; then
         log "stage 1/5  LOC census SKIPPED by --no-budget"
     fi
-
-    # --- The tree holds no layer that boots a product -------------------------
-    # A layer that starts the product to certify it lives in a harness
-    # repository, which certifies the published artifact and keeps the record
-    # of that certification in its own board. This tree certifies itself with
-    # three legs -- unit tests, integration tests with mocks and mutants -- so
-    # it holds no scenario suite, no acceptance harness, no launcher of the
-    # product under test, no receipt of a booted run and no executable
-    # end-to-end program.
-    #
-    # The guard reads the tree and compares it with a closed declaration: an
-    # executable program that the declaration does not name is a failure, and a
-    # declared program that is no longer there is a failure too, so the list
-    # cannot rot into a set of names that would allow whatever arrives next.
-    # The one executable program that starts the product is the compatibility
-    # gate of the publication, and the declaration says so with its reason.
-    stage1_guards+=("the layer that boots a product|scripts/check-product-boot-layer.py|boot-layer.out|stage 1: the product-boot layer guard")
-
-    # --- The shape of the catalogue of examples ------------------------------
-    # The catalogue of examples is a DECLARED documentation root: the boot
-    # layer guard admits its pipelines as documentation instead of as a layer
-    # that boots the product. What enters through that door is watched by a
-    # guard of its own: an example directory holds its pipeline and its two
-    # READMEs, nothing more and nothing less; its name says what the example
-    # is about; and every index declares the examples there are. The guard
-    # does not reimplement the catalogue --it does not know what an example
-    # expects-- because that is the harness's business and the harness's
-    # authority.
-    stage1_guards+=("the shape of the catalogue of examples|scripts/check-catalogue-shape.py|catalogue-shape.out|stage 1: the catalogue-shape guard")
-
-    # --- The provenance of the harness-paired catalogue bodies ---------------
-    # The shape guard says what a catalogue directory holds; it cannot say
-    # whether the body inside is still the body the harness generated. The
-    # consumer pin in scripts/catalogue-provenance.pin.json names every
-    # harness-paired body with its canonical commit and hash and the one
-    # difference generation may make, and this guard fails by name when a
-    # body drifts from that pin. A sibling harness clone that is not there
-    # leaves the canonical half skipped, never green, while the derived
-    # half is still measured against the pin.
-    stage1_guards+=("the provenance of the harness-paired catalogue bodies|scripts/check-catalogue-provenance.py|catalogue-provenance.out|stage 1: the catalogue-provenance guard")
 
     # --- The table of equivalences with Jenkins --------------------------------
     # The catalogue publishes, for every entry, the step of Jenkins it

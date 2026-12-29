@@ -1866,6 +1866,13 @@ internal class LaunchOwnership(
     private fun closeQuietly(opened: RunBrokerLease?) {
         try {
             closeLeaseOf(opened)
+        } catch (failure: RunBrokerCloseException) {
+            // Each step the closing attempted is told apart: a broker that would not stop,
+            // a directory left for the next sweep and a provider that would not close are
+            // three diagnoses, not one that names none of them.
+            failure.failures.forEach { step ->
+                reportCleanupFailure("close-lease:${step.step}", step.kind)
+            }
         } catch (failure: Exception) {
             reportCleanupFailure("close-lease", failure)
         }
@@ -1882,8 +1889,12 @@ internal class LaunchOwnership(
      * this settlement either.
      */
     private fun reportCleanupFailure(operation: String, failure: Exception) {
+        reportCleanupFailure(operation, failure.javaClass.simpleName)
+    }
+
+    private fun reportCleanupFailure(operation: String, kind: String) {
         try {
-            onCleanupFailure(CleanupFailure(operation, failure.javaClass.simpleName))
+            onCleanupFailure(CleanupFailure(operation, kind))
         } catch (_: Exception) {
             // The closing that absorbed the failure goes on without it.
         }

@@ -72,26 +72,60 @@ internal open class RunBrokerLease internal constructor(
      * The brokers go first: stopping them interrupts a request that is waiting for a connected
      * controller, and only then is a provider closed, so that whatever it still holds for the
      * run is released after nothing can ask for more.
+     *
+     * Every step is attempted once, whatever the steps before it did: a broker that fails to
+     * stop does not spare the directory, and a provider that fails to close does not hide
+     * behind a broker that succeeded. What failed is told apart by step in a
+     * [RunBrokerCloseException]: the first failure is its cause and the rest travel as
+     * suppressed, so none of them is masked by a later one and the earliest —the one the
+     * closing met first— is the one a catcher sees first. A directory that could not be
+     * removed is a failure of its own step: what stays behind is swept at the next start,
+     * and the diagnosis says it stayed instead of saying nothing. No step failure carries
+     * its message into the diagnosis; only the step and the kind travel.
+     *
+     * @throws RunBrokerCloseException when any step of the closing failed.
      */
     open override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        try {
-            broker?.close()
-        } finally {
+        val failures = mutableListOf<LeaseCloseFailure>()
+        val causes = mutableListOf<Throwable>()
+        fun attempt(step: String, action: () -> Unit) {
             try {
-                toolBroker?.close()
-            } finally {
-                try {
-                    deleteTree(directory)
-                } finally {
-                    closeQuietly(owned)
-                    closeToolPort(ownedToolPort)
-                }
+                action()
+            } catch (failure: Exception) {
+                failures += LeaseCloseFailure(step, failure.javaClass.simpleName)
+                causes += failure
             }
         }
+        attempt(STEP_BROKER) { broker?.close() }
+        attempt(STEP_TOOLS) { toolBroker?.close() }
+        attempt(STEP_DIRECTORY) {
+            deleteTree(directory)?.let { failure -> throw failure }
+            if (Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
+                throw IOException("the directory of a run broker is still there")
+            }
+        }
+        attempt(STEP_PROVIDER) { owned?.close() }
+        attempt(STEP_TOOL_PORT) { ownedToolPort?.close() }
+        if (failures.isNotEmpty()) throw RunBrokerCloseException(failures, causes)
     }
 
     internal companion object {
+
+        /** The closing step of the credential broker of a run. */
+        const val STEP_BROKER: String = "broker"
+
+        /** The closing step of the tool broker of a run. */
+        const val STEP_TOOLS: String = "tools"
+
+        /** The closing step that removes the directory of a lease. */
+        const val STEP_DIRECTORY: String = "directory"
+
+        /** The closing step of the credential provider the lease owns. */
+        const val STEP_PROVIDER: String = "provider"
+
+        /** The closing step of the tool port the lease owns. */
+        const val STEP_TOOL_PORT: String = "tool-port"
 
         /** The name of the socket inside the directory of a lease. */
         const val SOCKET_FILE_NAME: String = "broker.sock"
@@ -167,8 +201,8 @@ internal open class RunBrokerLease internal constructor(
             try {
                 return bind(root, grants, provider, owned, toolPort, ownedToolPort, serveCredentials)
             } catch (failure: RunBrokerLeaseException) {
-                closeQuietly(owned)
-                closeToolPort(ownedToolPort)
+                closeForOpenFailure(owned)?.let { failure.addSuppressed(it) }
+                closeToolForOpenFailure(ownedToolPort)?.let { failure.addSuppressed(it) }
                 throw failure
             }
         }
@@ -258,23 +292,31 @@ internal open class RunBrokerLease internal constructor(
             }
         }
 
-        /** Closes [provider] if there is one; a failure to give it back must not hide how the lease ended. */
-        private fun closeQuietly(provider: CredentialProvider?) {
+        /**
+         * Closes [provider] after a lease that could not be opened, and hands its failure
+         * back instead of hiding it: the opening failure stays the first error and this one
+         * travels suppressed behind it.
+         */
+        private fun closeForOpenFailure(provider: CredentialProvider?): Exception? =
             try {
                 provider?.close()
-            } catch (_: Exception) {
-                // The lease is going away; there is nobody to tell and nothing left to protect.
+                null
+            } catch (failure: Exception) {
+                failure
             }
-        }
 
-        /** Closes [port] if there is one; a failure to give it back must not hide how the lease ended. */
-        private fun closeToolPort(port: ToolBrokerPort?) {
+        /**
+         * Closes [port] after a lease that could not be opened, and hands its failure back
+         * instead of hiding it: the opening failure stays the first error and this one
+         * travels suppressed behind it.
+         */
+        private fun closeToolForOpenFailure(port: ToolBrokerPort?): Exception? =
             try {
                 port?.close()
-            } catch (_: Exception) {
-                // The lease is going away; there is nobody to tell and nothing left to protect.
+                null
+            } catch (failure: Exception) {
+                failure
             }
-        }
 
         private fun socketPathBytes(directory: Path): Int =
             directory.resolve(SOCKET_FILE_NAME).toString().toByteArray(Charsets.UTF_8).size
@@ -292,18 +334,30 @@ internal open class RunBrokerLease internal constructor(
             }
         }
 
-        /** Deletes [entry] and, when it is a directory, what it holds. A link is deleted and not followed. */
-        private fun deleteTree(entry: Path) {
+        /**
+         * Deletes [entry] and, when it is a directory, what it holds. A link is deleted and
+         * not followed.
+         *
+         * Returns the first failure met, or null when everything went away. The deletion
+         * still attempts every entry: what cannot be deleted stays for the next sweep, and
+         * the caller that closes a lease tells that apart from a directory that went away.
+         */
+        private fun deleteTree(entry: Path): IOException? {
+            var first: IOException? = null
             try {
                 if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
                     Files.newDirectoryStream(entry).use { children ->
-                        children.forEach { deleteTree(it) }
+                        children.forEach { child ->
+                            val failure = deleteTree(child)
+                            if (first == null) first = failure
+                        }
                     }
                 }
                 Files.deleteIfExists(entry)
-            } catch (_: IOException) {
-                // What cannot be deleted stays for the next sweep; failing here would hide the failure that came first.
+            } catch (failure: IOException) {
+                if (first == null) first = failure
             }
+            return first
         }
     }
 }
@@ -315,6 +369,39 @@ internal open class RunBrokerLease internal constructor(
  * was read from the machine.
  */
 internal class RunBrokerLeaseException(message: String) : RuntimeException(message)
+
+/**
+ * One step of the closing of a lease that failed, by its fixed name and the kind of the
+ * failure: never its message, which may name a path or carry what a diagnosis must not repeat.
+ *
+ * @property step the closing step that failed, by its fixed name.
+ * @property kind the simple name of the failure's class.
+ */
+internal data class LeaseCloseFailure(
+    val step: String,
+    val kind: String,
+)
+
+/**
+ * The closing of a lease reached every step and some of them failed.
+ *
+ * [failures] tells the steps apart in the order the closing attempted them. The first
+ * failure is the cause a catcher sees first; the rest travel as suppressed, so a step that
+ * failed late does not mask the one that failed early. The message is fixed: it says the
+ * closing did not land cleanly and nothing read from the machine.
+ */
+internal class RunBrokerCloseException(
+    val failures: List<LeaseCloseFailure>,
+    causes: List<Throwable>,
+) : RuntimeException("the broker of a run could not be closed cleanly", causes.first()) {
+
+    init {
+        require(failures.isNotEmpty() && failures.size == causes.size) {
+            "every failure of a closing needs its cause"
+        }
+        causes.drop(1).forEach { addSuppressed(it) }
+    }
+}
 
 /**
  * Where the runs of one service open their brokers.

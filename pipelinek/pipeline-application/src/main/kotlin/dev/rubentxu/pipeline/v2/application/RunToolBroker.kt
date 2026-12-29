@@ -38,7 +38,8 @@ import java.util.concurrent.atomic.AtomicInteger
  *   port closes it when the run is over.
  * @param readDeadlineMillis how long a client has to send its request line.
  */
-internal class RunToolBroker(
+// Open so a test can fail the close of this broker without opening a socket.
+internal open class RunToolBroker(
     private val transport: ServiceTransport,
     private val sessionToken: String,
     private val port: ToolBrokerPort,
@@ -169,7 +170,7 @@ internal class RunToolBroker(
     }
 
     /** Stops answering and releases the transport. Idempotent. */
-    override fun close() {
+    open override fun close() {
         if (!closed.compareAndSet(false, true)) return
         try {
             transport.close()

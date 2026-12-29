@@ -139,9 +139,29 @@ internal class StorePersistence(
         } catch (e: Throwable) {
             // A temporary that will never be committed must not stay in the
             // store's directory: it holds the secret in clear, and the next
-            // writer would find it there.
-            Files.deleteIfExists(temporary)
+            // writer would find it there. The cleanup must not replace the
+            // failure that made it necessary, so its own failure rides with
+            // the primary one instead of hiding it.
+            deleteTemporary(temporary, e)
             throw e
+        }
+    }
+
+    /**
+     * Removes a temporary that will not be committed, without letting the
+     * removal hide the failure that made the removal necessary.
+     *
+     * The primary failure is what the caller has to answer for, so a cleanup
+     * that also fails is carried as suppressed on it: both failures reach
+     * the operator, and neither holds a secret value.
+     */
+    private fun deleteTemporary(temporary: Path, primary: Throwable) {
+        try {
+            Files.deleteIfExists(temporary)
+        } catch (cleanup: Throwable) {
+            if (cleanup !== primary) {
+                primary.addSuppressed(cleanup)
+            }
         }
     }
 
@@ -160,12 +180,14 @@ internal class StorePersistence(
         val directory = file.toAbsolutePath().parent ?: Path.of(".")
         val temporary = Files.createTempFile(directory, "${file.fileName}.tmp-", ".tmp")
         try {
-            Files.write(temporary, bytes)
+            // Restrictive permissions first: the secret bytes are never the
+            // first thing the temporary holds.
             CredentialsStorePosix.setFilePermissions(temporary)
+            Files.write(temporary, bytes)
             FileChannel.open(temporary, StandardOpenOption.WRITE).use { it.force(true) }
             return temporary
         } catch (e: Throwable) {
-            Files.deleteIfExists(temporary)
+            deleteTemporary(temporary, e)
             throw e
         }
     }

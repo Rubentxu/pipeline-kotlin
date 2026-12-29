@@ -3,6 +3,7 @@ package dev.rubentxu.pipeline.v2.credentials.local
 import dev.rubentxu.pipeline.v2.credentials.api.CredentialsStoreCommitException
 import dev.rubentxu.pipeline.v2.domain.CredentialsId
 import dev.rubentxu.pipeline.v2.domain.credentials.CredentialScope
+import dev.rubentxu.pipeline.v2.domain.credentials.CredentialFilePermissions
 import dev.rubentxu.pipeline.v2.domain.credentials.SecretText
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -12,8 +13,10 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -206,6 +209,39 @@ class CredentialsStoreCommitTest {
     }
 
     @Test
+    fun `a failed cleanup does not replace the commit failure`() {
+        val store = openStore()
+        store.add(CredentialsId("kept"), text("kept", "before"))
+        val before = storeBytes()
+
+        val primaryCause = IOException("the primary reason the replacement did not happen")
+        val fake = CleanupDefeatingCommit(primaryCause)
+        val defeating = openStore(fake)
+        val failure = assertThrows(CredentialsStoreCommitException::class.java) {
+            defeating.add(CredentialsId("lost"), text("lost", "after"))
+        }
+
+        assertTrue(
+            failure.cause === primaryCause,
+            "the cleanup replaced the commit failure instead of carrying it as suppressed",
+        )
+        assertTrue(
+            failure.suppressed.any { it is IOException },
+            "the cleanup failure is not reported with the primary one: ${failure.suppressed.toList()}",
+        )
+        assertEquals(
+            CredentialFilePermissions.OWNER_READ_WRITE,
+            fake.temporaryPermissions(),
+            "the temporary did not hold restrictive permissions before its content",
+        )
+        assertArrayEquals(
+            before,
+            storeBytes(),
+            "the store changed even though the commit failed",
+        )
+    }
+
+    @Test
     fun `a store that cannot be replaced reports the failure instead of a quiet success`() {
         // A target that is a directory with content in it cannot be replaced
         // by a file: the real adapter has to see that and say so.
@@ -330,6 +366,35 @@ class CredentialsStoreCommitTest {
         override fun commit(temporary: Path, target: Path) {
             throw CredentialsStoreCommitException("the store could not be replaced at $target")
         }
+    }
+
+    /**
+     * A commit that refuses and also leaves the temporary impossible to
+     * delete quietly: the path becomes a directory that is not empty, so
+     * the cleanup the store attempts on failure refuses too, and the row
+     * can see which of the two failures the operator is told about.
+     */
+    private class CleanupDefeatingCommit(
+        private val primaryCause: IOException,
+    ) : StoreCommit {
+        private val seenPermissions = AtomicReference<Set<PosixFilePermission>?>(null)
+
+        override fun commit(temporary: Path, target: Path) {
+            seenPermissions.set(Files.getPosixFilePermissions(temporary))
+            Files.delete(temporary)
+            Files.createDirectories(temporary)
+            Files.writeString(temporary.resolve("content"), "what the cleanup finds")
+            throw CredentialsStoreCommitException(
+                "the store could not be replaced at $target",
+                primaryCause,
+            )
+        }
+
+        /**
+         * The permissions the temporary held when the commit saw it.
+         */
+        fun temporaryPermissions(): Set<PosixFilePermission>? =
+            seenPermissions.get()
     }
 
     /**

@@ -600,7 +600,30 @@ internal class ServiceRunSupervisor(
      * is absorbed the same way: it must not skip the steps behind it.
      */
     private val onCleanupFailure: (CleanupFailure) -> Unit = {},
+    /**
+     * How long a stop waits, IN TOTAL, for every child thread to end.
+     *
+     * The budget is shared by all the children: waiting for the first one
+     * spends the same budget the others still have, so a stop with four
+     * children takes this long and not four times this long. It is a VALUE
+     * so that a test can hold a smaller one and a blocked child can be
+     * made to exceed it without waiting for the real budget.
+     */
+    private val shutdownWaitMillis: Long = SHUTDOWN_WAIT_MILLIS,
+    /**
+     * The monotonic clock the shutdown budget is measured with.
+     *
+     * Monotonic because the budget measures an ELAPSED time: a wall clock
+     * that jumps backwards would hand the budget back, and one that jumps
+     * forwards would steal it. It is a VALUE so that a test can advance it
+     * by hand and spend the whole budget before the first child is joined.
+     */
+    private val monotonicMillis: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : ServiceRunStarter, ServiceRunEnder, AutoCloseable {
+
+    init {
+        require(shutdownWaitMillis >= 0L) { "the shutdown wait cannot be negative" }
+    }
 
     /** The children this service is watching right now. */
     private val liveRuns = AtomicInteger(0)
@@ -613,6 +636,17 @@ internal class ServiceRunSupervisor(
 
     /** The threads of the children, so that a stop can WAIT for them. */
     private val liveThreads = ConcurrentHashMap.newKeySet<Thread>()
+
+    /**
+     * The lock that serializes two stops arriving at once.
+     *
+     * A stop can be asked for from the shutdown hook and from the end of
+     * the verb at the same time. Without the lock, both would cancel the
+     * jobs and join the same threads against two budgets computed apart;
+     * with it, the second stop waits for the first and then reads the
+     * state the first left behind.
+     */
+    private val closeLock = Any()
 
     /**
      * The children this service watches, by the RUN's own id.
@@ -636,6 +670,18 @@ internal class ServiceRunSupervisor(
      * leak no test can see.
      */
     internal fun supervisedRunsInFlight(): Int = liveRuns.get()
+
+    /**
+     * Whether a child thread is still alive.
+     *
+     * The answer is read from the threads themselves and not from the
+     * index: a child whose thread has ended is gone even if its closing
+     * steps have not run yet, and a child whose thread lives has not
+     * ended, whatever a stop already asked for. Whoever closes the store
+     * of the service asks this first, because a watcher thread that lives
+     * may still write the terminal of its run there.
+     */
+    internal fun hasLiveSupervisedChildren(): Boolean = liveThreads.any { it.isAlive }
 
     /**
      * The cleanup failures absorbed while closing the runs of this service,
@@ -1338,19 +1384,59 @@ internal class ServiceRunSupervisor(
      * supervisor: the cancellation goes through the port, which kills the
      * tree it can see, and the wait gives that kill the time it needs
      * before the process ends.
+     *
+     * ## The budget is ONE for every child
+     *
+     * The deadline is computed once, before the first child is joined, and
+     * each join only gets what is left of it: a stop with four children
+     * waits [SHUTDOWN_WAIT_MILLIS] in total, not four times that long. The
+     * budget a child spends waiting is spent for the children behind it.
+     *
+     * ## What happens to a child that outlives the budget
+     *
+     * The child is INTERRUPTED, and told as a cleanup diagnosis, and it
+     * STAYS in the index: its job, its thread and its supervision are not
+     * dropped, because the child has not ended and dropping the record of
+     * it would classify a live child as closed with no evidence. A stop
+     * asked again later joins what is left with a fresh budget, so the
+     * closing of such a child is retried and never pronounced done early.
+     *
+     * ## What an interruption of the stop itself means
+     *
+     * The join that was interrupted stops joining the children behind it,
+     * the survivors get the same treatment as any other child that
+     * outlived the budget, and the interrupt status of the caller is
+     * restored before returning: the caller was interrupted, and that
+     * fact is the caller's to read, not this stop's to swallow.
+     *
+     * ## Why two stops at once are serialized
+     *
+     * The shutdown hook and the end of the verb can both ask for the stop
+     * in the same moment. The second waits for the first to finish and
+     * then reads the state it left: one budget, computed once, and one
+     * treatment of the children that outlived it.
      */
     override fun close() {
-        liveJobs.forEach { it.cancel() }
-        liveThreads.forEach { thread ->
-            try {
-                thread.join(SHUTDOWN_WAIT_MILLIS)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
+        synchronized(closeLock) {
+            val deadline = monotonicMillis() + shutdownWaitMillis
+            liveJobs.toList().forEach { it.cancel() }
+            var interrupted = false
+            for (thread in liveThreads.toList()) {
+                val remaining = shutdownRemainingMillis(deadline, monotonicMillis())
+                if (remaining <= 0L) break
+                try {
+                    thread.join(remaining)
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                    break
+                }
             }
+            liveThreads.toList().filter { it.isAlive }.forEach { survivor ->
+                survivor.interrupt()
+                recordCleanupFailure(CleanupFailure("shutdown-wait", "ShutdownDeadlineExceeded"))
+            }
+            if (interrupted) Thread.currentThread().interrupt()
         }
-        liveJobs.clear()
-        liveThreads.clear()
-        supervised.clear()
     }
 
     /**
@@ -1362,8 +1448,26 @@ internal class ServiceRunSupervisor(
      * it, and the fingerprint of the request it made.
      */
     internal companion object {
-        /** How long a stop waits for each child to be ended. */
+        /**
+         * How long a stop waits, in total, for every child to be ended.
+         *
+         * One budget for all the children together: the wait for the
+         * first child spends the time the others have left.
+         */
         const val SHUTDOWN_WAIT_MILLIS: Long = 2_000L
+
+        /**
+         * The time left of a shutdown budget that ends at [deadlineMillis].
+         *
+         * Zero when the budget is spent or overspent: a join is never
+         * handed a negative time, and a budget already spent joins nobody.
+         *
+         * @param deadlineMillis when the shared budget ends, in the same
+         *   monotonic scale as [nowMillis].
+         * @param nowMillis the current monotonic reading.
+         */
+        internal fun shutdownRemainingMillis(deadlineMillis: Long, nowMillis: Long): Long =
+            (deadlineMillis - nowMillis).coerceAtLeast(0L)
 
         /**
          * How long a cancellation waits for the child to be gone.

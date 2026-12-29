@@ -30,6 +30,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
@@ -910,6 +911,339 @@ class ServiceRunSupervisorTest {
     }
 
     /**
+     * The time left of a shutdown budget, read from a clock made by hand.
+     *
+     * The budget is one number with one deadline: what is left shrinks as
+     * the reading approaches the deadline, and a reading past it owes
+     * nothing — never a negative time a join could be handed.
+     */
+    @Test
+    fun `the shutdown budget left shrinks to zero at the deadline and never below`() {
+        assertEquals(
+            500L,
+            ServiceRunSupervisor.shutdownRemainingMillis(
+                deadlineMillis = 1_500L,
+                nowMillis = 1_000L,
+            ),
+            "half a budget spent leaves the other half",
+        )
+        assertEquals(
+            0L,
+            ServiceRunSupervisor.shutdownRemainingMillis(
+                deadlineMillis = 1_000L,
+                nowMillis = 1_000L,
+            ),
+            "at the deadline nothing is left",
+        )
+        assertEquals(
+            0L,
+            ServiceRunSupervisor.shutdownRemainingMillis(
+                deadlineMillis = 1_000L,
+                nowMillis = 2_500L,
+            ),
+            "past the deadline the remainder is zero and not negative",
+        )
+    }
+
+    /**
+     * A child that blocks on a latch and ignores every interruption: it
+     * owns itself, then refuses to end until [release] opens. Each refusal
+     * of an interruption is signalled on [interrupted].
+     */
+    private fun interruptIgnoringChild(
+        release: CountDownLatch,
+        started: CountDownLatch,
+        interrupted: CountDownLatch,
+        sequence: AtomicInteger,
+    ): suspend (TaskExecutionRequest, ExecutionOutputSink) -> Unit = { request, sink ->
+        sink.append(
+            receipt(
+                "run-blocked-${sequence.incrementAndGet()}",
+                correlationOf(request),
+                OWNER_ID,
+            ),
+        )
+        started.countDown()
+        var released = false
+        while (!released) {
+            try {
+                release.await()
+                released = true
+            } catch (_: InterruptedException) {
+                interrupted.countDown()
+            }
+        }
+    }
+
+    /**
+     * Starts [count] children blocked in [interruptIgnoringChild] and
+     * returns them with the supervisor that watches them.
+     */
+    private fun blockedChildren(
+        root: Path,
+        count: Int,
+        release: CountDownLatch,
+        interrupted: CountDownLatch,
+        shutdownWaitMillis: Long,
+        monotonicMillis: () -> Long = { System.nanoTime() / 1_000_000L },
+    ): ServiceRunSupervisor {
+        val started = CountDownLatch(count)
+        val sequence = AtomicInteger(0)
+        val port = FakePort(
+            interruptIgnoringChild(release, started, interrupted, sequence),
+        )
+        val supervisor = supervisor(
+            root,
+            port,
+            shutdownWaitMillis = shutdownWaitMillis,
+            monotonicMillis = monotonicMillis,
+        )
+        repeat(count) {
+            assertInstanceOf(
+                ServiceStartOutcome.Accepted::class.java,
+                supervisor.start(request("build.kts")),
+                "the blocked child owns itself before it blocks",
+            )
+        }
+        assertTrue(
+            started.await(5, TimeUnit.SECONDS),
+            "every blocked child reached its block",
+        )
+        return supervisor
+    }
+
+    /**
+     * Several children that will not end share ONE shutdown budget.
+     *
+     * The wait for the first blocked child spends the budget of the ones
+     * behind it, so the whole stop takes the budget once — not once per
+     * child. When the budget runs out, every child that outlived it is
+     * interrupted, told as a cleanup diagnosis, and KEPT in flight: a
+     * child that has not ended is not closed, and nobody says it is.
+     * A stop asked again after they end joins what is left and the
+     * children give their slots back.
+     */
+    @Test
+    fun `a stop spends one shared budget on every blocked child and keeps the survivors`(@TempDir root: Path) {
+        val release = CountDownLatch(1)
+        val interrupted = CountDownLatch(4)
+        val supervisor = blockedChildren(
+            root,
+            count = 4,
+            release = release,
+            interrupted = interrupted,
+            shutdownWaitMillis = 500L,
+        )
+        try {
+            val began = System.nanoTime()
+            supervisor.close()
+            val elapsed = (System.nanoTime() - began) / 1_000_000L
+
+            assertTrue(
+                elapsed < 1_300L,
+                "the stop waited one budget for four children, not four budgets: ${elapsed}ms",
+            )
+            assertTrue(
+                elapsed >= 450L,
+                "the stop really waited for the children: ${elapsed}ms",
+            )
+            assertTrue(
+                interrupted.await(5, TimeUnit.SECONDS),
+                "every child that outlived the budget was interrupted",
+            )
+            assertTrue(
+                supervisor.hasLiveSupervisedChildren(),
+                "a child that has not ended is still there to be asked about",
+            )
+            assertEquals(
+                4,
+                supervisor.supervisedRunsInFlight(),
+                "no slot was given back: no child ended",
+            )
+            assertEquals(
+                List(4) { CleanupFailure("shutdown-wait", "ShutdownDeadlineExceeded") },
+                supervisor.cleanupFailures(),
+                "each survivor was told once, by the step that waited for it",
+            )
+        } finally {
+            release.countDown()
+        }
+
+        supervisor.close()
+
+        assertFalse(
+            supervisor.hasLiveSupervisedChildren(),
+            "once released, every child ended",
+        )
+        awaitNoRunInFlight(supervisor)
+    }
+
+    /**
+     * A fake clock that spends the whole budget before the first join.
+     *
+     * The deadline is read from the first reading and every reading after
+     * it is past the deadline, so no child is joined at all: the stop
+     * returns at once, interrupts the survivors and keeps them in flight.
+     * The budget a fake clock can spend is the budget the real one would
+     * have spent waiting.
+     */
+    @Test
+    fun `a clock that jumps past the deadline spends the budget before any child is joined`(@TempDir root: Path) {
+        val release = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val readings = AtomicInteger(0)
+        val supervisor = blockedChildren(
+            root,
+            count = 1,
+            release = release,
+            interrupted = interrupted,
+            shutdownWaitMillis = 5_000L,
+            monotonicMillis = {
+                if (readings.incrementAndGet() == 1) 0L else 1_000_000L
+            },
+        )
+        try {
+            val began = System.nanoTime()
+            supervisor.close()
+            val elapsed = (System.nanoTime() - began) / 1_000_000L
+
+            assertTrue(
+                elapsed < 2_000L,
+                "the fake clock spent the five seconds, so the stop did not: ${elapsed}ms",
+            )
+            assertTrue(
+                interrupted.await(5, TimeUnit.SECONDS),
+                "the survivor was interrupted even though nobody joined it",
+            )
+            assertTrue(
+                supervisor.hasLiveSupervisedChildren(),
+                "the child that outlived the spent budget is kept, not dropped",
+            )
+        } finally {
+            release.countDown()
+        }
+
+        supervisor.close()
+        awaitNoRunInFlight(supervisor)
+    }
+
+    /**
+     * The thread that stops the service is itself interrupted.
+     *
+     * The join in flight is abandoned, the children behind it are not
+     * joined against a budget nobody is awake to spend, the survivors
+     * are interrupted and kept — and the interrupt status travels back
+     * to the caller, whose fact it is.
+     */
+    @Test
+    fun `an interrupted stop abandons the join, keeps the survivors and restores the interrupt`(@TempDir root: Path) {
+        val release = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val supervisor = blockedChildren(
+            root,
+            count = 1,
+            release = release,
+            interrupted = interrupted,
+            shutdownWaitMillis = 30_000L,
+        )
+        val returned = AtomicBoolean(false)
+        val statusRestored = AtomicBoolean(false)
+        val closer = thread {
+            supervisor.close()
+            statusRestored.set(Thread.currentThread().isInterrupted)
+            returned.set(true)
+        }
+        try {
+            awaitParked(closer)
+            closer.interrupt()
+            closer.join(5_000L)
+
+            assertTrue(returned.get(), "the interrupted stop returned")
+            assertTrue(
+                statusRestored.get(),
+                "the caller reads its own interruption in its status",
+            )
+            assertTrue(
+                interrupted.await(5, TimeUnit.SECONDS),
+                "the survivor was interrupted when the stop was abandoned",
+            )
+            assertTrue(
+                supervisor.hasLiveSupervisedChildren(),
+                "the survivor is kept in flight, not dropped",
+            )
+            assertEquals(
+                listOf(CleanupFailure("shutdown-wait", "ShutdownDeadlineExceeded")),
+                supervisor.cleanupFailures(),
+                "the survivor the abandoned stop left behind was told",
+            )
+        } finally {
+            release.countDown()
+        }
+
+        supervisor.close()
+        awaitNoRunInFlight(supervisor)
+    }
+
+    /**
+     * Two stops asked at the same time.
+     *
+     * They are serialized: the second waits for the first and reads the
+     * state it left, so the children are joined against budgets computed
+     * one after the other and the survivors are the same children, kept
+     * once, told by each stop that found them alive.
+     */
+    @Test
+    fun `two stops at once are serialized and keep the same survivors`(@TempDir root: Path) {
+        val release = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val supervisor = blockedChildren(
+            root,
+            count = 1,
+            release = release,
+            interrupted = interrupted,
+            shutdownWaitMillis = 400L,
+        )
+        val firstReturned = AtomicBoolean(false)
+        val secondReturned = AtomicBoolean(false)
+        val first = thread {
+            supervisor.close()
+            firstReturned.set(true)
+        }
+        val second = thread {
+            supervisor.close()
+            secondReturned.set(true)
+        }
+        try {
+            first.join(10_000L)
+            second.join(10_000L)
+
+            assertTrue(firstReturned.get(), "the first stop returned")
+            assertTrue(secondReturned.get(), "the second stop returned")
+            assertTrue(
+                supervisor.hasLiveSupervisedChildren(),
+                "the child both stops found alive is still kept",
+            )
+            assertEquals(
+                1,
+                supervisor.supervisedRunsInFlight(),
+                "and its slot was never given back",
+            )
+            assertTrue(
+                supervisor.cleanupFailures().isNotEmpty() &&
+                    supervisor.cleanupFailures().all {
+                        it == CleanupFailure("shutdown-wait", "ShutdownDeadlineExceeded")
+                    },
+                "every telling names the step that waited: ${supervisor.cleanupFailures()}",
+            )
+        } finally {
+            release.countDown()
+        }
+
+        supervisor.close()
+        awaitNoRunInFlight(supervisor)
+    }
+
+    /**
      * The supervisor of [root], with the [port] that launches the children.
      */
     private fun supervisor(
@@ -922,6 +1256,8 @@ class ServiceRunSupervisorTest {
         brokers: RunBrokerFactory? = null,
         closer: SupervisedRunCloser = RecordingCloser(),
         sharedArchive: String? = null,
+        shutdownWaitMillis: Long = ServiceRunSupervisor.SHUTDOWN_WAIT_MILLIS,
+        monotonicMillis: () -> Long = { System.nanoTime() / 1_000_000L },
     ): ServiceRunSupervisor {
         val scripts = Files.createDirectories(root.resolve("scripts"))
         Files.writeString(scripts.resolve("build.kts"), "print(1)")
@@ -949,6 +1285,8 @@ class ServiceRunSupervisorTest {
             supervisionRoot = root.resolve("supervisions"),
             collaborators = ServiceCollaborators(brokers = brokers, credentialSessions = credentialSessions),
             closer = closer,
+            shutdownWaitMillis = shutdownWaitMillis,
+            monotonicMillis = monotonicMillis,
         )
     }
 

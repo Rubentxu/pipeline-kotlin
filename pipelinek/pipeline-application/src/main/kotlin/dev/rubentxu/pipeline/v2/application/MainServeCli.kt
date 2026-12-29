@@ -306,6 +306,23 @@ internal sealed interface ServeComposition {
 
         private val telemetryClosed = AtomicBoolean(false)
 
+        private val serverClosed = AtomicBoolean(false)
+
+        private val storeClosed = AtomicBoolean(false)
+
+        private val credentialsClosed = AtomicBoolean(false)
+
+        /**
+         * The lock that serializes two closings arriving at once.
+         *
+         * The shutdown hook and the end of the verb can both close the
+         * service in the same moment. Without the lock, both would walk
+         * the pieces in parallel and the second could reach the store
+         * while the first is still stopping the children; with it, the
+         * second waits and then finds every piece already given back.
+         */
+        private val closeLock = Any()
+
         /**
          * Stops the server, then the children it supervises, then the store, then the credential
          * provider, and the telemetry LAST: the requests that were answered while the service was
@@ -313,13 +330,38 @@ internal sealed interface ServeComposition {
          *
          * The telemetry is closed ONCE even when the shutdown hook and the end of the verb both
          * close the service: closing an exporter twice reports a loss that did not happen.
+         *
+         * ## A piece that fails does not skip the pieces behind it
+         *
+         * Each piece is attempted on its own: a server whose transport is
+         * already broken does not leave the children unsupervised, the
+         * store open or the telemetry unexported. The failure is absorbed
+         * here, at the end of the service's life, where there is nobody
+         * left to act on it — and the pieces behind it still happen.
+         *
+         * ## The store is not closed while a child still lives
+         *
+         * A watcher thread that outlived the shutdown budget may still
+         * write the terminal of its run in the store. Closing the store
+         * under it would write against a closed store, so the store is
+         * left open and a closing asked again later closes it when no
+         * child thread lives any more. The other pieces do not wait for
+         * that: they are given back in this same closing.
          */
         fun close() {
-            server.close()
-            supervisor.close()
-            store.close()
-            closeServiceCredentials(credentials)
-            if (telemetryClosed.compareAndSet(false, true)) runCatching { telemetry.close() }
+            synchronized(closeLock) {
+                if (serverClosed.compareAndSet(false, true)) runCatching { server.close() }
+                runCatching { supervisor.close() }
+                if (!supervisor.hasLiveSupervisedChildren() &&
+                    storeClosed.compareAndSet(false, true)
+                ) {
+                    runCatching { store.close() }
+                }
+                if (credentialsClosed.compareAndSet(false, true)) {
+                    closeServiceCredentials(credentials)
+                }
+                if (telemetryClosed.compareAndSet(false, true)) runCatching { telemetry.close() }
+            }
         }
     }
 

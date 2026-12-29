@@ -135,3 +135,88 @@ def gradle_lines(lines) -> list:
 def gradle_tasks(lines) -> set:
     return {tok for line in gradle_lines(lines) for tok in line.split() if tok.startswith(":")}
 
+
+def planned_guards(no_budget: bool = False) -> list:
+    names = RECORD_RE.findall(VERIFY_ALL.read_text(encoding="utf-8"))
+    names = [name for name in names if name != SEAL_GUARD]
+    if no_budget:
+        names = [name for name in names if name != CENSUS_GUARD]
+    return names
+
+
+def parse_plan(stdout: str) -> dict:
+    plan = {"stages": [], "counts": {}, "checks": None, "processes": None, "filters": None}
+    for line in stdout.splitlines():
+        match = re.match(r"  (\d)\. the .* of (\d+) module\(s\)", line)
+        if match:
+            plan["stages"].append(int(match.group(1)))
+            plan["counts"][int(match.group(1))] = int(match.group(2))
+            continue
+        match = re.match(r"  (\d)\. the checks .* \((\d+) checks\)", line)
+        if match:
+            plan["stages"].append(int(match.group(1)))
+            plan["checks"] = int(match.group(2))
+            continue
+        match = re.match(r"  (\d)\. ", line)
+        if match:
+            plan["stages"].append(int(match.group(1)))
+            continue
+        match = re.match(r"planned processes: (\d+)", line)
+        if match:
+            plan["processes"] = int(match.group(1))
+            continue
+        if line.startswith("filters in effect:"):
+            plan["filters"] = line
+    return plan
+
+
+def expected_processes(plan: dict, reduced_runs: int = 0) -> int:
+    # One build invocation and one reference review for stage 2, one
+    # invocation per lane that holds a task, and one process for the mutants
+    # of the selection by diff when no module was asked for.
+    total = plan["checks"] or 0
+    if plan["stages"] == [1]:
+        return total + reduced_runs
+    if 2 in plan["stages"]:
+        total += 2
+    for stage in (3, 4):
+        if plan["counts"].get(stage, 0) > 0:
+            total += 1
+    if 5 in plan["stages"]:
+        if plan["counts"].get(5, 0) > 0:
+            total += 1
+        if plan["filters"] is None or "module=none" in plan["filters"]:
+            total += 1
+    return total
+
+
+def classifier_runs(root: Path) -> list:
+    answer = subprocess.run(
+        ["python3", "scripts/classify-diff.py", "origin/main"], cwd=root,
+        capture_output=True, text=True, check=True,
+    ).stdout
+    return [line.split("\t", 1)[1] for line in answer.splitlines() if line.startswith("RUN\t")]
+
+
+class SyntheticTree(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(tempfile.mkdtemp(prefix="verify-plan."))
+        build_tree(cls.root)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    def setUp(self):
+        git(self.root, "reset", "-q", "--hard", "origin/main")
+        git(self.root, "clean", "-fdq")
+        shutil.copy(REPO / "scripts" / "classify-diff.py", self.root / "scripts" / "classify-diff.py")
+        (self.root / "record.txt").unlink(missing_ok=True)
+
+    def list_plan(self, *args):
+        result = run_gate(self.root, *args, "--list")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        return result, parse_plan(result.stdout)
+
+

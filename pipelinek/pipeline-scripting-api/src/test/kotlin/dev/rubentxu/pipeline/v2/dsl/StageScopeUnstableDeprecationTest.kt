@@ -1,6 +1,7 @@
 package dev.rubentxu.pipeline.v2.dsl
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -34,6 +35,10 @@ class StageScopeUnstableDeprecationTest {
         assertTrue(
             deprecated.message.contains("StageMarkedUnstable"),
             "the notice still names the rewrite the compiler performs",
+        )
+        assertFalse(
+            deprecated.message.contains("emitEvent"),
+            "the notice suggests no DSL verb the public surface does not offer",
         )
     }
 

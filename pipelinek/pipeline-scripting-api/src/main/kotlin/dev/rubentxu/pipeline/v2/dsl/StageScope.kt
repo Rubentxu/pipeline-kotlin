@@ -178,11 +178,21 @@ open class StageScope(
      * Marks the current stage as unstable (soft warning, pipeline continues).
      * Jenkins verbatim:
      * `unstable(message: String)`
+     *
+     * Deprecated, but still functional: the compiler rewrites this call into
+     * `core.emit.event(StageMarkedUnstable)` followed by `core.sh(exit 0)`,
+     * so the stage is marked unstable and the steps that follow still run.
+     * There is no single-call DSL verb that writes that pair, so no
+     * replacement is suggested; keep using this call until a supported
+     * replacement exists.
+     *
      * @param message User-visible message describing the instability
 */
     @Deprecated(
-        message = "unstable is rewritten into core.emit.event(StageMarkedUnstable) + core.sh(exit 0). "
-            + "Use emitEvent('StageMarkedUnstable', ...) instead.",
+        message = "unstable is rewritten at compile time into " +
+            "core.emit.event(StageMarkedUnstable) + core.sh(exit 0), so the stage " +
+            "is marked unstable and the pipeline continues. There is no " +
+            "single-call DSL replacement for that pair; keep using unstable.",
     )
     fun unstable(message: String) {
         ErrorHandlingStepBuilders.unstable(this, message)

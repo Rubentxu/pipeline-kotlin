@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -244,6 +245,46 @@ class LeaseClosePropagationTest {
         assertEquals(0L, diagnosis.discarded, "and nothing was displaced")
     }
 
+    @Test
+    fun `a transport that fails to close reaches the lease by its broker step and its own step`(@TempDir root: Path) {
+        val directory = Files.createDirectory(root.resolve("lease-dir"))
+        val lease = RunBrokerLease(
+            directory = directory,
+            broker = RunCredentialBroker(
+                FailingCloseTransport(IOException("token=sensitive-value at /private/path")),
+                "session-token",
+                emptySet(),
+                null,
+            ),
+            toolBroker = RunToolBroker(
+                FailingCloseTransport(IOException("tool token=sensitive-value at /private/path")),
+                "session-token",
+                InertToolPort,
+            ),
+            owned = null,
+            ownedToolPort = null,
+            servesCredentials = true,
+            servesTools = true,
+        )
+        val failure = assertThrows(RunBrokerCloseException::class.java) { lease.close() }
+        assertEquals(listOf("broker", "tools"), failure.failures.map { it.step }, "each broker is its own lease step")
+        assertEquals(
+            listOf(listOf("transport"), listOf("transport")),
+            failure.failures.map { failureOf -> (failureOf.cause as BrokerCloseException).failures.map { it.step } },
+            "and each broker names the transport step that failed inside it",
+        )
+        assertEquals(
+            listOf("BrokerCloseException", "BrokerCloseException"), failure.failures.map { it.kind },
+            "the lease diagnosis travels by kind",
+        )
+        assertFalse(
+            failure.message!!.contains("sensitive-value") || failure.message!!.contains("/private/path"),
+            "nor does what the transport failure said travel into the lease message",
+        )
+        assertFalse(Files.exists(directory), "the directory still went away behind the broker failures")
+        lease.close()
+    }
+
     /** The real preparation, with inert collaborators: closing a lease touches none of them. */
     private fun preparation(root: Path): ServiceStartPreparation {
         val registry = assertInstanceOf(
@@ -266,6 +307,15 @@ class LeaseClosePropagationTest {
         override fun close() {
             attempts.incrementAndGet()
             throw IllegalStateException("token=sensitive-value at /private/path")
+        }
+    }
+
+    /** A transport that ends at once and fails to close with the failure it was given. */
+    private class FailingCloseTransport(private val failure: IOException) : ServiceTransport {
+        override fun accept(): ServiceConnection? = null
+
+        override fun close() {
+            throw failure
         }
     }
 

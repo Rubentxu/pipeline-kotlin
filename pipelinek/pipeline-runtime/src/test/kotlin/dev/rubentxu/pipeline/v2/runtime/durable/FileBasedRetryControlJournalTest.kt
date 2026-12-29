@@ -218,7 +218,7 @@ class FileBasedRetryControlJournalTest {
 
     @Test
     fun malformedJsonIsRejectedWithoutEchoingContent() {
-        assertRejectedWithoutEcho("SENTINEL-JSON", "not valid JSON", "SENTINEL-JSON")
+        assertRejectedWithoutEcho("{SENTINEL-JSON", "not valid JSON", "SENTINEL-JSON")
     }
 
     @Test

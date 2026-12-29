@@ -9,10 +9,6 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.Path
@@ -185,41 +181,45 @@ class FileBasedWaitUntilControlJournal(
         }
         val text = Files.readString(file, Charsets.UTF_8)
         return try {
-            val obj = JSON.parseToJsonElement(text).jsonObject
-            val storedOpId = obj["controlOpId"]?.jsonPrimitive?.content
-            if (storedOpId != null && storedOpId != controlOpId) {
-                throw WaitUntilControlJournalDivergenceException(
-                    "control file for $controlOpId maps to a different identity: $storedOpId",
-                )
-            }
-            val schemaVersion = supportedSchemaVersion(obj["schemaVersion"], file)
-            val fingerprint = obj["fingerprint"]?.jsonPrimitive?.content ?: ""
+            val obj = controlFileRootOrThrow(
+                JSON.parseToJsonElement(text), file, ::WaitUntilControlJournalDivergenceException,
+            )
+            requireControlIdentity(
+                obj["controlOpId"], controlOpId, file, ::WaitUntilControlJournalDivergenceException,
+            )
+            val schemaVersion = supportedControlSchemaVersion(
+                obj["schemaVersion"], WaitUntilControlJournal.SCHEMA_VERSION, file,
+                ::WaitUntilControlJournalDivergenceException,
+            )
+            val fingerprint = controlFingerprintFieldOrThrow(
+                obj["fingerprint"], file, ::WaitUntilControlJournalDivergenceException,
+            )
             if (fingerprint.isNotEmpty()) {
-                requireFingerprintHex(fingerprint, file)
+                requireControlFingerprintHex(fingerprint, file, ::WaitUntilControlJournalDivergenceException)
             }
-            val attemptsJson = obj["attempts"]?.jsonArray ?: buildJsonArray { }
+            val attemptsJson = controlAttemptsOrThrow(
+                obj["attempts"], file, ::WaitUntilControlJournalDivergenceException,
+            )
             val attempts = attemptsJson.map { el ->
-                val ao = el.jsonObject
-                val attempt = ao["attempt"]?.jsonPrimitive?.content?.toIntOrNull()
-                    ?: throw WaitUntilControlJournalDivergenceException("attempt missing in $file")
-                if (attempt < 1) {
-                    throw WaitUntilControlJournalDivergenceException(
-                        "attempt must be >= 1 in $file, got $attempt",
-                    )
-                }
-                val rowFingerprint = ao["fingerprint"]?.jsonPrimitive?.content
-                    ?.takeIf { it.isNotEmpty() } ?: fingerprint
+                val ao = controlAttemptObjectOrThrow(el, file, ::WaitUntilControlJournalDivergenceException)
+                val rowFingerprint = controlFingerprintFieldOrThrow(
+                    ao["fingerprint"], file, ::WaitUntilControlJournalDivergenceException,
+                ).takeIf { it.isNotEmpty() } ?: fingerprint
                 if (rowFingerprint.isNotEmpty()) {
-                    requireFingerprintHex(rowFingerprint, file)
+                    requireControlFingerprintHex(rowFingerprint, file, ::WaitUntilControlJournalDivergenceException)
                 }
                 PersistedWaitUntilAttempt(
-                    attempt = attempt,
+                    attempt = controlAttemptOrdinalOrThrow(
+                        ao["attempt"], file, ::WaitUntilControlJournalDivergenceException,
+                    ),
                     status = operationStatusOrThrow(
-                        raw = ao["status"]?.jsonPrimitive?.content,
+                        raw = controlStringFieldOrNull(ao["status"]),
                         file = file,
                         divergence = ::WaitUntilControlJournalDivergenceException,
                     ),
-                    currentBackoffMs = ao["currentBackoffMs"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L,
+                    currentBackoffMs = controlBackoffMsOrThrow(
+                        ao["currentBackoffMs"], file, ::WaitUntilControlJournalDivergenceException,
+                    ),
                     fingerprint = rowFingerprint,
                 )
             }
@@ -227,35 +227,11 @@ class FileBasedWaitUntilControlJournal(
             WaitUntilControlFile(schemaVersion, controlOpId, fingerprint, attempts)
         } catch (e: SerializationException) {
             throw WaitUntilControlJournalDivergenceException(
-                "control file corrupted at $file: ${e.message}",
+                "control file corrupted at $file: not valid JSON",
             )
         } catch (e: IllegalArgumentException) {
             throw WaitUntilControlJournalDivergenceException(
-                "control file corrupted at $file: ${e.message}",
-            )
-        }
-    }
-
-    private fun supportedSchemaVersion(versionElement: kotlinx.serialization.json.JsonElement?, file: Path): Int {
-        if (versionElement == null) return WaitUntilControlJournal.SCHEMA_VERSION
-        val version = versionElement.jsonPrimitive.intOrNull
-            ?: throw WaitUntilControlJournalDivergenceException(
-                "schemaVersion malformed in $file",
-            )
-        if (version != WaitUntilControlJournal.SCHEMA_VERSION) {
-            throw WaitUntilControlJournalDivergenceException(
-                "unsupported schemaVersion $version in $file; " +
-                    "supported is ${WaitUntilControlJournal.SCHEMA_VERSION}",
-            )
-        }
-        return version
-    }
-
-    private fun requireFingerprintHex(value: String, file: Path) {
-        val valid = value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
-        if (!valid) {
-            throw WaitUntilControlJournalDivergenceException(
-                "fingerprint malformed in $file",
+                "control file corrupted at $file",
             )
         }
     }

@@ -122,6 +122,135 @@ class ServiceLaunchOwnershipTest {
     }
 
     @Test
+    fun `every absorbed cleanup failure of a closing is diagnosed once, with the first cause preserved`() {
+        val settled = Recording(
+            closeLeaseThrows = true,
+            releaseSlotThrows = true,
+            failClaimThrows = true,
+        )
+        val ownership = settled.ownership()
+        val refusal = ServiceRefusal.RunStartRefused("first-cause", "the broker store is down")
+
+        assertTrue(
+            ownership.failBeforeTransfer(refusal),
+            "the launch closes even when every cleanup step fails",
+        )
+        assertEquals(
+            listOf(
+                CleanupFailure("close-lease", "IllegalStateException"),
+                CleanupFailure("release-slot", "IllegalStateException"),
+                CleanupFailure("fail-claim", "IllegalStateException"),
+            ),
+            settled.cleanupFailures.toList(),
+            "each absorbed failure is diagnosed once, by the step that failed, in closing order",
+        )
+        assertEquals(1, settled.leaseCloseAttempts.get(), "the broker close was attempted once")
+        assertEquals(1, settled.slotReleaseAttempts.get(), "the slot release was attempted once")
+        assertEquals(1, settled.failClaimAttempts.get(), "the claim release was attempted once")
+
+        assertFalse(
+            ownership.failBeforeTransfer(ServiceRefusal.RunStartRefused("late", "late")),
+            "a closed launch does not close again",
+        )
+        assertEquals(
+            3,
+            settled.cleanupFailures.size,
+            "and no step is attempted —or diagnosed— a second time",
+        )
+        assertEquals(1, settled.slotReleaseAttempts.get(), "without giving the slot back twice")
+    }
+
+    @Test
+    fun `the child closing diagnoses its absorbed failures once, without a second attempt`() {
+        val settled = Recording(
+            closeLeaseThrows = true,
+            releaseSlotThrows = true,
+        )
+        val ownership = settled.ownership()
+        assertTrue(ownership.transferToChild(), "the launch moved to the child")
+
+        ownership.closeLeaseOnce()
+        ownership.closeLeaseOnce()
+        ownership.releaseSlotOnce()
+        ownership.releaseSlotOnce()
+
+        assertEquals(
+            listOf(
+                CleanupFailure("close-lease", "IllegalStateException"),
+                CleanupFailure("release-slot", "IllegalStateException"),
+            ),
+            settled.cleanupFailures.toList(),
+            "the child closing diagnoses each absorbed failure once",
+        )
+        assertEquals(1, settled.leaseCloseAttempts.get(), "the broker close was attempted once")
+        assertEquals(1, settled.slotReleaseAttempts.get(), "the slot release was attempted once")
+    }
+
+    @Test
+    fun `a completion failure is operational and is not a cleanup diagnosis`() {
+        val settled = Recording(completeThrows = true)
+        val ownership = settled.ownership()
+        val record = ServiceStartRecord(
+            digest = "digest-1",
+            runId = "run-1",
+            correlationId = "correlation-1",
+            ownerId = "owner-1",
+            startedAtMs = 1700L,
+        )
+
+        assertThrows(IllegalStateException::class.java) {
+            ownership.completeClaim(record)
+        }
+        assertTrue(
+            settled.cleanupFailures.isEmpty(),
+            "the failure the caller answers is not told as a cleanup failure",
+        )
+    }
+
+    @Test
+    fun `the diagnosis carries the step and the kind, never the message`() {
+        val settled = Recording(
+            closeLeaseThrows = true,
+            failureMessage = "token=sensitive-value at /private/path with process content",
+        )
+        val ownership = settled.ownership()
+
+        ownership.closeLeaseOnce()
+
+        val failure = settled.cleanupFailures.single()
+        assertEquals("close-lease", failure.operation, "the step that failed is named")
+        assertEquals("IllegalStateException", failure.kind, "the kind of the failure is named")
+        assertFalse(
+            failure.toString().contains("sensitive-value"),
+            "the message of the failure does not travel into the diagnosis",
+        )
+        assertFalse(
+            failure.toString().contains("/private/path"),
+            "nor does what the message named",
+        )
+    }
+
+    @Test
+    fun `a diagnosis sink that fails does not skip the rest of the closing`() {
+        val settled = Recording(
+            closeLeaseThrows = true,
+            releaseSlotThrows = true,
+            failClaimThrows = true,
+            sinkThrows = true,
+        )
+        val ownership = settled.ownership()
+        val refusal = ServiceRefusal.RunStartRefused("first-cause", "the broker store is down")
+
+        assertTrue(
+            ownership.failBeforeTransfer(refusal),
+            "the launch closes even when the diagnosis cannot be told",
+        )
+        assertEquals(1, settled.leaseCloseAttempts.get(), "the broker close was attempted")
+        assertEquals(1, settled.slotReleaseAttempts.get(), "the slot release was attempted")
+        assertEquals(1, settled.failClaimAttempts.get(), "and the claim release was still attempted last")
+    }
+
+    @Test
     fun `the claim is settled once between failure and completion`() {
         val settled = Recording()
         val ownership = settled.ownership()
@@ -176,6 +305,9 @@ class ServiceLaunchOwnershipTest {
         private val closeLeaseThrows: Boolean = false,
         private val releaseSlotThrows: Boolean = false,
         private val completeThrows: Boolean = false,
+        private val failClaimThrows: Boolean = false,
+        private val failureMessage: String = "the cleanup step failed",
+        private val sinkThrows: Boolean = false,
     ) {
 
         /** How many times the slot release was attempted. */
@@ -190,6 +322,12 @@ class ServiceLaunchOwnershipTest {
         /** The claims completed with their record. */
         val completedClaims = Collections.synchronizedList(mutableListOf<Pair<String, ServiceStartRecord>>())
 
+        /** How many times the claim release was attempted. */
+        val failClaimAttempts = AtomicInteger(0)
+
+        /** The cleanup failures diagnosed while closing, in absorption order. */
+        val cleanupFailures = Collections.synchronizedList(mutableListOf<CleanupFailure>())
+
         /** How many slot releases landed without failing. */
         val slotReleases = AtomicInteger(0)
 
@@ -199,20 +337,28 @@ class ServiceLaunchOwnershipTest {
         /** The ownership these doors settle. */
         fun ownership(): LaunchOwnership = LaunchOwnership(
             key = "key-1",
-            failClaimOf = { claimKey, refusal -> failedClaims += claimKey to refusal },
+            failClaimOf = { claimKey, refusal ->
+                failClaimAttempts.incrementAndGet()
+                if (failClaimThrows) throw IllegalStateException(failureMessage)
+                failedClaims += claimKey to refusal
+            },
             completeClaimOf = { claimKey, record ->
                 if (completeThrows) throw IllegalStateException("the record cannot be written")
                 completedClaims += claimKey to record
             },
             releaseSlotOf = {
                 slotReleaseAttempts.incrementAndGet()
-                if (releaseSlotThrows) throw IllegalStateException("the budget cannot count back")
+                if (releaseSlotThrows) throw IllegalStateException(failureMessage)
                 slotReleases.incrementAndGet()
             },
             closeLeaseOf = {
                 leaseCloseAttempts.incrementAndGet()
-                if (closeLeaseThrows) throw IllegalStateException("the broker cannot close")
+                if (closeLeaseThrows) throw IllegalStateException(failureMessage)
                 leaseCloses.incrementAndGet()
+            },
+            onCleanupFailure = { failure ->
+                if (sinkThrows) throw IllegalStateException("the sink is down")
+                cleanupFailures += failure
             },
         )
     }

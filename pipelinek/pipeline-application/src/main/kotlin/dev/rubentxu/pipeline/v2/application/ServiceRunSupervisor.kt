@@ -22,6 +22,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -577,6 +578,16 @@ internal class ServiceRunSupervisor(
             SystemClock(),
             OutputPlaneSupervisedRunOutputSealer(Path.of(runPolicy.controlRoot)),
         ),
+    /**
+     * Where a cleanup failure absorbed while closing a run is told.
+     *
+     * One diagnosis per absorbed failure: the closing step that failed and
+     * the KIND of failure, never its message. Every diagnosis is also kept
+     * in [cleanupFailures] whether or not a sink was given, so the fact is
+     * readable after the closing that absorbed it. A sink that itself fails
+     * is absorbed the same way: it must not skip the steps behind it.
+     */
+    private val onCleanupFailure: (CleanupFailure) -> Unit = {},
 ) : ServiceRunStarter, ServiceRunEnder, AutoCloseable {
 
     /** The children this service is watching right now. */
@@ -613,6 +624,39 @@ internal class ServiceRunSupervisor(
      * leak no test can see.
      */
     internal fun supervisedRunsInFlight(): Int = liveRuns.get()
+
+    /**
+     * The cleanup failures absorbed while closing the runs of this service,
+     * in the order they were absorbed.
+     *
+     * A closing that absorbed a failure used to leave no trace of it:
+     * trying to close and closing well were indistinguishable. This log is
+     * the trace — kept whether or not a sink was given, so a reader can ask
+     * afterwards what the closing absorbed. It holds no messages: only the
+     * step that failed and the kind of failure.
+     */
+    private val cleanupFailureLog = Collections.synchronizedList(mutableListOf<CleanupFailure>())
+
+    /** A snapshot of the cleanup failures absorbed so far, in absorption order. */
+    internal fun cleanupFailures(): List<CleanupFailure> =
+        synchronized(cleanupFailureLog) { cleanupFailureLog.toList() }
+
+    /**
+     * Keeps [failure] and tells it to the sink.
+     *
+     * The keeping comes first, so the diagnosis survives a sink that
+     * cannot take it; the sink's own failure is absorbed here for the same
+     * reason the failure it reports was: neither may skip the closing
+     * steps behind this one.
+     */
+    private fun recordCleanupFailure(failure: CleanupFailure) {
+        cleanupFailureLog += failure
+        try {
+            onCleanupFailure(failure)
+        } catch (_: Exception) {
+            // The diagnosis is already kept; the closing goes on.
+        }
+    }
 
     /**
      * The lock that guards the state of the archive.
@@ -738,6 +782,7 @@ internal class ServiceRunSupervisor(
             completeClaimOf = { claimKey, record -> registry.complete(claimKey, record) },
             releaseSlotOf = { liveRuns.decrementAndGet() },
             closeLeaseOf = { lease -> preparation.closeLease(lease) },
+            onCleanupFailure = { failure -> recordCleanupFailure(failure) },
         )
         return when (val outcome = preparation.prepareLaunch(prepared, ownership)) {
             is ServiceStartPreparation.LaunchOutcome.Refused -> outcome.outcome
@@ -994,35 +1039,41 @@ internal class ServiceRunSupervisor(
             // The archive the child was writing is published BEFORE anything
             // else, because the child is already gone: the JVM wrote the
             // archive when it exited, and the file it wrote is whole.
-            runCleanup { publishArchive(training) }
+            runCleanup("publish-archive") { publishArchive(training) }
             ownership.closeLeaseOnce()
-            runCleanup { closeRunWithoutTerminal(supervision, end) }
-            runCleanup { supervision.over(supervised) }
-            runCleanup { liveJobs.remove(job) }
-            runCleanup { liveThreads.remove(Thread.currentThread()) }
+            runCleanup("close-run") { closeRunWithoutTerminal(supervision, end) }
+            runCleanup("supervision-over") { supervision.over(supervised) }
+            runCleanup("remove-job") { liveJobs.remove(job) }
+            runCleanup("remove-thread") { liveThreads.remove(Thread.currentThread()) }
             // The slot the budget gave to this run is given back through the
             // ownership, here and nowhere else once the child owns the
             // launch: one run, one slot, one decrement. A counter that is
             // incremented twice and decremented once is a budget that leaks,
             // and a budget that leaks refuses every run after the fourth.
             ownership.releaseSlotOnce()
-            runCleanup { watcher.signalFinished() }
+            runCleanup("signal-finished") { watcher.signalFinished() }
         }
     }
 
     /**
-     * Runs one step of the child's closing, and nothing when it fails.
+     * Runs one step of the child's closing. A failure of the step is told
+     * as a cleanup diagnosis for [operation], and nothing more.
      *
      * The step's own failure is not the run's failure —the end already
      * carries what failed in the child— and letting it escape would skip
      * every fact behind it in the closing order. What the step guards is
      * the ORDER, not the step: each helper keeps its own silence where it
-     * already had one.
+     * already had one. The failure is recorded with the KIND of failure
+     * and never with its message: the message may name a resource, a
+     * credential or the content of a process, and none of that belongs in
+     * the diagnosis. The diagnosis says that this step failed while
+     * closing; the cause of the run's end stays where it was settled.
      */
-    private fun runCleanup(step: () -> Unit) {
+    private fun runCleanup(operation: String, step: () -> Unit) {
         try {
             step()
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            recordCleanupFailure(CleanupFailure(operation, failure.javaClass.simpleName))
             // The facts behind this one still have to be settled.
         }
     }
@@ -1136,8 +1187,12 @@ internal class ServiceRunSupervisor(
                 Files.move(file, target, StandardCopyOption.REPLACE_EXISTING)
             }
             synchronized(archiveLock) { archiveTrained = true }
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
             deleteQuietly(file)
+            // The failure travels to the closing step that called this one,
+            // which tells it as a cleanup diagnosis: publishing was
+            // attempted, and it did not land.
+            throw failure
         } finally {
             synchronized(archiveLock) { archiveTraining = false }
         }
@@ -1194,17 +1249,15 @@ internal class ServiceRunSupervisor(
      *
      * Because the run is the one that is broken, not the service: a store
      * that refuses the write leaves the run open, and the operator sees that
-     * in the store itself. The service keeps serving the other runs.
+     * in the store itself. The service keeps serving the other runs. The
+     * failure is not swallowed HERE: it travels to the closing step that
+     * called this one, which tells it as a cleanup diagnosis for this run
+     * and goes on with the steps behind it.
      */
     private fun closeRunWithoutTerminal(supervision: Supervision, end: SupervisedRunEnd?) {
         val runId = supervision.runId() ?: return
         if (end == null || supervision.isClosedByRequest()) return
-        try {
-            closer.closeWithoutTerminal(runId, end)
-        } catch (_: Exception) {
-            // The run stays open, and the store says so. The service keeps
-            // serving: a run that cannot be closed is not a reason to stop.
-        }
+        closer.closeWithoutTerminal(runId, end)
     }
 
     /**
@@ -1477,6 +1530,32 @@ internal class ServiceRunSupervisor(
  * agree, whichever comes first.
  */
 /**
+ * One closing step that failed while a run was being closed, and was
+ * absorbed so the closing could go on.
+ *
+ * [operation] names the step that was attempted —closing the broker,
+ * giving the slot back, releasing the claim, publishing the archive,
+ * closing the run, and so on— and [kind] is the simple name of the class
+ * of the failure. The failure's MESSAGE is deliberately not carried: a
+ * message may name a path, a credential or the content of a process, and
+ * none of that belongs in a diagnosis. What the reader needs is that the
+ * step was attempted and did not land, and of what kind it failed.
+ *
+ * A cleanup failure is not an operational one, and the two stay apart: an
+ * operational failure —the claim that could not be completed, the child
+ * that failed— travels to the caller that owns it and is never told here.
+ * This type is only for the failures the closing absorbed on purpose, so
+ * that absorbing them does not also erase them.
+ *
+ * @property operation the closing step that failed, by its fixed name.
+ * @property kind the simple name of the failure's class.
+ */
+internal data class CleanupFailure(
+    val operation: String,
+    val kind: String,
+)
+
+/**
  * The ownership of ONE start: the slot it took, the broker it opened and the
  * claim it made, from the moment the slot is taken until the child is over.
  *
@@ -1497,7 +1576,10 @@ internal class ServiceRunSupervisor(
  * time and one time only. A cleanup step that itself fails does not replace
  * the refusal the caller already holds, and does not skip the steps behind
  * it: the first cause is the one in the refusal, and the rest of the cleanup
- * still runs.
+ * still runs. The failure is told, once, to the diagnosis the ownership was
+ * given: the step that failed and the kind of failure, never its message.
+ * A cleanup failure is not the refusal the caller holds, and the two must
+ * stay distinguishable for whoever reads the diagnosis.
  *
  * ## The claim is settled apart from the slot and the broker
  *
@@ -1520,6 +1602,7 @@ internal class LaunchOwnership(
     private val completeClaimOf: (String, ServiceStartRecord) -> Unit,
     private val releaseSlotOf: () -> Unit,
     private val closeLeaseOf: (RunBrokerLease?) -> Unit,
+    private val onCleanupFailure: (CleanupFailure) -> Unit = {},
 ) {
 
     /** Where the launch stands between prepared, owned by the child and closed. */
@@ -1598,7 +1681,8 @@ internal class LaunchOwnership(
         val claimKey = key ?: return true
         try {
             failClaimOf(claimKey, refusal)
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            reportCleanupFailure("fail-claim", failure)
             // The refusal is already the caller's answer; a registry that
             // cannot record it must not replace it with an exception, nor
             // unsettle a claim the caller has already been told about.
@@ -1644,20 +1728,45 @@ internal class LaunchOwnership(
         if (!slotReleased.compareAndSet(false, true)) return
         try {
             releaseSlotOf()
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            reportCleanupFailure("release-slot", failure)
             // A budget that cannot count back must not skip the facts that
             // follow it in the caller, and must not be counted twice either.
         }
         markClosed()
     }
 
-    /** Closes a broker without letting its failure replace the fact being settled. */
+    /**
+     * Closes a broker without letting its failure replace the fact being settled.
+     *
+     * The failure is told as a cleanup diagnosis for closing the broker:
+     * what a broker that cannot be closed leaves is swept at the next
+     * start, and failing here would skip the facts behind it — but
+     * absorbing the failure must not erase that it happened.
+     */
     private fun closeQuietly(opened: RunBrokerLease?) {
         try {
             closeLeaseOf(opened)
+        } catch (failure: Exception) {
+            reportCleanupFailure("close-lease", failure)
+        }
+    }
+
+    /**
+     * Tells one absorbed cleanup failure to the diagnosis sink.
+     *
+     * Only the step and the KIND of the failure travel: the message is
+     * left behind on purpose, because it may carry what no diagnosis
+     * should repeat. A sink that itself fails is absorbed here — the
+     * settlement that absorbed [failure] still has to be completed by
+     * its caller, and a broken diagnosis must not skip the facts behind
+     * this settlement either.
+     */
+    private fun reportCleanupFailure(operation: String, failure: Exception) {
+        try {
+            onCleanupFailure(CleanupFailure(operation, failure.javaClass.simpleName))
         } catch (_: Exception) {
-            // What a broker that cannot be closed leaves is swept at the
-            // next start; failing here would skip the facts behind it.
+            // The closing that absorbed the failure goes on without it.
         }
     }
 

@@ -136,19 +136,61 @@ internal abstract class RunBrokerSkeleton(
         }
     }
 
-    /** Stops answering and releases the transport. Idempotent. */
+    /**
+     * Stops answering and releases the transport. Idempotent.
+     *
+     * Every step is attempted once, whatever the steps before it did: a transport that fails
+     * to close does not spare the threads, and threads that do not end inside the join do not
+     * hide behind a transport that closed. What failed is told apart by step in a
+     * [BrokerCloseException] naming the resources that are still running, so a caller closing
+     * through a lease diagnoses the broker step instead of believing the broker stopped. An
+     * interruption of the closing thread is recorded as its own failure and the interrupt is
+     * restored before the exception travels.
+     *
+     * @throws BrokerCloseException when the transport could not be closed or a thread did not
+     *   end inside the join.
+     */
     open override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        val failures = mutableListOf<BrokerCloseFailure>()
+        var interrupted = false
         try {
             transport.close()
-        } catch (_: Exception) {
-            // The transport is going away either way.
+        } catch (failure: Exception) {
+            if (failure is InterruptedException) interrupted = true
+            failures += BrokerCloseFailure(STEP_TRANSPORT, failure)
         }
         workers.shutdownNow()
         acceptor.interrupt()
+        var acceptorStillRunning = false
+        var workersStillRunning = false
         if (Thread.currentThread() !== acceptor) {
-            acceptor.join(JOIN_MILLIS)
-            workers.awaitTermination(JOIN_MILLIS, TimeUnit.MILLISECONDS)
+            var acceptorJoined = true
+            try {
+                acceptor.join(JOIN_MILLIS)
+            } catch (failure: InterruptedException) {
+                acceptorJoined = false
+                interrupted = true
+                failures += BrokerCloseFailure(STEP_ACCEPTOR, failure)
+            }
+            acceptorStillRunning = acceptor.isAlive
+            if (acceptorJoined && acceptorStillRunning) {
+                failures += BrokerCloseFailure(STEP_ACCEPTOR, TimeoutException(ACCEPTOR_TIMEOUT_MESSAGE))
+            }
+            try {
+                if (!workers.awaitTermination(JOIN_MILLIS, TimeUnit.MILLISECONDS)) {
+                    workersStillRunning = true
+                    failures += BrokerCloseFailure(STEP_WORKERS, TimeoutException(WORKERS_TIMEOUT_MESSAGE))
+                }
+            } catch (failure: InterruptedException) {
+                interrupted = true
+                workersStillRunning = !workers.isTerminated
+                failures += BrokerCloseFailure(STEP_WORKERS, failure)
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt()
+        if (failures.isNotEmpty()) {
+            throw BrokerCloseException(failures, acceptorStillRunning, workersStillRunning)
         }
     }
 

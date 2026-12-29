@@ -244,8 +244,12 @@ class RunBrokerContractTest {
             toolTransport.offer(toolConnection)
             assertTrue(toolEntered.await(10, TimeUnit.SECONDS), "the tool worker picked the request up")
 
-            val credentialElapsed = elapsedMillis { credentialBroker.close() }
-            val toolElapsed = elapsedMillis { toolBroker.close() }
+            val credentialStarted = System.nanoTime()
+            val credentialThrown = assertThrows(BrokerCloseException::class.java) { credentialBroker.close() }
+            val credentialElapsed = (System.nanoTime() - credentialStarted) / 1_000_000L
+            val toolStarted = System.nanoTime()
+            val toolThrown = assertThrows(BrokerCloseException::class.java) { toolBroker.close() }
+            val toolElapsed = (System.nanoTime() - toolStarted) / 1_000_000L
 
             assertTrue(
                 credentialElapsed in 1_500L..10_000L,
@@ -255,11 +259,74 @@ class RunBrokerContractTest {
                 toolElapsed in 1_500L..10_000L,
                 "the tool close waited out its join and no longer: ${toolElapsed}ms",
             )
+            assertEquals(
+                listOf(RunBrokerSkeleton.STEP_WORKERS), credentialThrown.failures.map { it.step },
+                "the credential workers are the step that did not land",
+            )
+            assertEquals(
+                listOf(RunBrokerSkeleton.STEP_WORKERS), toolThrown.failures.map { it.step },
+                "and the tool workers are the same step",
+            )
+            assertEquals(listOf("TimeoutException"), credentialThrown.failures.map { it.kind })
+            assertEquals(listOf("TimeoutException"), toolThrown.failures.map { it.kind })
+            assertTrue(credentialThrown.workersStillRunning, "the held credential worker is named as still running")
+            assertTrue(toolThrown.workersStillRunning, "and so is the held tool worker")
+            assertFalse(credentialThrown.acceptorStillRunning || toolThrown.acceptorStillRunning, "no acceptor is left behind")
         } finally {
             credentialRelease.countDown()
             toolRelease.countDown()
             credentialBroker.close()
             toolBroker.close()
+        }
+    }
+
+    @Test
+    fun `an interrupted close of either broker attempts every step, names the interruption and restores the interrupt`() {
+        val credentialRelease = CountDownLatch(1)
+        val credentialEntered = CountDownLatch(1)
+        val credentialTransport = QueueTransport()
+        val credentialBroker = credentialBroker(
+            QueueTransportProvider(release = credentialRelease, entered = credentialEntered),
+            transport = credentialTransport,
+        ).start()
+
+        val toolRelease = CountDownLatch(1)
+        val toolEntered = CountDownLatch(1)
+        val toolTransport = QueueTransport()
+        val toolBroker = toolBroker(
+            toolTransport,
+            CountingToolPort(release = toolRelease, entered = toolEntered),
+        ).start()
+        try {
+            credentialTransport.offer(
+                ConnectionDouble(ServiceRead.Line(CredentialBrokerWire.encodeRequest(TOKEN, "deploy-key"))),
+            )
+            assertTrue(credentialEntered.await(10, TimeUnit.SECONDS), "the credential worker picked the request up")
+            toolTransport.offer(ConnectionDouble(ServiceRead.Line(ToolBrokerWire.encodeRelease(TOKEN, "key-1"))))
+            assertTrue(toolEntered.await(10, TimeUnit.SECONDS), "the tool worker picked the request up")
+
+            Thread.currentThread().interrupt()
+            val credentialThrown = assertThrows(BrokerCloseException::class.java) { credentialBroker.close() }
+            assertTrue(Thread.currentThread().isInterrupted, "the credential close restores the interrupt it met")
+            val toolThrown = assertThrows(BrokerCloseException::class.java) { toolBroker.close() }
+            assertTrue(Thread.currentThread().isInterrupted, "and so does the tool close")
+
+            assertTrue(
+                credentialThrown.failures.any { it.kind == "InterruptedException" },
+                "the credential interruption is its own failure: ${credentialThrown.failures.map { it.step to it.kind }}",
+            )
+            assertTrue(
+                toolThrown.failures.any { it.kind == "InterruptedException" },
+                "and the tool interruption is its own failure: ${toolThrown.failures.map { it.step to it.kind }}",
+            )
+            assertTrue(credentialThrown.workersStillRunning, "the impatient close names the credential workers it left")
+            assertTrue(toolThrown.workersStillRunning, "and the tool workers it left")
+            assertEquals(1, credentialTransport.closed.get(), "the credential transport was still released")
+            assertEquals(1, toolTransport.closed.get(), "and so was the tool transport")
+        } finally {
+            Thread.interrupted()
+            credentialRelease.countDown()
+            toolRelease.countDown()
         }
     }
 
@@ -282,12 +349,6 @@ class RunBrokerContractTest {
     )
 
     private fun releasedLatch(): CountDownLatch = CountDownLatch(1).apply { countDown() }
-
-    private fun elapsedMillis(block: () -> Unit): Long {
-        val started = System.nanoTime()
-        block()
-        return (System.nanoTime() - started) / 1_000_000L
-    }
 
     private fun awaitBrokerThreadsGone(name: String): Boolean {
         val deadline = System.nanoTime() + 10_000_000_000L

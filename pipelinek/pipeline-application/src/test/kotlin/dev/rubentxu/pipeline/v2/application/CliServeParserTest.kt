@@ -171,12 +171,12 @@ class CliServeParserTest {
     }
 
     private fun parsed(vararg words: String): ServeInvocation {
-        val result = CliServeParser.parse(words)
+        val result = CliServeParser.parse(words.copyOf())
         return assertInstanceOf(ServeParseResult.Parsed::class.java, result, "refused: $result").invocation
     }
 
     private fun rejected(vararg words: String): CliError {
-        val result = CliServeParser.parse(words)
+        val result = CliServeParser.parse(words.copyOf())
         return assertInstanceOf(ServeParseResult.Rejected::class.java, result, "parsed: $result").error
     }
 }

@@ -13,8 +13,10 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 
 /**
  * The per-attempt fingerprint is the contract a poll attempt ran under.
@@ -316,6 +318,27 @@ class FileBasedWaitUntilControlJournalTest {
             "currentBackoffMs missing",
             "SENTINEL-BACKOFF",
         )
+    }
+
+    @Test
+    fun nonAtomicMoveFallbackReplacesTheFileWhenAtomicMoveIsUnsupported() {
+        val tmp = dir.resolve("move-source.tmp")
+        val target = dir.resolve("move-target.json")
+        Files.writeString(tmp, "new")
+        Files.writeString(target, "old")
+        val seen = mutableListOf<String>()
+
+        replaceControlFile(tmp, target) { source, dest, options ->
+            seen += if (options.contains(StandardCopyOption.ATOMIC_MOVE)) "atomic" else "plain"
+            if (options.contains(StandardCopyOption.ATOMIC_MOVE)) {
+                throw AtomicMoveNotSupportedException(source.toString(), dest.toString(), "unsupported in test")
+            }
+            Files.move(source, dest, *options)
+        }
+
+        assertEquals(listOf("atomic", "plain"), seen)
+        assertEquals("new", Files.readString(target))
+        assertFalse(Files.exists(tmp))
     }
 
     @Test

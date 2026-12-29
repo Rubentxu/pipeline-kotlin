@@ -4,8 +4,6 @@ import dev.rubentxu.pipeline.v2.domain.CredentialsId
 import dev.rubentxu.pipeline.v2.domain.FailureKind
 import dev.rubentxu.pipeline.v2.domain.RuntimeConfig
 import dev.rubentxu.pipeline.v2.domain.scm.CheckoutSpec
-import dev.rubentxu.pipeline.v2.domain.scm.GitRemotePolicy
-import dev.rubentxu.pipeline.v2.domain.scm.GitScm
 import dev.rubentxu.pipeline.v2.domain.scm.Scm
 
 /**
@@ -261,7 +259,7 @@ open class StageScopeCore(
     }
 
     fun checkout(scm: Scm) {
-        sequence.declare(StepSpec.Checkout(scm))
+        ScmStepBuilders.checkout(sequence, scm)
     }
 
     /**
@@ -273,8 +271,7 @@ open class StageScopeCore(
      * scripts.
 */
     fun checkout(spec: CheckoutSpec) {
-        markCarrierConsumed(spec)
-        checkout(spec.scm)
+        ScmStepBuilders.checkout(sequence, carrierRegistry, spec)
     }
     /**
      * PURE_CONSTRUCTOR (the purity rule: no I/O, no clock, no emitted step): builds the
@@ -298,22 +295,8 @@ open class StageScopeCore(
         changelog: Boolean = true,
         poll: Boolean = true,
         relativeTargetDir: String = ".",
-    ): CheckoutSpec {
-        require(url.isNotBlank()) { "Missing required parameter: url" }
-        // The remote is checked HERE, where the author is, and again where the argv is
-        // built. git reads an argument that starts with `-` as an OPTION, so a remote
-        // shaped like `--upload-pack=…` is an instruction to run a program, not a
-        // repository to fetch. Refusing it while the pipeline is being written means the
-        // refusal names the mistake before anything runs, and nothing is left half done.
-        GitRemotePolicy.requireSafeRemote(url, branch)
-        // The carrier is registered as MUST_CONSUME. `checkout(..)` marks
-        // it consumed. Nothing else in this file names a builder, so a future
-        // PURE_BUILDER inherits the gate by calling this one method.
-        return registerMustConsume(
-            CheckoutSpec(GitScm(url, branch, credentialsId, changelog, poll, relativeTargetDir)),
-            "scmGit",
-        )
-    }
+    ): CheckoutSpec =
+        ScmStepBuilders.scmGit(carrierRegistry, url, branch, credentialsId, changelog, poll, relativeTargetDir)
 
     fun git(
         url: String,
@@ -322,10 +305,7 @@ open class StageScopeCore(
         changelog: Boolean = true,
         poll: Boolean = true,
     ) {
-        // `git(..)` is the consuming shape: it builds the carrier AND routes it
-        // to `checkout`, so the carrier is marked consumed here. Reading
-        // `..scm` is the consumption, not a separate statement.
-        checkout(scmGit(url, branch, credentialsId, changelog, poll, "."))
+        ScmStepBuilders.git(sequence, carrierRegistry, url, branch, credentialsId, changelog, poll)
     }
 
     /**

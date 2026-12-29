@@ -53,7 +53,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * @property servesCredentials whether this lease opened the credential broker of the run.
  * @property servesTools whether this lease opened the tool broker of the run.
  */
-internal class RunBrokerLease private constructor(
+internal open class RunBrokerLease internal constructor(
     val directory: Path,
     private val broker: RunCredentialBroker?,
     private val toolBroker: RunToolBroker?,
@@ -73,7 +73,7 @@ internal class RunBrokerLease private constructor(
      * controller, and only then is a provider closed, so that whatever it still holds for the
      * run is released after nothing can ask for more.
      */
-    override fun close() {
+    open override fun close() {
         if (!closed.compareAndSet(false, true)) return
         try {
             broker?.close()

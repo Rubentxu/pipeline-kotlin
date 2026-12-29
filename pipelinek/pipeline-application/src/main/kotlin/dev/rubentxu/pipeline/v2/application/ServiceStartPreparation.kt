@@ -785,16 +785,14 @@ internal class ServiceStartPreparation(
     /**
      * Closes the broker of a run, if it had one.
      *
-     * A broker that cannot be closed is not the run's failure: what it left on
-     * disk is swept when the service starts again, and the token it served is
-     * useless once the child is over.
+     * A failure to close it travels to the caller: the ownership that asked
+     * for the close diagnoses it as a cleanup failure, exactly once, and
+     * still settles the steps behind it. What a broker that cannot be
+     * closed leaves on disk is swept when the service starts again, and
+     * the token it served is useless once the child is over.
      */
     internal fun closeLease(lease: RunBrokerLease?) {
-        try {
-            lease?.close()
-        } catch (_: Exception) {
-            // Swept at the next start; failing here would skip the facts that must stay true.
-        }
+        lease?.close()
     }
 
     /**

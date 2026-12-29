@@ -676,6 +676,40 @@ if [[ -n "$by_diff_base" ]]; then
     fi
 fi
 
+# The checks of stage 1, in the order their verdicts are read.
+#
+# Each record is: <log title>|<script>|<log file>|<why the run fails>. An
+# empty title is a check whose output prints without a heading of its own.
+# This table is the plan's share of stage 1: the executor runs every record
+# here and reads the verdicts back in this order, so the first red check in
+# the table is still the check the run names.
+collect_stage1_guards() {
+    # --- The LOC census -------------------------------------------------------
+    # AGENTS.md section 4's contract: VERIFY_LOC <= 2 * PRODUCT_LOC. The census
+    # reads the Git index and the tracked files, so it needs no build output
+    # and it measures the tree that is about to be built.
+    #
+    # The census is the one record that the --no-budget option removes, and
+    # the stage says so on the output, so a reader of this run knows that it
+    # measured no lines.
+    if [[ "$skip_budget" != 1 ]]; then
+        plan_stage1_guards+=("|scripts/check-budgets.py|budget.out|stage 1: the LOC census")
+    fi
+
+    # --- The words a comment uses ---------------------------------------------
+    # A comment that names its ticket, its document section, or its commit is
+    # the comment that anchors the code to a process, not to its behaviour. The
+    # guard reads Kotlin, Java and proto sources, the pipeline entrypoints at
+    # the root, `.kts` and `.sh` files, and walks the comment stream
+    # tokenised by hand so a `//` inside a string literal stays a string.
+    #
+    # It does NOT go with the LOC census, and `--no-budget` does not skip it: a
+    # budget is a contract, and the guard is a check on the words the source
+    # says. Skipping it because the operator did not want the census of lines
+    # would be the wrong reason to stop saying what the code does.
+    plan_stage1_guards+=("comment provenance|scripts/check-comment-provenance.py|comments.out|stage 1: the comment provenance guard")
+}
+
 # --- The plan of this run -----------------------------------------------------
 #
 # The plan is resolved once, here, and nothing below decides again what runs:
@@ -720,6 +754,9 @@ plan_diff_mutants=0
 if [[ -z "$module_filter" ]]; then
     plan_diff_mutants=1
 fi
+
+plan_stage1_guards=()
+collect_stage1_guards
 
 # `--list` answers what the gate WOULD run and runs nothing: the same plan
 # the executor applies below, printed before the first stage so the answer
@@ -926,7 +963,7 @@ if want_stage 1; then
     # Each record is: <log title>|<script>|<log file>|<why the run fails>.
     # An empty title is a check whose output prints without a heading of its
     # own.
-    stage1_guards=()
+    stage1_guards=("${plan_stage1_guards[@]}")
 
     # --- The LOC census -------------------------------------------------------
     # AGENTS.md section 4's contract: VERIFY_LOC <= 2 * PRODUCT_LOC. The census
@@ -938,22 +975,7 @@ if want_stage 1; then
     # measured no lines.
     if [[ "$skip_budget" == 1 ]]; then
         log "stage 1/5  LOC census SKIPPED by --no-budget"
-    else
-        stage1_guards+=("|scripts/check-budgets.py|budget.out|stage 1: the LOC census")
     fi
-
-    # --- The words a comment uses ---------------------------------------------
-    # A comment that names its ticket, its document section, or its commit is
-    # the comment that anchors the code to a process, not to its behaviour. The
-    # guard reads Kotlin, Java and proto sources, the pipeline entrypoints at
-    # the root, `.kts` and `.sh` files, and walks the comment stream
-    # tokenised by hand so a `//` inside a string literal stays a string.
-    #
-    # It does NOT go with the LOC census, and `--no-budget` does not skip it: a
-    # budget is a contract, and the guard is a check on the words the source
-    # says. Skipping it because the operator did not want the census of lines
-    # would be the wrong reason to stop saying what the code does.
-    stage1_guards+=("comment provenance|scripts/check-comment-provenance.py|comments.out|stage 1: the comment provenance guard")
 
     # --- The serializer the static analysis can see ----------------------------
     # The `kotlinx.serialization` plugin generates a `serializer()` function in

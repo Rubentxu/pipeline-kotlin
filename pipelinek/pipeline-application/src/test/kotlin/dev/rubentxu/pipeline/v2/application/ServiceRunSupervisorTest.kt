@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.application
 
+import dev.rubentxu.pipeline.v2.service.ServiceProviderReference
 import dev.rubentxu.pipeline.v2.service.ServiceRefusal
 import dev.rubentxu.pipeline.v2.domain.CorrelationId
 import dev.rubentxu.pipeline.v2.domain.OptionDependency
@@ -1172,9 +1173,9 @@ class ServiceRunSupervisorTest {
                 "the survivor is kept in flight, not dropped",
             )
             assertEquals(
-                listOf(CleanupFailure("shutdown-wait", "ShutdownDeadlineExceeded")),
+                listOf(CleanupFailure("shutdown-wait", "InterruptedException")),
                 supervisor.cleanupDiagnosis().retained,
-                "the survivor the abandoned stop left behind was told",
+                "the survivor the abandoned stop left behind was told, and told apart from a deadline",
             )
         } finally {
             release.countDown()
@@ -1245,6 +1246,222 @@ class ServiceRunSupervisorTest {
     }
 
     /**
+     * A start paused before its child is launched meets a closing supervisor.
+     *
+     * The start is held inside its preparation —before any thread exists—
+     * while the supervisor closes. The closing stops the admission and
+     * waits its budget for the reservation it cannot drain; once the start
+     * resumes, the reservation is revoked instead of launching: no child
+     * reaches the port, the slot comes back, and a start asked afterwards
+     * is refused because the admission stayed stopped.
+     */
+    @Test
+    fun `a start paused before its child launches is revoked by a closing supervisor and never reaches the port`(
+        @TempDir root: Path,
+    ) {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val port = FakePort { request, sink -> sink.append(receiptOf(request)) }
+        val supervisor = supervisor(
+            root,
+            port,
+            configurations = BlockingResolver(entered, release),
+            shutdownWaitMillis = 400L,
+        )
+        val outcome = AtomicReference<ServiceStartOutcome?>()
+        val starter = thread { outcome.set(supervisor.start(pausedRequest())) }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS), "the start reached its pause before any child existed")
+            val began = System.nanoTime()
+            supervisor.close()
+            val elapsed = (System.nanoTime() - began) / 1_000_000L
+
+            assertTrue(
+                elapsed >= 350L,
+                "the closing waited its budget for the reservation it could not drain: ${elapsed}ms",
+            )
+            assertEquals(
+                listOf(CleanupFailure("shutdown-wait", "ShutdownDeadlineExceeded")),
+                supervisor.cleanupDiagnosis().retained,
+                "the reservation the deadline left behind was told once, as a deadline",
+            )
+            assertFalse(
+                supervisor.hasLiveSupervisedChildren(),
+                "no child thread exists: the pause is before the launch, not inside a child",
+            )
+            assertTrue(
+                supervisor.hasPendingStartup(),
+                "the paused start is still counted while the closing cannot drain it",
+            )
+        } finally {
+            release.countDown()
+        }
+        starter.join(5_000L)
+
+        assertFalse(starter.isAlive, "the revoked start returned instead of launching")
+        val refused = assertInstanceOf(ServiceStartOutcome.Refused::class.java, outcome.get())
+        assertEquals(
+            "the-service-is-closing",
+            (refused.refusal as ServiceRefusal.RunStartRefused).reason,
+            "the paused reservation was revoked by the closing, not launched through it",
+        )
+        assertEquals(
+            0,
+            synchronized(port.requests) { port.requests.size },
+            "no child reached the port after the closing began",
+        )
+        assertEquals(
+            0,
+            supervisor.supervisedRunsInFlight(),
+            "the revoked reservation gave its slot of the budget back",
+        )
+        assertFalse(
+            supervisor.hasPendingStartup(),
+            "the revoked reservation is no longer counted once its start has ended",
+        )
+        val after = assertInstanceOf(
+            ServiceStartOutcome.Refused::class.java,
+            supervisor.start(request("build.kts")),
+        )
+        assertEquals(
+            "the-service-is-closing",
+            (after.refusal as ServiceRefusal.RunStartRefused).reason,
+            "the admission stayed stopped after the closing",
+        )
+    }
+
+    /**
+     * A closing interrupted while a start is still paused.
+     *
+     * The stop that is interrupted tells the reservation it could not drain
+     * as an interruption —never as a deadline— and restores its own
+     * interrupt status. The paused start is still revoked when it resumes:
+     * an interrupted closing does not reopen the admission.
+     */
+    @Test
+    fun `an interrupted close tells the paused reservation apart from a deadline and still revokes it`(
+        @TempDir root: Path,
+    ) {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val port = FakePort { request, sink -> sink.append(receiptOf(request)) }
+        val supervisor = supervisor(
+            root,
+            port,
+            configurations = BlockingResolver(entered, release),
+            shutdownWaitMillis = 30_000L,
+        )
+        val outcome = AtomicReference<ServiceStartOutcome?>()
+        val starter = thread { outcome.set(supervisor.start(pausedRequest())) }
+        val returned = AtomicBoolean(false)
+        val statusRestored = AtomicBoolean(false)
+        val closer = thread {
+            supervisor.close()
+            statusRestored.set(Thread.currentThread().isInterrupted)
+            returned.set(true)
+        }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS), "the start reached its pause before any child existed")
+            awaitParked(closer)
+            closer.interrupt()
+            closer.join(5_000L)
+
+            assertTrue(returned.get(), "the interrupted closing returned")
+            assertTrue(
+                statusRestored.get(),
+                "the caller reads its own interruption in its status",
+            )
+            assertEquals(
+                listOf(CleanupFailure("shutdown-wait", "InterruptedException")),
+                supervisor.cleanupDiagnosis().retained,
+                "the reservation the interrupted closing left behind was told as an interruption",
+            )
+        } finally {
+            release.countDown()
+        }
+        starter.join(5_000L)
+
+        assertFalse(starter.isAlive, "the revoked start returned instead of launching")
+        val refused = assertInstanceOf(ServiceStartOutcome.Refused::class.java, outcome.get())
+        assertEquals(
+            "the-service-is-closing",
+            (refused.refusal as ServiceRefusal.RunStartRefused).reason,
+            "an interrupted closing does not reopen the admission",
+        )
+        assertEquals(
+            0,
+            synchronized(port.requests) { port.requests.size },
+            "no child reached the port after the interrupted closing began",
+        )
+        assertEquals(
+            0,
+            supervisor.supervisedRunsInFlight(),
+            "the revoked reservation gave its slot of the budget back",
+        )
+    }
+
+    /**
+     * The last child ends after the shutdown budget already ran out.
+     *
+     * The drain is told by that ending itself —exactly once, with no
+     * further stop asked— and a stop asked afterwards does not tell it
+     * again: the telling is the move to closed, and that move happens once.
+     */
+    @Test
+    fun `the last child to end after the deadline tells the drain once, with no further stop`(
+        @TempDir root: Path,
+    ) {
+        val release = CountDownLatch(1)
+        val supervisor = blockedChildren(
+            root,
+            count = 1,
+            release = release,
+            interrupted = CountDownLatch(1),
+            shutdownWaitMillis = 400L,
+        )
+        val drained = CountDownLatch(1)
+        val tellings = AtomicInteger(0)
+        supervisor.whenDrained {
+            tellings.incrementAndGet()
+            drained.countDown()
+        }
+        try {
+            supervisor.close()
+
+            assertTrue(
+                supervisor.hasLiveSupervisedChildren(),
+                "the child outlived the budget and is kept",
+            )
+            assertEquals(
+                0,
+                tellings.get(),
+                "nothing was told while accepted work still lives",
+            )
+        } finally {
+            release.countDown()
+        }
+
+        assertTrue(
+            drained.await(5, TimeUnit.SECONDS),
+            "the last child ending told the drain without another stop",
+        )
+        assertEquals(1, tellings.get(), "the drain was told exactly once")
+        supervisor.close()
+        assertEquals(
+            1,
+            tellings.get(),
+            "a stop asked after the drain does not tell it again",
+        )
+        awaitNoRunInFlight(supervisor)
+    }
+
+    /** The request whose preparation pauses inside [BlockingResolver]. */
+    private fun pausedRequest(): ServiceStartRequest = request(
+        "build.kts",
+        configurationProvider = ServiceProviderReference("cfg", listOf("region")),
+    )
+
+    /**
      * The supervisor of [root], with the [port] that launches the children.
      */
     private fun supervisor(
@@ -1255,6 +1472,7 @@ class ServiceRunSupervisorTest {
         registry: ServiceStartRegistry = registryAt(root),
         credentialSessions: CredentialProviderSessions? = null,
         brokers: RunBrokerFactory? = null,
+        configurations: ConfigurationResolver? = null,
         closer: SupervisedRunCloser = RecordingCloser(),
         sharedArchive: String? = null,
         shutdownWaitMillis: Long = ServiceRunSupervisor.SHUTDOWN_WAIT_MILLIS,
@@ -1284,7 +1502,11 @@ class ServiceRunSupervisorTest {
                 startDeadlineMillis = startDeadlineMillis,
             ),
             supervisionRoot = root.resolve("supervisions"),
-            collaborators = ServiceCollaborators(brokers = brokers, credentialSessions = credentialSessions),
+            collaborators = ServiceCollaborators(
+                brokers = brokers,
+                configurations = configurations,
+                credentialSessions = credentialSessions,
+            ),
             closer = closer,
             shutdownWaitMillis = shutdownWaitMillis,
             monotonicMillis = monotonicMillis,
@@ -1348,6 +1570,7 @@ class ServiceRunSupervisorTest {
         credentialProvider: String? = null,
         parameters: Map<String, String> = emptyMap(),
         contract: List<ParameterSpec> = emptyList(),
+        configurationProvider: ServiceProviderReference? = null,
     ): ServiceStartRequest = ServiceStartRequest(
         script = script,
         workspace = null,
@@ -1356,6 +1579,7 @@ class ServiceRunSupervisorTest {
         credentialProvider = credentialProvider,
         parameters = parameters,
         parameterContract = contract,
+        configurationProvider = configurationProvider,
     )
 
     /**
@@ -1471,6 +1695,31 @@ class ServiceRunSupervisorTest {
             synchronized(requests) { requests += request }
             behaviour(request, outputSink)
             return TaskExecutionResult(exitCode = 0, startedAtEpochMs = 0L, endedAtEpochMs = 0L)
+        }
+    }
+
+    /**
+     * A resolver that pauses the start inside its preparation until
+     * [release] opens, then answers the one asked key: the start is in
+     * flight, before any child thread exists.
+     */
+    private class BlockingResolver(
+        private val entered: CountDownLatch,
+        private val release: CountDownLatch,
+    ) : ConfigurationResolver {
+        override fun resolve(owner: String, provider: String, keys: List<String>): ProviderResolution {
+            entered.countDown()
+            release.await()
+            val values = keys.associateWith { "3" }
+            return ProviderResolution.Resolved(
+                values,
+                ProviderProvenance(
+                    provider = provider,
+                    revision = "rev-1",
+                    digest = configurationDigest(values),
+                    types = values.keys.associateWith { "integer" },
+                ),
+            )
         }
     }
 

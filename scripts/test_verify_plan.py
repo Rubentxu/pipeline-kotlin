@@ -281,4 +281,58 @@ class PlanListLaw(SyntheticTree):
         self.assertIn("unknown option", result.stderr)
 
 
+class PlanByDiffLaw(SyntheticTree):
+    def test_plain_document_pays_stage_one_only(self):
+        (self.root / "docs" / "note.md").write_text("doc, edited\n", encoding="utf-8")
+        self.assertEqual([], classifier_runs(self.root))
+        result, plan = self.list_plan("--by-diff", "origin/main")
+        self.assertIn("decision=REDUCED", result.stdout)
+        self.assertEqual([1], plan["stages"])
+        self.assertEqual(len(planned_guards()), plan["checks"])
+        self.assertEqual(plan["checks"], plan["processes"])
+
+    def test_drift_document_names_the_reads_it_will_pay(self):
+        (self.root / "AGENTS.md").write_text("edited\n", encoding="utf-8")
+        runs = classifier_runs(self.root)
+        self.assertTrue(runs)
+        result, plan = self.list_plan("--by-diff", "origin/main")
+        self.assertIn("decision=REDUCED", result.stdout)
+        self.assertEqual([1], plan["stages"])
+        for run in runs:
+            self.assertIn(run, result.stdout)
+        self.assertEqual(expected_processes(plan, reduced_runs=1), plan["processes"])
+
+    def test_source_edit_pays_the_whole_plan(self):
+        source = self.root / "pipelinek" / "alpha" / "src" / "test" / "A.kt"
+        source.write_text("package synthetic\n// edited\n", encoding="utf-8")
+        result, plan = self.list_plan("--by-diff", "origin/main")
+        self.assertIn("decision=FULL", result.stdout)
+        self.assertEqual([1, 2, 3, 4, 5], plan["stages"])
+        self.assertEqual({3: 2, 4: 2, 5: 1}, plan["counts"])
+        self.assertEqual(expected_processes(plan), plan["processes"])
+
+    def test_missing_classifier_pays_the_whole_plan(self):
+        (self.root / "scripts" / "classify-diff.py").unlink()
+        (self.root / "docs" / "note.md").write_text("doc, edited\n", encoding="utf-8")
+        result, plan = self.list_plan("--by-diff", "origin/main")
+        self.assertIn("decision=FULL", result.stdout)
+        self.assertEqual([1, 2, 3, 4, 5], plan["stages"])
+        self.assertEqual(expected_processes(plan), plan["processes"])
+
+    def test_unreadable_classifier_pays_the_whole_plan(self):
+        (self.root / "scripts" / "classify-diff.py").write_text(
+            "import sys\nsys.stdout.write('SOMETHING\\telse\\n')\n", encoding="utf-8")
+        (self.root / "docs" / "note.md").write_text("doc, edited\n", encoding="utf-8")
+        result, plan = self.list_plan("--by-diff", "origin/main")
+        self.assertIn("decision=FULL", result.stdout)
+        self.assertEqual([1, 2, 3, 4, 5], plan["stages"])
+
+    def test_empty_diff_pays_the_whole_plan(self):
+        result, plan = self.list_plan("--by-diff", "origin/main")
+        self.assertIn("decision=FULL", result.stdout)
+        self.assertEqual([1, 2, 3, 4, 5], plan["stages"])
+        self.assertEqual(expected_processes(plan), plan["processes"])
+
+
+
 

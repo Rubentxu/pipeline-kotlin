@@ -16,7 +16,6 @@ import dev.rubentxu.pipeline.v2.service.ServiceProviderReference
 import dev.rubentxu.pipeline.v2.service.ServiceRefusal
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
@@ -84,6 +83,8 @@ import java.util.concurrent.TimeUnit
  *   class archive writes, or null when this child does not train it. The
  *   decision and the archive stay with the supervisor, which also publishes
  *   what the training child wrote; preparation only asks for the file.
+ * @property snapshots the door the snapshots of the start are published
+ *   through, before the broker of the run is opened.
  */
 internal class ServiceStartPreparation(
     private val admission: ServiceStartAdmission,
@@ -94,6 +95,7 @@ internal class ServiceStartPreparation(
     private val limits: ServiceStartLimits,
     private val supervisionRoot: Path,
     private val trainingArchiveFor: (String) -> Path?,
+    private val snapshots: ServiceStartSnapshots = FileServiceStartSnapshots(),
 ) {
 
     /** Why a provider a start names cannot serve it, checked before any claim is made. */
@@ -415,20 +417,25 @@ internal class ServiceStartPreparation(
             // is refused with what the port said.
         }
 
-        // The snapshots the child reads, written BEFORE the child is launched.
+        // The snapshots the child reads, published BEFORE the child is launched
+        // and before the broker is opened. A refusal here is settled through
+        // the ownership, exactly once, by this caller: the door that published
+        // knows nothing of the slot, the claim or the broker.
         val snapshots = when (
-            val outcome = snapshotsOf(
-                supervisionDir,
-                ownership,
-                prepared.effective,
-                prepared.delivered,
-                prepared.sensitiveParameters,
+            val outcome = snapshots.publish(
+                ServiceStartSnapshots.Publication(
+                    directory = supervisionDir,
+                    effective = prepared.effective,
+                    delivered = prepared.delivered,
+                    sensitiveParameters = prepared.sensitiveParameters,
+                ),
             )
         ) {
             is SnapshotsOutcome.Written -> outcome
-            is SnapshotsOutcome.Refused -> return LaunchOutcome.Refused(
-                ServiceStartOutcome.Refused(outcome.refusal),
-            )
+            is SnapshotsOutcome.Refused -> {
+                ownership.failBeforeTransfer(outcome.refusal)
+                return LaunchOutcome.Refused(ServiceStartOutcome.Refused(outcome.refusal))
+            }
         }
 
         // The broker of the run is opened AFTER the snapshots and BEFORE the
@@ -791,218 +798,6 @@ internal class ServiceStartPreparation(
     }
 
     /**
-     * The snapshots the CHILD reads, written before the child is launched.
-     *
-     * They are two files and not one, because they are two different things: the
-     * configuration is what the steps of the run will SEE, and the parameters are what the
-     * pipeline DECLARES it accepts. The child checks the parameters against the declaration
-     * of the script, and the declaration is a product of the child's own compilation.
-     *
-     * The configuration is recorded for EVERY run and the parameters only for a run that
-     * was given some: the configuration is what the door answers about, and a record that
-     * exists only when there is something to record cannot say that there was nothing.
-     * The argv of a plain run is the argv it always was either way: the option that names
-     * a snapshot is only there when the snapshot carries values.
-     *
-     * A snapshot that cannot be written stops the run, because a run whose values do not
-     * exist is a run that cannot be promised: the child that does not receive them cannot
-     * check them against the declaration. The slot the budget gave to it goes back and the
-     * key is released, so the client is free to repeat the request with the same key.
-     *
-     * ## Which refusal the client sees
-     *
-     * The one that names what the client ASKED for: the configuration it gave comes first,
-     * the parameters it gave come second, and the record of a run that was given no
-     * configuration is written last. A client that sent only parameters is told that its
-     * parameters could not be written, not that a configuration it never sent could not.
-     */
-    private fun snapshotsOf(
-        supervisionDir: Path,
-        ownership: LaunchOwnership,
-        effective: EffectiveConfiguration,
-        delivered: Map<String, String>,
-        sensitiveParameters: List<String>,
-    ): SnapshotsOutcome {
-        val given = if (effective.configuration.isEmpty) null else writeSnapshot(supervisionDir, ownership, effective)
-        if (given is ConfigurationSnapshotOutcome.Refused) return SnapshotsOutcome.Refused(given.refusal)
-        val parametersSnapshot = when (
-            val outcome = writeInputsSnapshot(supervisionDir, ownership, delivered, sensitiveParameters)
-        ) {
-            is SnapshotOutcome.None -> null
-            is SnapshotOutcome.Written -> outcome.path
-            is SnapshotOutcome.Refused -> return SnapshotsOutcome.Refused(outcome.refusal)
-        }
-        val configurationSnapshot = when (val outcome = given ?: writeSnapshot(supervisionDir, ownership, effective)) {
-            is ConfigurationSnapshotOutcome.Written -> outcome.path
-            is ConfigurationSnapshotOutcome.Refused -> return SnapshotsOutcome.Refused(outcome.refusal)
-        }
-        return SnapshotsOutcome.Written(configurationSnapshot, parametersSnapshot)
-    }
-
-    /**
-     * The snapshot of the configuration, written BEFORE the child is launched.
-     *
-     * ## Why EVERY run gets a snapshot
-     *
-     * Because the snapshot is the RECORD of what the run was given, and a
-     * record that exists only when there is something to record cannot say
-     * that there was nothing: the door that answers where the configuration
-     * of a run came from would have to tell "the run was given nothing" from
-     * "the record is gone", and the first is a fact about the run while the
-     * second is an accident. A snapshot that says "no values" is the record
-     * of a run that was given nothing.
-     *
-     * ## Why the child is not given the snapshot of a plain run
-     *
-     * Because the argv of a plain run is the argv it always was, and the
-     * behaviour of a run that was given nothing is the behaviour it always
-     * had. The snapshot is written either way; the option that names it is
-     * only there when the snapshot carries values.
-     *
-     * ## Why a snapshot that cannot be written stops the run
-     *
-     * Because a run whose configuration does not exist is a run that cannot
-     * be promised. The slot the budget gave to it goes back and the key is
-     * released, so the client is free to repeat the request with the same
-     * key.
-     */
-    private fun writeSnapshot(
-        supervisionDir: Path,
-        ownership: LaunchOwnership,
-        effective: EffectiveConfiguration,
-    ): ConfigurationSnapshotOutcome {
-        val path = supervisionDir.resolve(ServiceRunSupervisor.RUN_CONFIG_NAME)
-        return try {
-            writeRunConfiguration(path, effective)
-            ConfigurationSnapshotOutcome.Written(path)
-        } catch (failure: Exception) {
-            // The ownership of the launch is closed: the slot the budget gave
-            // to this run goes back and the key is released, because the run
-            // is NOT going to happen. A budget that keeps the slot of a run
-            // that never started is a budget that leaks.
-            val refusal = ServiceRefusal.RunConfigurationRefused(
-                "the-configuration-cannot-be-written",
-                "the snapshot of the configuration could not be written, and a run whose " +
-                    "configuration does not exist is a run that cannot be promised: " +
-                    (failure.message ?: failure.javaClass.simpleName),
-            )
-            ownership.failBeforeTransfer(refusal)
-            ConfigurationSnapshotOutcome.Refused(refusal)
-        }
-    }
-
-    /**
-     * Writes the snapshot of the PARAMETERS at [path].
-     *
-     * ## Why it is a FILE and not the argv
-     *
-     * Because the argv of a process is readable by any user of the machine through
-     * `/proc/<pid>/cmdline`, and the argv carries the PATH of the snapshot, which is a path
-     * inside the service's own directory. The values themselves stay in the file.
-     *
-     * ## Why it is written the way the registry writes its own
-     *
-     * Because a file that is created and only THEN chmod'ed has a window in which it exists
-     * with the mode of the umask and with the content inside. The recipe is the one the
-     * product already uses: a temporary file created with the mode it will keep, the content
-     * written into it, and an ATOMIC move into place.
-     *
-     * ## Why a snapshot that cannot be written stops the run
-     *
-     * Because the child checks the values against the declaration of the SCRIPT, and a
-     * child that does not receive them cannot check them: a run that would run with
-     * parameters nobody delivered is not a run that can be promised.
-     *
-     * ## The names the request declared sensitive are ABSENT, never masked
-     *
-     * Because this file outlives the delivery: it rests in the supervision's directory
-     * after the child has read it, and a value that rests there in clear is a value
-     * published to whoever can read that directory. A name in [sensitiveParameters] is
-     * therefore EXCLUDED from the snapshot —absent, not replaced by a marker— because a
-     * marker would be delivered to the child AS the value: a text parameter would run
-     * with the placeholder in silence, and silence about a wrong value is worse than
-     * absence. Absence speaks the declaration's own language: the child applies the
-     * default the script declares, or the parameter is absent, or —when the declaration
-     * requires it and no other channel serves it— the child refuses the run by name. No
-     * name is invented and none is guessed: only the names the request declared are
-     * excluded, and a request that declares none writes the snapshot of today, byte for
-     * byte. The values are still CHECKED whole, before this point: excluding a name from
-     * the file does not weaken the check the request already passed.
-     */
-    private fun writeInputsSnapshot(
-        supervisionDir: Path,
-        ownership: LaunchOwnership,
-        delivered: Map<String, String>,
-        sensitiveParameters: List<String>,
-    ): SnapshotOutcome {
-        val sensitive = sensitiveParameters.toSet()
-        val persisted = delivered.filterKeys { it !in sensitive }
-        if (persisted.isEmpty()) return SnapshotOutcome.None
-        val path = supervisionDir.resolve(ServiceRunSupervisor.RUN_INPUTS_NAME)
-        return try {
-            writeRunInputsSnapshot(path, persisted)
-            SnapshotOutcome.Written(path)
-        } catch (failure: Exception) {
-            val refusal = ServiceRefusal.ParametersRefused(
-                "the-parameters-cannot-be-written",
-                "the snapshot of the parameters could not be written, and a run that does not " +
-                    "receive the parameters it was asked for is not a run that can be " +
-                    "promised: " + (failure.message ?: failure.javaClass.simpleName),
-            )
-            ownership.failBeforeTransfer(refusal)
-            SnapshotOutcome.Refused(refusal)
-        }
-    }
-
-    /**
-     * Writes the snapshot of the [effective] configuration at [path].
-     *
-     * ## Why the file is written the way the registry writes its own
-     *
-     * Because a file that is created and only THEN chmod'ed has a window in
-     * which it exists with the mode of the umask and with the content
-     * inside, and another user of the machine can read it in that window.
-     * The recipe is the one the product already uses: a temporary file
-     * created with the mode it will keep, the content written into it, and
-     * an ATOMIC move into place. The file is therefore never visible under
-     * any other mode.
-     *
-     * ## What the file holds
-     *
-     * The schema of the document and the values, and —only when a provider took part— the
-     * provenance of every key. It is a document the CHILD reads, and the child re-validates
-     * it: the disk is not an authority, and a file that the service wrote is still a file on
-     * the disk.
-     */
-    private fun writeRunConfiguration(path: Path, effective: EffectiveConfiguration) {
-        val directory = checkNotNull(path.parent) { "the snapshot has no directory" }
-        val document = runConfigurationDocument(effective.configuration.values, effective.provenance)
-        val temporary = Files.createTempFile(directory, ServiceRunSupervisor.RUN_CONFIG_NAME, ".tmp")
-        try {
-            Files.setPosixFilePermissions(
-                temporary,
-                setOf(
-                    java.nio.file.attribute.PosixFilePermission.OWNER_READ,
-                    java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
-                ),
-            )
-            Files.writeString(temporary, document.toString())
-            try {
-                Files.move(
-                    temporary,
-                    path,
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
-            }
-        } finally {
-            Files.deleteIfExists(temporary)
-        }
-    }
-
-    /**
      * The answer of a request whose run is already known.
      *
      * The [configuration] is the one of the REQUEST that is being answered
@@ -1075,39 +870,6 @@ internal class ServiceStartPreparation(
 
 }
 
-/**
- * What the snapshot of the configuration turned out to be.
- *
- * A run with no configuration has no snapshot, a run with one has the file
- * the child reads, and a run whose snapshot could not be written has a
- * refusal and no run at all.
- */
-/**
- * The two files the child reads before it runs.
- *
- * They are written together because they are written at the same moment and for the same
- * reason: the child cannot check the values of the parameters, nor compose the environment,
- * without a file to read.
- */
-internal sealed interface SnapshotsOutcome {
-
-    /**
-     * The files are written.
-     *
-     * Each path is null when the run was given nothing of that kind: a run without a
-     * configuration has no configuration file, and a run without parameters has none either.
-     */
-    data class Written(
-        /** The file with the configuration, or null when the run was given none. */
-        val configuration: Path?,
-        /** The file with the parameters, or null when the run was given none. */
-        val parameters: Path?,
-    ) : SnapshotsOutcome
-
-    /** One of the files could not be written, and the refusal says why. */
-    data class Refused(val refusal: ServiceRefusal) : SnapshotsOutcome
-}
-
 /** What a start asks of the provider, decided before anything is claimed. */
 internal sealed interface ProviderPlan {
 
@@ -1128,32 +890,3 @@ internal sealed interface EffectiveOutcome {
     data class Resolved(val effective: EffectiveConfiguration) : EffectiveOutcome
     data class Refused(val refusal: ServiceRefusal) : EffectiveOutcome
 }
-
-internal sealed interface SnapshotOutcome {
-
-    /** The document was not written, because the run was given nothing to write. */
-    data object None : SnapshotOutcome
-
-    /** The snapshot is at [path]. */
-    data class Written(val path: Path) : SnapshotOutcome
-
-    /** The snapshot could not be written, and the refusal says why. */
-    data class Refused(val refusal: ServiceRefusal) : SnapshotOutcome
-}
-
-/**
- * The outcome of writing the snapshot of the CONFIGURATION of a run.
- *
- * It has no "nothing to write" case: the configuration of a run is recorded
- * for every run, and a run that was given nothing is recorded as a run that
- * was given nothing.
- */
-internal sealed interface ConfigurationSnapshotOutcome {
-
-    /** The snapshot is at [path]. */
-    data class Written(val path: Path) : ConfigurationSnapshotOutcome
-
-    /** The snapshot could not be written, and the refusal says why. */
-    data class Refused(val refusal: ServiceRefusal) : ConfigurationSnapshotOutcome
-}
-

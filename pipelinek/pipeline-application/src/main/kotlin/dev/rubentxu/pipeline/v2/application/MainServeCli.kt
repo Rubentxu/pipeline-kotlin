@@ -908,6 +908,9 @@ private fun composeService(
         credentialSessions = answers.credentialSessions,
         parameterDescriptions = answers.parameterDescriptions,
         toolSessions = answers.toolSessions,
+        // The health of this service tells what its closings absorbed: the
+        // supervisor's own bounded retention, asked for at question time.
+        cleanupDiagnosis = supervisor::cleanupDiagnosis,
     )
     val stores = DurableStores.open(store, controlRootPath, clock)
     val streets = ServiceSubscription(

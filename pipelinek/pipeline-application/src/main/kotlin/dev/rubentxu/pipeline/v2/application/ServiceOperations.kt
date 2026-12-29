@@ -79,6 +79,17 @@ internal class ServiceOperations(
     credentialSessions: CredentialProviderSessions? = null,
     private val parameterDescriptions: ServiceParameterDescriber? = null,
     toolSessions: ToolProviderSessions? = null,
+    /**
+     * Where the health asks after the cleanup diagnoses of the service.
+     *
+     * A supplier and not a reading of the supervisor, for the same reason
+     * the substrate is one: the health is asked FOR, every time it is
+     * asked, and the operations do not hold the supervisor to ask it with.
+     * Null when the composition has no diagnosis to tell — the health then
+     * simply does not carry the fields, instead of carrying empty ones
+     * that would say a diagnosis was taken and found nothing.
+     */
+    private val cleanupDiagnosis: (() -> CleanupDiagnosis)? = null,
 ) {
 
     private val credentials = CredentialProviderOperations(credentialSessions)
@@ -169,9 +180,19 @@ internal class ServiceOperations(
      * Not the health of the installation: that is `doctor`'s, and it talks about
      * the machine. This one talks about the service and about the material it
      * was composed with.
+     *
+     * When the composition can be asked after its cleanup diagnoses, the
+     * health carries them: the retained failures as the step that failed
+     * and the KIND of failure —never a message, which may name a path, a
+     * credential or the content of a process— and how many diagnoses
+     * newer ones displaced from the bounded retention. The list is the
+     * retention itself, so it is bounded by construction; the count is
+     * what tells a service that stopped absorbing failures from one whose
+     * early failures are merely no longer retained.
      */
     private fun healthResult(): JsonObject {
         val substrate = substrate()
+        val diagnosis = cleanupDiagnosis?.invoke()
         return buildJsonObject {
             put("schema", JsonPrimitive(ServiceProtocol.SCHEMA))
             put("productVersion", JsonPrimitive(RuntimeApiVersion.readImplementationVersion() ?: "unknown"))
@@ -179,6 +200,20 @@ internal class ServiceOperations(
             put("eventStorePresent", JsonPrimitive(substrate.eventStorePresent))
             put("controlRoot", JsonPrimitive(substrate.controlRoot))
             put("controlRootPresent", JsonPrimitive(substrate.controlRootPresent))
+            if (diagnosis != null) {
+                put(
+                    "cleanupFailures",
+                    JsonArray(
+                        diagnosis.retained.map { failure ->
+                            buildJsonObject {
+                                put("operation", JsonPrimitive(failure.operation))
+                                put("kind", JsonPrimitive(failure.kind))
+                            }
+                        },
+                    ),
+                )
+                put("cleanupFailuresDiscarded", JsonPrimitive(diagnosis.discarded))
+            }
         }
     }
 

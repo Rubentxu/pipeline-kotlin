@@ -1492,11 +1492,11 @@ internal class ServiceRunSupervisor(
  * claim here must not give them back early, and giving them back at the end
  * must not fail a claim that was already completed.
  *
- * @property key the key of the claim, or null when the client chose none.
- * @property failClaimOf releases the claim with its refusal.
- * @property completeClaimOf completes the claim with the record of the start.
- * @property releaseSlotOf gives back the slot of the budget.
- * @property closeLeaseOf closes the broker of the run, when it had one.
+ * The ownership itself knows only the key of the claim (null when the
+ * client chose none) and the four settlements it performs through the
+ * functions it was given: releasing the claim with its refusal, completing
+ * it with the record of the start, giving the slot of the budget back, and
+ * closing the broker of the run when it had one.
  */
 internal class LaunchOwnership(
     private val key: String?,

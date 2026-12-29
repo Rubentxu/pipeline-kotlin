@@ -119,14 +119,7 @@ open class StageScope(
         message: String? = null,
         block: StepBodyScope.() -> Unit,
     ) {
-        val inner = blockScope("catchError")
-        inner.block()
-        sequence.declare(StepSpec.CatchError(
-            buildResult = buildResult,
-            stageResult = stageResult,
-            message = message,
-            steps = inner.steps(),
-        ))
+        ErrorHandlingStepBuilders.catchError(this, buildResult, stageResult, message, block)
     }
 
     /**
@@ -154,14 +147,7 @@ open class StageScope(
         message: String? = null,
         block: StepBodyScope.() -> Unit,
     ) {
-        val inner = blockScope("catchError")
-        inner.block()
-        sequence.declare(StepSpec.CatchError(
-            buildResult = LegacyResultVocabulary.catchBuildResult(buildResult, "buildResult"),
-            stageResult = LegacyResultVocabulary.catchStageResult(stageResult),
-            message = message,
-            steps = inner.steps(),
-        ))
+        ErrorHandlingStepBuilders.catchError(this, buildResult, stageResult, message, block)
     }
 
     /**
@@ -185,13 +171,7 @@ open class StageScope(
         catchInterruptions: Boolean = true,
         block: StepBodyScope.() -> Unit,
     ) {
-        val inner = blockScope("warnError")
-        inner.block()
-        sequence.declare(StepSpec.WarnError(
-            message = message,
-            catchInterruptions = catchInterruptions,
-            steps = inner.steps(),
-        ))
+        ErrorHandlingStepBuilders.warnError(this, message, catchInterruptions, block)
     }
 
     /**
@@ -206,7 +186,7 @@ open class StageScope(
         replaceWith = ReplaceWith("unstable(message)"),
     )
     fun unstable(message: String) {
-        sequence.declare(StepSpec.Unstable(message = message))
+        ErrorHandlingStepBuilders.unstable(this, message)
     }
 
     /**

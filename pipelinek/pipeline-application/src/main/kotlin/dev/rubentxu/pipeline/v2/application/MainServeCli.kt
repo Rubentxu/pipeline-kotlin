@@ -14,7 +14,6 @@ import dev.rubentxu.pipeline.v2.runtime.PipelineTelemetryFactory
 import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -192,78 +191,66 @@ internal const val SERVICE_MAIN_CLASS: String = "dev.rubentxu.pipeline.v2.applic
  * next start and judged for what it is.
  */
 internal fun runServeVerb(args: Array<String>, out: PrintStream, err: PrintStream): CliExit {
-    val admission = CliOptionAdmission.admit(args, SERVE_REQUEST)
-    val accepted = when (admission) {
-        is CliAdmission.Rejected -> {
-            err.println(admission.error.refusalLines("serve").joinToString("\n"))
-            err.println(SERVE_USAGE)
-            return admission.error.toCliExit()
-        }
-        is CliAdmission.Admitted -> admission
+    // Parse: what the operator asked for, decided without opening anything.
+    // A request refused here starts nothing.
+    val invocation = when (val parsed = CliServeParser.parse(args)) {
+        is ServeParseResult.Rejected -> return refuseServeRequest(parsed.error, err)
+        is ServeParseResult.Parsed -> parsed.invocation
     }
 
-    val dbPath = accepted.values["--db"]
-        ?: return refuseMissing(err, "--db <path>", "to read the durable event store")
-    val controlRoot = accepted.values["--control-root"]
-        ?: return refuseMissing(err, "--control-root <path>", "to read the Output Plane")
-    val socketPath = accepted.values["--socket"]
-        ?: return refuseMissing(err, "--socket <path>", "to name the socket the service listens on")
-
-    val socketAbsolute = Path.of(socketPath).toAbsolutePath().normalize()
-    val dbAbsolute = Path.of(dbPath).toAbsolutePath().normalize()
-    val controlAbsolute = Path.of(controlRoot).toAbsolutePath().normalize()
-
-    val boundary = when (
-        val reading = readBoundary(accepted, socketAbsolute, dbAbsolute, controlAbsolute, err)
-    ) {
-        is BoundaryReading.Read -> reading.boundary
-        is BoundaryReading.Refused -> return reading.exit
+    // Load: the authorizations and the record of the starts, from the world
+    // the invocation names. Both are refused before anything is composed,
+    // because a policy that is not a policy has to be refused before anything
+    // is opened.
+    val authorizations = when (val loaded = loadServeAuthorizations(invocation)) {
+        is ServeAuthorizationsReading.Read -> loaded.authorizations
+        is ServeAuthorizationsReading.Refused -> return refuseServeRequest(loaded.error, err)
     }
-    val profile = boundary.profile
-    val authorizationPath = boundary.authorizationPath
-    val authorizations = boundary.authorizations
-
-    // The DECLARATION of what this service may start, and the record of the
-    // starts that backs the promise a key makes. Both are read before the
-    // substrate, because a policy that is not a policy has to be refused
-    // before anything is opened.
-    val policy = when (val reading = readRunPolicy(accepted, socketAbsolute, err)) {
-        is RunPolicyReading.Read -> reading.declaration
-        is RunPolicyReading.Refused -> return reading.exit
+    val policy = when (val loaded = loadRunDeclaration(invocation, err)) {
+        is RunPolicyReading.Read -> loaded.declaration
+        is RunPolicyReading.Refused -> return refuseServeRequest(loaded.error, err)
     }
 
+    // Compose: the substrate, the doors and the socket, over what was read.
+    // The opt-ins travel with the invocation, and the composition is told what
+    // the service may do: the verb reads what the operator asked for.
     val substrate = ServeSubstrate(
-        dbPath = dbPath,
-        dbAbsolute = dbAbsolute,
-        controlRoot = controlRoot,
-        controlAbsolute = controlAbsolute,
-        controlRootPath = Paths.get(controlRoot),
-        socketAbsolute = socketAbsolute,
-        socketPath = socketPath,
+        dbPath = invocation.dbPath,
+        dbAbsolute = invocation.dbAbsolute,
+        controlRoot = invocation.controlRoot,
+        controlAbsolute = invocation.controlAbsolute,
+        controlRootPath = invocation.controlRootPath,
+        socketAbsolute = invocation.socketAbsolute,
+        socketPath = invocation.socketPath,
     )
-    // The opt-in of the credential sessions. It is read HERE, with the rest
-    // of the operator's declaration, and not inside the composition: the
-    // composition is told what the service may do, and the verb is the one
-    // that reads what the operator asked for.
-    val credentialSessions = accepted.flags.contains("--credential-sessions")
-    val toolSessions = accepted.flags.contains("--tool-sessions")
     val composed = composeServiceToServe(
         substrate,
         policy,
         authorizations,
         SystemClock(),
         err,
-        openings = ServeOpenings(credentialSessions = credentialSessions, toolSessions = toolSessions),
+        openings = ServeOpenings(
+            credentialSessions = invocation.credentialSessions,
+            toolSessions = invocation.toolSessions,
+        ),
     )
     val service = when (composed) {
         is ServeComposition.Composed -> composed
         is ServeComposition.Refused -> return composed.exit
     }
-    // The boundary says what the service SERVES, and the sealed composition serves the tool
-    // sessions with the credential ones: the printed word follows the composition, not the flag.
+
+    // Lifecycle: serve until stopped. The boundary says what the service
+    // SERVES, and the sealed composition serves the tool sessions with the
+    // credential ones: the printed word follows the composition, not the flag.
     return serveUntilStopped(
-        service, substrate, profile, authorizationPath, policy, out, credentialSessions,
-        toolSessions || credentialSessions,
+        service,
+        substrate,
+        invocation.profile,
+        invocation.authorizationPath,
+        policy,
+        out,
+        invocation.credentialSessions,
+        invocation.toolSessions || invocation.credentialSessions,
     )
 }
 
@@ -625,146 +612,57 @@ private fun serveUntilStopped(
 }
 
 /**
- * What the boundary of the service is: the profile, the file of the
- * authorizations and the authorizations themselves.
+ * What the loading of the authorizations produced.
  */
-internal data class ServiceBoundary(
-    val profile: ServiceTrustProfile,
-    val authorizationPath: Path,
-    val authorizations: ServiceAuthorizations,
-)
+internal sealed interface ServeAuthorizationsReading {
 
-/**
- * What the reading of the boundary produced.
- */
-internal sealed interface BoundaryReading {
+    /** The authorizations were read. */
+    data class Read(val authorizations: ServiceAuthorizations) : ServeAuthorizationsReading
 
-    /** The boundary was read. */
-    data class Read(val boundary: ServiceBoundary) : BoundaryReading
-
-    /** The boundary could not be read, and the service does not start. */
-    data class Refused(val exit: CliExit) : BoundaryReading
+    /** The authorizations could not be read, and the service does not start. */
+    data class Refused(val error: CliError) : ServeAuthorizationsReading
 }
 
 /**
- * The boundary of the service, read from the request.
+ * The authorizations, read from the place the invocation names.
  *
- * ## What it decides
- *
- * The profile the operator asked for, the file the authorizations come from,
- * and the authorizations themselves. Every refusal it can produce is about
- * the BOUNDARY and not about the substrate, and it is produced before a
- * single file of the substrate is opened.
- *
- * ## Why the socket may not BE a file the service reads
- *
- * Because a socket that IS the store would make the store not a store, and a
- * socket that IS the file of the authorizations would put the secret and the
- * door in the same inode. What is NOT refused is the socket living NEXT TO
- * the material: the natural layout of an operator —the store, the control
- * root and the socket in one directory— is the one this rule lets through.
+ * The profile decides the source, and the two profiles do not mix: a profile
+ * that keeps the authorization off the disk cannot read it from the disk, so
+ * the parser has already refused that combination before anything is read.
+ * A private-auth service with no authorization on its standard input has no
+ * boundary at all, and is refused by name.
  */
-private fun readBoundary(
-    accepted: CliAdmission.Admitted,
-    socketAbsolute: Path,
-    dbAbsolute: Path,
-    controlAbsolute: Path,
-    err: PrintStream,
-): BoundaryReading {
-    // The profile is a closed vocabulary: the word says what the operator
-    // ASKS for, and an unknown word is refused instead of being taken for
-    // the default. A profile the operator misspelled is a boundary nobody
-    // chose, and a boundary nobody chose is not a boundary.
-    val profile = accepted.values["--trust-profile"]?.let { word ->
-        ServiceTrustProfile.parse(word)
-            ?: return BoundaryReading.Refused(
-                refuseStartup(
-                    err,
-                    ServiceStartupRefusal.TrustProfileUnknown,
-                    "the trust profile is not one this build serves: '$word'",
-                ),
-            )
-    } ?: ServiceTrustProfile.TrustedLocal
-
-    if (socketAbsolute == dbAbsolute || socketAbsolute == controlAbsolute) {
-        return BoundaryReading.Refused(
-            refuseStartup(
-                err,
-                ServiceStartupRefusal.SocketPathIsReserved,
-                "the socket would be a file the service reads: $socketAbsolute",
-            ),
-        )
-    }
-
-    // The authorizations come from the place the profile names: the file the
-    // operator named, the file the service owns next to its socket, or the
-    // standard input. The two profiles do not mix: a profile that keeps the
-    // authorization off the disk cannot read it from the disk.
-    val namedFile = accepted.values["--authorization-file"]
-    if (namedFile != null && profile == ServiceTrustProfile.PrivateAuth) {
-        return BoundaryReading.Refused(
-            refuseStartup(
-                err,
-                ServiceStartupRefusal.AuthorizationFileRefusedByTheProfile,
-                "the private-auth profile reads the authorizations from the standard input, " +
-                    "and --authorization-file names a file",
-            ),
-        )
-    }
-    val authorizationPath = namedFile?.let { Path.of(it) }
-        ?: socketAbsolute.parent?.resolve(ServiceAuthorizationStore.OWNED_FILE_NAME)
-        ?: return BoundaryReading.Refused(
-            refuseStartup(
-                err,
-                ServiceStartupRefusal.SocketPathUnavailable,
-                "the socket has no directory: $socketAbsolute",
-            ),
-        )
-
-    // The socket may not BE the file of the authorizations: the service
-    // writes that file and then binds the socket, and two things on one
-    // inode is one of them broken.
-    if (socketAbsolute == authorizationPath.toAbsolutePath().normalize()) {
-        return BoundaryReading.Refused(
-            refuseStartup(
-                err,
-                ServiceStartupRefusal.SocketPathIsReserved,
-                "the socket would be the file of the authorizations: $socketAbsolute",
-            ),
-        )
-    }
-
-    val reading = when (profile) {
+private fun loadServeAuthorizations(invocation: ServeInvocation): ServeAuthorizationsReading {
+    val reading = when (invocation.profile) {
         ServiceTrustProfile.TrustedLocal ->
-            ServiceAuthorizationStore.ofFile(authorizationPath, owned = namedFile == null)
+            ServiceAuthorizationStore.ofFile(
+                invocation.authorizationPath,
+                owned = !invocation.authorizationFileNamed,
+            )
 
         ServiceTrustProfile.PrivateAuth ->
             ServiceAuthorizationStore.readStandardInput(System.`in`)
     }
     return when (reading) {
-        is ServiceAuthorizationsReading.Read -> {
-            if (reading.authorizations.isEmpty() && profile == ServiceTrustProfile.PrivateAuth) {
-                BoundaryReading.Refused(
-                    refuseStartup(
-                        err,
-                        ServiceStartupRefusal.NoAuthorizationOnStandardInput,
+        is ServiceAuthorizationsReading.Read ->
+            if (reading.authorizations.isEmpty() && invocation.profile == ServiceTrustProfile.PrivateAuth) {
+                ServeAuthorizationsReading.Refused(
+                    CliError.ServiceUnavailable(
+                        ServiceStartupRefusal.NoAuthorizationOnStandardInput.reason,
                         "the private-auth profile needs at least one authorization on the standard input",
                     ),
                 )
             } else {
-                BoundaryReading.Read(
-                    ServiceBoundary(
-                        profile = profile,
-                        authorizationPath = authorizationPath,
-                        authorizations = ServiceAuthorizations.of(reading.authorizations),
-                    ),
-                )
+                ServeAuthorizationsReading.Read(ServiceAuthorizations.of(reading.authorizations))
             }
-        }
 
-        is ServiceAuthorizationsReading.Refused -> BoundaryReading.Refused(
-            refuseStartup(err, ServiceStartupRefusal.AuthorizationsRefused, reading.detail),
-        )
+        is ServiceAuthorizationsReading.Refused ->
+            ServeAuthorizationsReading.Refused(
+                CliError.ServiceUnavailable(
+                    ServiceStartupRefusal.AuthorizationsRefused.reason,
+                    reading.detail,
+                ),
+            )
     }
 }
 
@@ -791,62 +689,24 @@ internal sealed interface RunPolicyReading {
     data class Read(val declaration: ServiceRunDeclaration) : RunPolicyReading
 
     /** The declaration is not one the service can honour, and the service does not start. */
-    data class Refused(val exit: CliExit) : RunPolicyReading
+    data class Refused(val error: CliError) : RunPolicyReading
 }
 
 /**
- * The DECLARATION of what this service may start, and the record of the
- * starts.
+ * The record of the starts, read next to the socket the invocation names.
  *
- * ## Why it is read before the substrate
- *
- * Because a policy that is not a policy has to be refused before anything is
- * opened, and because a record of the starts that cannot be read is a
- * promise that cannot be kept: a service that forgot its promises would start
- * a second run for a key it already answered.
+ * The declaration itself —directories, deadlines, budget, network— was
+ * decided by the parser; what is loaded here is the one piece of it that
+ * lives on disk, because a record of the starts that cannot be read is a
+ * promise that cannot be kept: a service that forgot its promises would
+ * start a second run for a key it already answered.
  */
-private fun readRunPolicy(
-    accepted: CliAdmission.Admitted,
-    socketAbsolute: Path,
-    err: PrintStream,
-): RunPolicyReading {
-    val scriptsRoot = accepted.values["--scripts"]?.let { Path.of(it).toAbsolutePath().normalize() }
-    val workspacesRoot = accepted.values["--workspaces"]?.let { Path.of(it).toAbsolutePath().normalize() }
-    val deadlineMillis = accepted.values["--run-deadline-ms"]?.let { text ->
-        text.toLongOrNull()?.takeIf { it > 0L } ?: return RunPolicyReading.Refused(
-            refuseStartup(
-                err,
-                ServiceStartupRefusal.RunPolicyRefused,
-                "the deadline of a supervised run is a positive number of milliseconds: '$text'",
-            ),
-        )
-    } ?: DEFAULT_RUN_DEADLINE_MILLIS
-    val startDeadlineMillis = accepted.values["--start-deadline-ms"]?.let { text ->
-        text.toLongOrNull()?.takeIf { it > 0L } ?: return RunPolicyReading.Refused(
-            refuseStartup(
-                err,
-                ServiceStartupRefusal.RunPolicyRefused,
-                "the deadline of a start is a positive number of milliseconds: '$text'",
-            ),
-        )
-    } ?: DEFAULT_START_DEADLINE_MILLIS
-    val maxSupervisedRuns = accepted.values["--max-supervised-runs"]?.let { text ->
-        text.toIntOrNull()?.takeIf { it > 0 } ?: return RunPolicyReading.Refused(
-            refuseStartup(
-                err,
-                ServiceStartupRefusal.RunPolicyRefused,
-                "the budget of supervised runs is a positive number: '$text'",
-            ),
-        )
-    } ?: DEFAULT_MAX_SUPERVISED_RUNS
-    val allowNetwork = accepted.flags.contains("--run-allow-network")
-
-    val directory = socketAbsolute.parent
+private fun loadRunDeclaration(invocation: ServeInvocation, err: PrintStream): RunPolicyReading {
+    val directory = invocation.socketAbsolute.parent
         ?: return RunPolicyReading.Refused(
-            refuseStartup(
-                err,
-                ServiceStartupRefusal.SocketPathUnavailable,
-                "the socket has no directory: $socketAbsolute",
+            CliError.ServiceUnavailable(
+                ServiceStartupRefusal.SocketPathUnavailable.reason,
+                "the socket has no directory: ${invocation.socketAbsolute}",
             ),
         )
     val registry = when (
@@ -861,18 +721,18 @@ private fun readRunPolicy(
     ) {
         is ServiceStartRegistryReading.Read -> read.registry
         is ServiceStartRegistryReading.Refused -> return RunPolicyReading.Refused(
-            refuseStartup(err, ServiceStartupRefusal.StartsRecordRefused, read.detail),
+            CliError.ServiceUnavailable(ServiceStartupRefusal.StartsRecordRefused.reason, read.detail),
         )
     }
 
     return RunPolicyReading.Read(
         ServiceRunDeclaration(
-            scriptsRoot = scriptsRoot,
-            workspacesRoot = workspacesRoot,
-            deadlineMillis = deadlineMillis,
-            startDeadlineMillis = startDeadlineMillis,
-            maxSupervisedRuns = maxSupervisedRuns,
-            allowNetwork = allowNetwork,
+            scriptsRoot = invocation.scriptsRoot,
+            workspacesRoot = invocation.workspacesRoot,
+            deadlineMillis = invocation.deadlineMillis,
+            startDeadlineMillis = invocation.startDeadlineMillis,
+            maxSupervisedRuns = invocation.maxSupervisedRuns,
+            allowNetwork = invocation.allowNetwork,
             registry = registry,
         ),
     )
@@ -1060,24 +920,12 @@ private fun composeService(
 }
 
 /**
- * The refusal of a request that did not name what it needs.
- */
-private fun refuseMissing(err: PrintStream, argument: String, why: String): CliExit {
-    val error = CliError.MissingRequiredArgument(argument, why)
-    err.println(error.refusalLines("serve").joinToString("\n"))
-    err.println(SERVE_USAGE)
-    return error.toCliExit()
-}
-
-/**
- * The refusal of a service that could not start.
+ * Prints why the service does not start and gives the exit that says so.
  *
- * The REASON is a word and the DETAIL is the sentence, because every way
- * this fails has a different remedy and the operator is the one who has to
- * apply it.
+ * The one rendering of a refusal the verb owns: the words first, then the
+ * usage, then the exit the taxonomy declares for the error.
  */
-private fun refuseStartup(err: PrintStream, refusal: ServiceStartupRefusal, detail: String): CliExit {
-    val error = CliError.ServiceUnavailable(refusal.reason, detail)
+private fun refuseServeRequest(error: CliError, err: PrintStream): CliExit {
     err.println(error.refusalLines("serve").joinToString("\n"))
     err.println(SERVE_USAGE)
     return error.toCliExit()

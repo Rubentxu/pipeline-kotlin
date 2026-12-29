@@ -11,6 +11,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.nio.file.AtomicMoveNotSupportedException
@@ -29,6 +30,19 @@ import java.nio.file.StandardCopyOption
  * ## Persist-before-effects contract
  * [beginAttempt] writes the control row to the file BEFORE returning. The caller
  * MUST launch any predicate body effect only after [beginAttempt] has returned.
+ * ## Fingerprint law
+ * Each attempt row carries the fingerprint it ran under, and the file header
+ * repeats the single fingerprint every row must agree with. [beginAttempt]
+ * refuses an attempt whose fingerprint differs from the agreed one before
+ * anything is written, [readState] preserves each row's own fingerprint, and
+ * a file whose rows disagree with the header (or with each other) is
+ * rejected as divergence on read — recovery never dispatches against a
+ * substituted fingerprint. Rows written before per-row fingerprints existed
+ * carry none; on read they inherit the header fingerprint.
+ * The controlOpId identifies the logical invocation (run, stage, step, body
+ * path). It is not derived from the fingerprint, so the same invocation
+ * relaunched under changed rules presents the same controlOpId with a
+ * different fingerprint: exactly the divergence this law refuses.
 */
 class FileBasedWaitUntilControlJournal(
     controlDirRoot: Path,
@@ -124,7 +138,7 @@ class FileBasedWaitUntilControlJournal(
                     attempt = it.attempt,
                     status = it.status,
                     currentBackoffMs = it.currentBackoffMs,
-                    fingerprint = Fingerprint(file.fingerprint),
+                    fingerprint = Fingerprint(it.fingerprint),
                 )
             }
             .sortedBy { it.attempt }
@@ -152,29 +166,99 @@ class FileBasedWaitUntilControlJournal(
                     "control file for $controlOpId maps to a different identity: $storedOpId",
                 )
             }
+            val schemaVersion = supportedSchemaVersion(obj["schemaVersion"], file)
             val fingerprint = obj["fingerprint"]?.jsonPrimitive?.content ?: ""
+            if (fingerprint.isNotEmpty()) {
+                requireFingerprintHex(fingerprint, file)
+            }
             val attemptsJson = obj["attempts"]?.jsonArray ?: buildJsonArray { }
             val attempts = attemptsJson.map { el ->
                 val ao = el.jsonObject
+                val attempt = ao["attempt"]?.jsonPrimitive?.content?.toIntOrNull()
+                    ?: throw WaitUntilControlJournalDivergenceException("attempt missing in $file")
+                if (attempt < 1) {
+                    throw WaitUntilControlJournalDivergenceException(
+                        "attempt must be >= 1 in $file, got $attempt",
+                    )
+                }
+                val rowFingerprint = ao["fingerprint"]?.jsonPrimitive?.content
+                    ?.takeIf { it.isNotEmpty() } ?: fingerprint
+                if (rowFingerprint.isNotEmpty()) {
+                    requireFingerprintHex(rowFingerprint, file)
+                }
                 PersistedWaitUntilAttempt(
-                    attempt = ao["attempt"]?.jsonPrimitive?.content?.toIntOrNull()
-                        ?: throw WaitUntilControlJournalDivergenceException("attempt missing in $file"),
+                    attempt = attempt,
                     status = operationStatusOrThrow(
                         raw = ao["status"]?.jsonPrimitive?.content,
                         file = file,
                         divergence = ::WaitUntilControlJournalDivergenceException,
                     ),
                     currentBackoffMs = ao["currentBackoffMs"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L,
-                    fingerprint = ao["fingerprint"]?.jsonPrimitive?.content ?: fingerprint,
+                    fingerprint = rowFingerprint,
                 )
             }
-            WaitUntilControlFile(WaitUntilControlJournal.SCHEMA_VERSION, controlOpId, fingerprint, attempts)
+            requireCoherentHistory(fingerprint, attempts, file)
+            WaitUntilControlFile(schemaVersion, controlOpId, fingerprint, attempts)
         } catch (e: SerializationException) {
+            throw WaitUntilControlJournalDivergenceException(
+                "control file corrupted at $file: ${e.message}",
+            )
+        } catch (e: IllegalArgumentException) {
             throw WaitUntilControlJournalDivergenceException(
                 "control file corrupted at $file: ${e.message}",
             )
         }
     }
+
+    private fun supportedSchemaVersion(versionElement: kotlinx.serialization.json.JsonElement?, file: Path): Int {
+        if (versionElement == null) return WaitUntilControlJournal.SCHEMA_VERSION
+        val version = versionElement.jsonPrimitive.intOrNull
+            ?: throw WaitUntilControlJournalDivergenceException(
+                "schemaVersion malformed in $file",
+            )
+        if (version != WaitUntilControlJournal.SCHEMA_VERSION) {
+            throw WaitUntilControlJournalDivergenceException(
+                "unsupported schemaVersion $version in $file; " +
+                    "supported is ${WaitUntilControlJournal.SCHEMA_VERSION}",
+            )
+        }
+        return version
+    }
+
+    private fun requireFingerprintHex(value: String, file: Path) {
+        val valid = value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
+        if (!valid) {
+            throw WaitUntilControlJournalDivergenceException(
+                "fingerprint malformed in $file: $value",
+            )
+        }
+    }
+
+    private fun requireCoherentHistory(header: String, attempts: List<PersistedWaitUntilAttempt>, file: Path) {
+        if (attempts.map { it.attempt }.distinct().size != attempts.size) {
+            throw WaitUntilControlJournalDivergenceException(
+                "duplicate attempt rows in $file",
+            )
+        }
+        if (attempts.any { it.fingerprint.isEmpty() }) {
+            throw WaitUntilControlJournalDivergenceException(
+                "attempt without fingerprint in $file",
+            )
+        }
+        val distinct = attempts.map { it.fingerprint }.distinct()
+        if (header.isNotEmpty()) {
+            if (distinct.any { it != header }) {
+                throw WaitUntilControlJournalDivergenceException(
+                    "inconsistent attempt fingerprints in $file: header=$header rows=$distinct",
+                )
+            }
+        } else if (distinct.size > 1) {
+            throw WaitUntilControlJournalDivergenceException(
+                "inconsistent attempt fingerprints in $file: rows=$distinct",
+            )
+        }
+    }
+
 
     private fun writeFile(controlOpId: String, contents: WaitUntilControlFile) {
         val file = controlFile(controlOpId)

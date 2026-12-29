@@ -1,0 +1,86 @@
+package dev.rubentxu.pipeline.v2.runtime.durable
+
+import dev.rubentxu.pipeline.v2.domain.digest.Sha256
+import dev.rubentxu.pipeline.v2.domain.durable.Fingerprint
+import dev.rubentxu.pipeline.v2.domain.durable.OperationStatus
+import dev.rubentxu.pipeline.v2.domain.durable.RetryControlIdentity
+import dev.rubentxu.pipeline.v2.domain.durable.RetryReconciliationDecision
+import dev.rubentxu.pipeline.v2.domain.durable.RetryReconciliationInput
+import dev.rubentxu.pipeline.v2.domain.durable.RetryReconciler
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+
+/**
+ * The per-attempt fingerprint is the contract an attempt ran under.
+ * The header of the control file repeats the one fingerprint every row
+ * must agree with; a history that mixes fingerprints is incoherent and
+ * must be refused before any new attempt is dispatched and before any
+ * incompatible row is written over it.
+ */
+class FileBasedRetryControlJournalTest {
+
+    @TempDir
+    lateinit var dir: Path
+
+    private val fpA = Fingerprint("a".repeat(64))
+    private val fpB = Fingerprint("b".repeat(64))
+
+    private fun journal() = FileBasedRetryControlJournal(dir)
+
+    private fun controlFile(): Path =
+        dir.resolve("retry-control/${Sha256.ofText(OP)}.attempts.json")
+
+    private fun state(journal: FileBasedRetryControlJournal, maxAttempts: Int = 3) =
+        journal.readState(OP, "run-1", 0, 0, emptyList(), maxAttempts, fpA)
+
+    private fun reconcile(journal: FileBasedRetryControlJournal, maxAttempts: Int, current: Fingerprint) =
+        RetryReconciler.reconcile(
+            RetryReconciliationInput(
+                controlIdentity = RetryControlIdentity(OP),
+                maxAttempts = maxAttempts,
+                currentFingerprint = current,
+                controlRows = state(journal, maxAttempts).controlRows,
+                childrenByAttempt = state(journal, maxAttempts).childrenByAttempt,
+                preControlChildren = state(journal, maxAttempts).preControlChildren,
+            ),
+        )
+
+    private fun writeRaw(text: String) {
+        Files.createDirectories(controlFile().parent)
+        Files.writeString(controlFile(), text)
+    }
+
+    private fun attemptJson(attempt: Int, status: String, fingerprint: String?) =
+        buildString {
+            append("{\"attempt\":$attempt,\"status\":\"$status\"")
+            if (fingerprint != null) append(",\"fingerprint\":\"$fingerprint\"")
+            append("}")
+        }
+
+    private fun fileJson(schemaVersion: Int, header: String, attempts: List<String>) =
+        "{\"schemaVersion\":$schemaVersion,\"controlOpId\":\"$OP\",\"fingerprint\":\"$header\"," +
+            "\"attempts\":[${attempts.joinToString(",")}]}"
+
+    @Test
+    fun mixedFingerprintAttemptIsRejectedBeforeWritingAndFileStaysIntact() {
+        val journal = journal()
+        journal.beginAttempt(OP, 1, fpA, OperationStatus.FAILED)
+        val before = Files.readString(controlFile())
+
+        assertThrows(RetryControlJournalDivergenceException::class.java) {
+            journal.beginAttempt(OP, 2, fpB, OperationStatus.RUNNING)
+        }
+
+        assertEquals(before, Files.readString(controlFile()))
+        assertEquals(listOf(fpA), state(journal).controlRows.map { it.fingerprint })
+    }
+
+
+    private companion object {
+        const val OP = "op-1"
+    }
+}

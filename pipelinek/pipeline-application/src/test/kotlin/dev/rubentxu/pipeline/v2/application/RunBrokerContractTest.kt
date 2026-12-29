@@ -9,6 +9,7 @@ import dev.rubentxu.pipeline.v2.domain.credentials.SecretText
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -27,8 +28,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * That a transport failure, a client that closes or goes quiet, a line too big to read, a
  * connection that fails while it is read and a request still held when the broker closes are
  * the same facts for the credential broker and for the tool broker: answered nothing or with
- * the broker's own fixed word, the connection closed, and the close bounded by the join even
- * when a worker does not hear the interruption.
+ * the broker's own fixed word, the connection closed, the close bounded by the join even
+ * when a worker does not hear the interruption, and every step of that close that did not land
+ * told apart by phase and kind instead of staying silent.
  *
  * ## Why this instrument
  *
@@ -176,7 +178,44 @@ class RunBrokerContractTest {
     }
 
     @Test
-    fun `closing either broker is bounded while a request is still held past the interruption`() {
+    fun `both brokers tell apart a transport that fails to close by step and kind, saying nothing of the failure`() {
+        val credentialFailure = IOException("token=$SECRET_WORD at /private/path")
+        val credentialTransport = FailingCloseTransport(credentialFailure)
+        val credentialBroker = credentialBroker(
+            QueueTransportProvider(release = releasedLatch()),
+            transport = credentialTransport,
+        ).start()
+        val toolFailure = IOException("tool token=$SECRET_WORD at /private/path")
+        val toolTransport = FailingCloseTransport(toolFailure)
+        val toolBroker = toolBroker(toolTransport, CountingToolPort()).start()
+
+        val credentialThrown = assertThrows(BrokerCloseException::class.java) { credentialBroker.close() }
+        val toolThrown = assertThrows(BrokerCloseException::class.java) { toolBroker.close() }
+
+        assertEquals(
+            listOf(RunBrokerSkeleton.STEP_TRANSPORT), credentialThrown.failures.map { it.step },
+            "the credential broker names the step that failed",
+        )
+        assertEquals(
+            listOf(RunBrokerSkeleton.STEP_TRANSPORT), toolThrown.failures.map { it.step },
+            "and the tool broker names the same step",
+        )
+        assertEquals(listOf("IOException", "IOException"), listOf(credentialThrown.failures.single().kind, toolThrown.failures.single().kind))
+        assertFalse(credentialThrown.acceptorStillRunning || credentialThrown.workersStillRunning, "no thread is left behind either close")
+        assertFalse(toolThrown.acceptorStillRunning || toolThrown.workersStillRunning)
+        assertFalse(
+            credentialThrown.message!!.contains(SECRET_WORD) || credentialThrown.message!!.contains("/private/path") ||
+                toolThrown.message!!.contains(SECRET_WORD) || toolThrown.message!!.contains("/private/path"),
+            "the message of a closing that did not land carries nothing the failure carried",
+        )
+        assertEquals(1, credentialTransport.closed.get(), "the credential transport was released once")
+        assertEquals(1, toolTransport.closed.get(), "and so was the tool transport")
+        credentialBroker.close()
+        toolBroker.close()
+    }
+
+    @Test
+    fun `closing either broker is bounded and told apart while a request is still held past the interruption`() {
         val credentialRelease = CountDownLatch(1)
         val credentialEntered = CountDownLatch(1)
         val credentialTransport = QueueTransport()
@@ -278,6 +317,18 @@ class RunBrokerContractTest {
 
         private companion object {
             private val END = Any()
+        }
+    }
+
+    /** A transport that ends at once and fails to close with the failure it was given. */
+    private class FailingCloseTransport(private val failure: IOException) : ServiceTransport {
+        val closed = AtomicInteger(0)
+
+        override fun accept(): ServiceConnection? = null
+
+        override fun close() {
+            closed.incrementAndGet()
+            throw failure
         }
     }
 

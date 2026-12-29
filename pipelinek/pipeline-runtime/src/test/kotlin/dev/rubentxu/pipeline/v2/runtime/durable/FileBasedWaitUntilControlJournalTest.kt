@@ -132,6 +132,37 @@ class FileBasedWaitUntilControlJournalTest {
         assertEquals(listOf(fpA), rows(journal()).map { it.fingerprint })
     }
 
+    @Test
+    fun futureSchemaVersionIsRejectedOnRead() {
+        writeRaw(fileJson(99, fpA.hex, listOf(attemptJson(1, "RUNNING", fpA.hex))))
+
+        assertThrows(WaitUntilControlJournalDivergenceException::class.java) {
+            rows(journal())
+        }
+    }
+
+    @Test
+    fun nonObjectRootIsRejectedAsDivergence() {
+        writeRaw("[]")
+
+        assertThrows(WaitUntilControlJournalDivergenceException::class.java) {
+            rows(journal())
+        }
+    }
+
+    @Test
+    fun updateStatusWithForeignFingerprintIsRejectedWithoutWriting() {
+        val journal = journal()
+        journal.beginAttempt(OP, 1, 10, fpA, OperationStatus.RUNNING)
+        val before = Files.readString(controlFile())
+
+        assertThrows(WaitUntilControlJournalDivergenceException::class.java) {
+            journal.updateStatus(OP, 1, OperationStatus.SUCCEEDED, fpB)
+        }
+
+        assertEquals(before, Files.readString(controlFile()))
+    }
+
 
     private companion object {
         const val OP = "op-1"

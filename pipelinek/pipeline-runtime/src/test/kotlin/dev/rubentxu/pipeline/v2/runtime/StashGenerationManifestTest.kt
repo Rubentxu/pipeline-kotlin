@@ -194,6 +194,38 @@ class StashGenerationManifestTest {
     }
 
     @Test
+    fun `a symlink that stays inside the workspace is refused like any other`() {
+        val sink = prepare()
+        Files.createDirectories(workspace.resolve("src"))
+        Files.writeString(workspace.resolve("src/real.txt"), "inside")
+        Files.createSymbolicLink(workspace.resolve("src/alias.txt"), workspace.resolve("src/real.txt").toAbsolutePath())
+
+        val failure = assertInstanceOf(
+            StashFailed::class.java,
+            adapter(sink).stash(StashInput("files", "src/**")),
+        )
+        assertEquals(FailureKind.SCRIPT, failure.failureKind)
+        assertFalse(
+            Files.exists(nameDir("files").resolve(StashStoreLayout.CURRENT_POINTER)),
+            "a refused stash publishes no reference",
+        )
+    }
+
+    @Test
+    fun `includes is a comma-separated list, so two names stash both files`() {
+        val sink = prepare()
+        Files.writeString(workspace.resolve("a.txt"), "a")
+        Files.writeString(workspace.resolve("b.txt"), "b")
+
+        val success = assertInstanceOf(
+            StashSuccess::class.java,
+            adapter(sink).stash(StashInput("files", "a.txt,b.txt")),
+        )
+
+        assertEquals(listOf("a.txt", "b.txt"), success.entries.map { it.relPath }.sorted())
+    }
+
+    @Test
     fun `a stash never publishes the durable artifact tier`() {
         val sink = prepare()
         Files.createDirectories(workspace.resolve("src"))

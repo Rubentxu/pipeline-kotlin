@@ -1032,12 +1032,45 @@ fi
 plan_stage1_guards=()
 collect_stage1_guards
 
+# The processes the plan spawns to measure: every stage 1 check, one Gradle
+# invocation per lane that holds a task, the reference review beside the
+# build, and the mutants of the selection by diff when the plan keeps them.
+# The census readers that count the reports a lane wrote are not processes
+# of the plan: they measure, they do not decide.
+plan_processes=0
+if [[ "$plan_stage_upto" -ge 1 ]]; then
+    plan_processes=$((plan_processes + ${#plan_stage1_guards[@]}))
+fi
+if [[ "$by_diff_reduced" == 1 ]]; then
+    if [[ ${#by_diff_runs[@]} -gt 0 ]]; then
+        plan_processes=$((plan_processes + 1))
+    fi
+else
+    if [[ "$plan_stage_upto" -ge 2 ]]; then
+        plan_processes=$((plan_processes + 2))
+    fi
+    if [[ "$plan_stage_upto" -ge 3 && ${#plan_unit_tasks[@]} -gt 0 ]]; then
+        plan_processes=$((plan_processes + 1))
+    fi
+    if [[ "$plan_stage_upto" -ge 4 && ${#plan_integration_tasks[@]} -gt 0 ]]; then
+        plan_processes=$((plan_processes + 1))
+    fi
+    if [[ "$plan_stage_upto" -ge 5 ]]; then
+        if [[ "$plan_diff_mutants" == 1 ]]; then
+            plan_processes=$((plan_processes + 1))
+        fi
+        if [[ ${#plan_mutant_tasks[@]} -gt 0 ]]; then
+            plan_processes=$((plan_processes + 1))
+        fi
+    fi
+fi
+
 # `--list` answers what the gate WOULD run and runs nothing: the same plan
 # the executor applies below, printed before the first stage so the answer
 # costs no build and no test run.
 if [[ "$list_only" == 1 ]]; then
     printf 'the gate would run, in this order:\n'
-    printf '  1. the checks that read only the tree\n'
+    printf '  1. the checks that read only the tree (%d checks)\n' "${#plan_stage1_guards[@]}"
     if [[ "$by_diff_reduced" == 1 ]]; then
         printf 'by-diff: instead of stages 2 to 5 this diff would pay stage 1 and:\n'
         printf '    %s\n' "${by_diff_runs[@]}"
@@ -1059,6 +1092,7 @@ if [[ "$list_only" == 1 ]]; then
                 "${module_filter:-none}" "${test_filters[*]:-none}" "$plan_stage_upto"
         fi
     fi
+    printf 'planned processes: %d\n' "$plan_processes"
     exit 0
 fi
 
@@ -1216,10 +1250,11 @@ if want_stage 1; then
 
     # --- The checks of this stage, and the order their verdicts are read in ---
     #
-    # Every check below reads the tree and writes its own output, and no one of
-    # them reads what another one wrote. The stage runs them all before the
+    # The plan resolved the checks above; this stage runs them all before the
     # build starts, so a tree that breaks a cheap rule is told so in seconds
-    # instead of after the minutes the build and the tests cost.
+    # instead of after the minutes the build and the tests cost. Every check
+    # reads the tree and writes its own output, and no one of them reads what
+    # another one wrote.
     #
     # They ran one after another, and the stage paid the SUM of them: the ten
     # of them together take more than twice what the slowest one takes, and
@@ -1229,24 +1264,12 @@ if want_stage 1; then
     # distance between the sum and the slowest.
     #
     # They run together now, and their verdicts are read afterwards, in the
-    # order of the table below. That order is the contract: the first red
+    # order of the plan's table. That order is the contract: the first red
     # check in the table is still the check the run names, the output still
     # prints in the order it always printed, and a red run still says which
     # check was red. Only the waiting changed.
-    #
-    # Each record is: <log title>|<script>|<log file>|<why the run fails>.
-    # An empty title is a check whose output prints without a heading of its
-    # own.
     stage1_guards=("${plan_stage1_guards[@]}")
 
-    # --- The LOC census -------------------------------------------------------
-    # AGENTS.md section 4's contract: VERIFY_LOC <= 2 * PRODUCT_LOC. The census
-    # reads the Git index and the tracked files, so it needs no build output
-    # and it measures the tree that is about to be built.
-    #
-    # The census is the one record that the --no-budget option removes, and
-    # the stage says so on the output, so a reader of this run knows that it
-    # measured no lines.
     if [[ "$skip_budget" == 1 ]]; then
         log "stage 1/5  LOC census SKIPPED by --no-budget"
     fi

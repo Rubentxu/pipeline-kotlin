@@ -46,6 +46,23 @@ import kotlinx.serialization.json.put
  * Those without an associated control row —
  * are routed through [readState]'s [RetryControlState.preControlChildren]
  * bucket so the Reconciler can apply the legacy compat policy.
+ * ## Fingerprint law
+ * Each attempt row carries the fingerprint it ran under, and the file
+ * header repeats the single fingerprint every row must agree with.
+ * [beginAttempt] refuses an attempt whose fingerprint differs from the
+ * agreed one before anything is written, [readState] preserves each
+ * row's own fingerprint in its [RetryControlRowSnapshot], and a file
+ * whose rows disagree with the header (or with each other) is rejected
+ * as divergence on read — the Reconciler then never sees a substituted
+ * fingerprint, and compares each preserved row against
+ * [currentFingerprint] to detect contract drift. Rows written before
+ * per-row fingerprints existed carry none; on read they inherit the
+ * header fingerprint.
+ * The controlOpId identifies the logical invocation (run, stage, step,
+ * body path). It is not derived from the fingerprint, so the same
+ * invocation relaunched under changed rules presents the same
+ * controlOpId with a different fingerprint: exactly the divergence
+ * this law refuses.
 */
 class FileBasedRetryControlJournal(
     controlDirRoot: Path,
@@ -108,6 +125,13 @@ class FileBasedRetryControlJournal(
                 // Same status, same fingerprint, same attempt → no-op.
                 return
             }
+        }
+        val agreed = agreedFingerprint(existing)
+        if (agreed.isNotEmpty() && agreed != fingerprint.hex) {
+            throw RetryControlJournalDivergenceException(
+                "beginAttempt fingerprint mismatch for $controlOpId@$attempt: " +
+                    "persisted=$agreed incoming=${fingerprint.hex}",
+            )
         }
         val updated = existing.copy(
             attempts = existing.attempts
@@ -313,6 +337,8 @@ class FileBasedRetryControlJournal(
         }
     }
 
+    private fun agreedFingerprint(file: ControlFile): String =
+        file.fingerprint.ifEmpty { file.attempts.firstOrNull()?.fingerprint.orEmpty() }
 
     /** Write the on-disk control file via a temp file moved over it. */
     private fun writeFile(controlOpId: String, contents: ControlFile) {
@@ -362,7 +388,9 @@ class FileBasedRetryControlJournal(
 
 /**
  * Pure value object carrying one persisted attempt inside the control file.
- * The fingerprint is lifted to the file root and reproduced on read.
+ * Each attempt carries the fingerprint it ran under. The file header
+ * repeats the single fingerprint every row must agree with; rows written
+ * before per-row fingerprints existed resolve to the header on read.
 */
 internal data class PersistedAttempt(
     val attempt: Int,
@@ -371,10 +399,12 @@ internal data class PersistedAttempt(
 )
 
 /**
- * On-disk schema for one retry logical invocation. The fingerprint is
- * stored at the file root and applies to every attempt — a different
- * fingerprint would have produced a different controlOpId (and thus a
- * different file), so the file implicitly partitions attempts by contract.
+ * On-disk schema for one retry logical invocation. The header fingerprint
+ * repeats the one fingerprint every attempt row must agree with; it does
+ * not partition attempts. The controlOpId identifies the logical
+ * invocation and stays the same when the rules change, so a changed
+ * fingerprint arrives under the same identity and is refused as
+ * divergence instead of landing in a different file.
 */
 internal data class ControlFile(
     val schemaVersion: Int,

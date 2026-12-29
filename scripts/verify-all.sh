@@ -335,11 +335,9 @@ gate_reused_stages=""
 
 # Whether this run measured less than the whole gate. A stage filter measures
 # less than the whole just as a module filter does, and a run that measured
-# less says so in the same words.
+# less says so in the same words. The plan below resolves it once, from the
+# filters and from the selection by diff, before anything runs.
 gate_is_subset=0
-if [[ -n "$module_filter" || ${#test_filters[@]} -gt 0 || "$want_stage_upto" -lt 5 ]]; then
-    gate_is_subset=1
-fi
 
 # --- The helpers ---------------------------------------------------------------
 
@@ -469,7 +467,7 @@ write_gate_receipt() {
     if ! {
         printf 'status=%s\n' "$status"
         printf 'sha=%s head=%s content=%s subset=%s stage_upto=%s\n' \
-            "$gate_content_sha" "$gate_head_sha" "$gate_content_kind" "$gate_is_subset" "$want_stage_upto"
+            "$gate_content_sha" "$gate_head_sha" "$gate_content_kind" "$gate_is_subset" "$plan_stage_upto"
         printf 'lock_wait_s=%s lock_file=%s\n' "$gate_lock_wait_s" "$gate_lock_path"
         if [[ -n "$gate_book_key" ]]; then
             printf 'book_key=%s book_base=%s book_tree=%s\n' "$gate_book_key" "$gate_book_base" "$gate_book_tree"
@@ -512,7 +510,7 @@ print_verdict() {
             "$(identity_fields)" "$(reference_field)" "$(tests_field)" \
             "$(integration_field)" "$(mutants_field)" "$(stages_field)"
         printf 'filters in effect: module=%s test=%s stage=%s\n' \
-            "${module_filter:-none}" "${test_filters[*]:-none}" "$want_stage_upto"
+            "${module_filter:-none}" "${test_filters[*]:-none}" "$plan_stage_upto"
         if [[ ${#test_filters[@]} -gt 0 ]]; then
             printf 'modules the filter selected out: unit=%d integration=%d\n' \
                 "$unit_selected_out" "$integration_selected_out"
@@ -574,9 +572,9 @@ not_measured() {
     exit 1
 }
 
-# Whether the stage $1 is part of this run.
+# Whether the stage $1 is part of this run, as the plan resolved it.
 want_stage() {
-    [[ "$1" -le "$want_stage_upto" ]]
+    [[ "$1" -le "$plan_stage_upto" ]]
 }
 
 # Whether the module $1 is asked for by the filter.
@@ -667,8 +665,6 @@ if [[ -n "$by_diff_base" ]]; then
     done <<< "$by_diff_answer"
     if [[ "$by_diff_first" == REDUCED$'\t'* && -z "$by_diff_full_reason" && "$by_diff_paths" -gt 0 ]]; then
         by_diff_reduced=1
-        want_stage_upto=1
-        gate_is_subset=1
     elif [[ -z "$by_diff_full_reason" ]]; then
         by_diff_full_reason="the classifier gave no answer this gate understands"
     fi
@@ -678,6 +674,51 @@ if [[ -n "$by_diff_base" ]]; then
     else
         printf 'by-diff: base=%s decision=FULL reason="%s"\n' "$by_diff_base" "$by_diff_full_reason"
     fi
+fi
+
+# --- The plan of this run -----------------------------------------------------
+#
+# The plan is resolved once, here, and nothing below decides again what runs:
+# the executor applies these arrays, and `--list` prints them and exits. The
+# resolution reads the options and the tree and spawns no process of the gate:
+# which stages run, which modules each lane asks for, and whether the
+# selection by diff narrows the run are all settled before the machine lock
+# is taken. A reader can therefore check the decision a run will execute
+# without executing any of it, and a printed plan that names a stage the
+# executor would skip -- or the reverse -- cannot happen: there is one
+# resolution and two readers of it.
+plan_stage_upto="$want_stage_upto"
+if [[ "$by_diff_reduced" == 1 ]]; then
+    plan_stage_upto=1
+fi
+if [[ -n "$module_filter" || ${#test_filters[@]} -gt 0 || "$want_stage_upto" -lt 5 || "$by_diff_reduced" == 1 ]]; then
+    gate_is_subset=1
+fi
+
+plan_stage2_tasks=(detektMain detektTest detektIntegrationTest apiCheck :pipeline-application:installDist)
+
+discover_modules
+plan_unit_tasks=()
+for m in "${modules_with_unit_tests[@]}"; do
+    module_selected "$(gradle_path_of "$m")" || continue
+    plan_unit_tasks+=("$(gradle_path_of "$m"):test")
+done
+plan_integration_tasks=()
+for m in "${modules_with_integration_tests[@]}"; do
+    module_selected "$(gradle_path_of "$m")" || continue
+    plan_integration_tasks+=("$(gradle_path_of "$m"):integrationTest")
+done
+plan_mutant_tasks=()
+for m in "${modules_with_mutants[@]}"; do
+    module_selected "$(gradle_path_of "$m")" || continue
+    plan_mutant_tasks+=("$(gradle_path_of "$m"):pitest")
+done
+
+# The mutants of the selection by diff are not a module: a module filter asks
+# for a module, and those files are not one, so the filter leaves them out.
+plan_diff_mutants=0
+if [[ -z "$module_filter" ]]; then
+    plan_diff_mutants=1
 fi
 
 # `--list` answers what the gate WOULD run and runs nothing. It is asked

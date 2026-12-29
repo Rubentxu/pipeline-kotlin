@@ -438,7 +438,11 @@ class SegmentOutputStore(
                 if (ownedHere) streams++ else ownedByLiveWriter++
                 // Counted either way: a stream being written still has committed bytes worth knowing
                 // about, and its unbacked count is a fact about it rather than about this pass.
-                unbackedBytes += maxOf(0L, committedLocked(layout) - readableEndLocked(layout))
+                unbackedBytes += decideSegmentRecovery(
+                    committed = committedLocked(layout),
+                    currentBase = currentBaseLocked(layout),
+                    onDiskBytes = currentSegmentBytesLocked(layout),
+                ).unbackedBytes
                 committedBytes += committedLocked(layout)
             }
         }
@@ -802,32 +806,21 @@ class SegmentOutputStore(
      * Deleting it is the honest form of that measurement.
 */
     private fun reconcile(layout: Layout): Long {
-        val committed = committedLocked(layout)
-        val onDisk = if (Files.exists(layout.segmentFile)) Files.size(layout.segmentFile) else 0L
-        val currentBase = currentBaseLocked(layout)
-        val readableEnd = currentBase + onDisk
-        if (readableEnd > committed) {
-            truncateTo(layout.segmentFile, onDisk - (readableEnd - committed))
-            return readableEnd - committed
-        }
-        // A commit record AHEAD of the payload is detected and reported, and deliberately NOT
-        // repaired. Clamping down to the readable end is the obvious fix and is worse than the
-        // defect: the bytes between the last real commit and the readable end were never
-        // Acknowledged, so clamping would publish them. Clamping back to the last real commit
-        // is not decidable from the segment alone either, because the record is precisely what was
-        // lost. So the claim stands, is counted in bytesUnbacked, and the reads that would need it
-        // Fail loudly instead of returning a short page that reads as an end of stream
-        // Deciding what a corrupt commit record MEANS is a product decision, and this store does
-        // not make it silently. The authorising decision lives inside the parser, in
-        // [parseCommittedOffset]; the surrounding code's job is to let it propagate so the call
-        // site sees an IOException rather than a fabricated zero.
-        return 0L
+        // The repair arithmetic is decideSegmentRecovery; this function only performs the
+        // truncation it names. A commit record ahead of the payload decides to no truncation
+        // and unbacked bytes, for the reasons that decision's contract records.
+        val decision = decideSegmentRecovery(
+            committed = committedLocked(layout),
+            currentBase = currentBaseLocked(layout),
+            onDiskBytes = currentSegmentBytesLocked(layout),
+        )
+        decision.truncateToBytes?.let { truncateTo(layout.segmentFile, it) }
+        return decision.releasedBytes
     }
 
-    /** One past the last byte physically readable in the current segment. */
-    private fun readableEndLocked(layout: Layout): Long =
-        currentBaseLocked(layout) +
-            (if (Files.exists(layout.segmentFile)) Files.size(layout.segmentFile) else 0L)
+    /** Bytes physically present in the current segment file, or zero when there is none yet. */
+    private fun currentSegmentBytesLocked(layout: Layout): Long =
+        if (Files.exists(layout.segmentFile)) Files.size(layout.segmentFile) else 0L
 
     /** The global committed offset: the authority */
     private fun committedLocked(layout: Layout): Long =
@@ -973,14 +966,18 @@ class SegmentOutputStore(
         FileChannel.open(file, StandardOpenOption.WRITE).use { it.truncate(size) }
     }
 
-    /** Seal the current segment and start a new one, so a stream is not one unbounded file. */
+    /**
+     * Seal the current segment and start a new one, so a stream is not one unbounded file.
+     * Whether now is the moment is [decideSegmentRotation]; this function only carries the
+     * decision out and does nothing when the answer is to keep the segment.
+     */
     private fun rotateLocked(layout: Layout, committed: Long, currentBase: Long) {
-        val length = committed - currentBase
-        if (length <= 0) return
+        val rotation = decideSegmentRotation(committed, currentBase, SEGMENT_MAX_BYTES)
+        if (rotation !is SegmentRotation.Rotate) return
         Files.createDirectories(layout.sealedDir)
         Files.move(
             layout.segmentFile,
-            layout.sealedDir.resolve(SegmentReader.sealedName(currentBase, length)),
+            layout.sealedDir.resolve(SegmentReader.sealedName(currentBase, rotation.length)),
             java.nio.file.StandardCopyOption.REPLACE_EXISTING,
         )
         // The committed offset is GLOBAL and rotation does not move it. Writing `currentBase` here
@@ -1049,7 +1046,9 @@ class SegmentOutputStore(
 
             val committed = committedLocked(layout)
             val currentBase = currentBaseLocked(layout)
-            if (committed - currentBase >= SEGMENT_MAX_BYTES) rotateLocked(layout, committed, currentBase)
+            // Rotation is decided by policy inside rotateLocked: it seals the segment only
+            // once its committed length has reached the ceiling, and is a no-op below it.
+            rotateLocked(layout, committed, currentBase)
 
             val base = committedLocked(layout)
             segmentBaseInternal = currentBaseLocked(layout)
@@ -1068,7 +1067,7 @@ class SegmentOutputStore(
 
             baseInternal = base
             position = base
-            limitInternal = base + maxOf(minBytes.toLong(), DEFAULT_RESERVATION_BYTES)
+            limitInternal = reservationLimit(base, minBytes.toLong(), DEFAULT_RESERVATION_BYTES)
 
             // The reservation is durable before this returns, and before any byte is written.
             Files.writeString(layout.reservationFile, "$baseInternal|$limitInternal\n")
@@ -1123,7 +1122,7 @@ class SegmentOutputStore(
             open = false
             // Truncate back to what was committed in this segment, so the range is reusable rather
             // than a permanent hole. This is the release that makes the order dense.
-            truncateTo(layout.segmentFile, (position - writtenInternal - segmentBaseInternal).coerceAtLeast(0L))
+            truncateTo(layout.segmentFile, segmentBytesKeptOnAbandon(baseInternal, segmentBaseInternal))
             Files.deleteIfExists(layout.reservationFile)
             releaseOwnership()
             return baseInternal

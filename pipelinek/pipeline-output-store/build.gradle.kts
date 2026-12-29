@@ -47,7 +47,8 @@ tasks.test {
 // run owns a directory, and the lifetime of the per-stream exclusions. The first three are the
 // contract between the writer that rotates a segment and the reader that serves it back; the last
 // three are the rules that decide which directory a stream lands in, which run a directory
-// belongs to, and how long its exclusion lives. All of them are pure functions over a file NAME, a
+// belongs to, and how long its exclusion lives; when a segment rotates and what recovery
+// repairs are pure functions over offsets and sizes. All of them are pure functions over a file NAME, a
 // record and a counter — the tests build `Path` values by hand and never open one. The segment
 // files' IO (`readChunk`, `readRange`, `readRangeDigested`) and the retention pass over a real
 // directory are exercised by the integration lane, not by JUnit; the AGENTS.md rule against

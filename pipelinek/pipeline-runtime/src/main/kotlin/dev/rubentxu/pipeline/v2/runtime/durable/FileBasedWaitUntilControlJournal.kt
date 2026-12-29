@@ -14,10 +14,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 
 /**
  * Single-writer durable store for waitUntil control rows.
@@ -98,8 +96,7 @@ class FileBasedWaitUntilControlJournal(
         if (prior != null) {
             if (prior.fingerprint != fingerprint.hex) {
                 throw WaitUntilControlJournalDivergenceException(
-                    "beginAttempt fingerprint mismatch for $controlOpId@$attempt: " +
-                        "stored=${prior.fingerprint} incoming=${fingerprint.hex}",
+                    "beginAttempt fingerprint mismatch for $controlOpId@$attempt",
                 )
             }
             if (prior.status == status) {
@@ -109,8 +106,7 @@ class FileBasedWaitUntilControlJournal(
         val agreed = agreedFingerprint(existing)
         if (agreed.isNotEmpty() && agreed != fingerprint.hex) {
             throw WaitUntilControlJournalDivergenceException(
-                "beginAttempt fingerprint mismatch for $controlOpId@$attempt: " +
-                    "persisted=$agreed incoming=${fingerprint.hex}",
+                "beginAttempt fingerprint mismatch for $controlOpId@$attempt",
             )
         }
         val updated = existing.copy(
@@ -259,7 +255,7 @@ class FileBasedWaitUntilControlJournal(
         val valid = value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
         if (!valid) {
             throw WaitUntilControlJournalDivergenceException(
-                "fingerprint malformed in $file: $value",
+                "fingerprint malformed in $file",
             )
         }
     }
@@ -279,12 +275,12 @@ class FileBasedWaitUntilControlJournal(
         if (header.isNotEmpty()) {
             if (distinct.any { it != header }) {
                 throw WaitUntilControlJournalDivergenceException(
-                    "inconsistent attempt fingerprints in $file: header=$header rows=$distinct",
+                    "inconsistent attempt fingerprints in $file",
                 )
             }
         } else if (distinct.size > 1) {
             throw WaitUntilControlJournalDivergenceException(
-                "inconsistent attempt fingerprints in $file: rows=$distinct",
+                "inconsistent attempt fingerprints in $file",
             )
         }
     }
@@ -313,11 +309,7 @@ class FileBasedWaitUntilControlJournal(
         val tmp = Files.createTempFile(file.parent, "waituntil-ctrl-", ".tmp")
         try {
             Files.writeString(tmp, JSON.encodeToString(payload), Charsets.UTF_8)
-            try {
-                Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING)
-            }
+            replaceControlFile(tmp, file)
         } finally {
             Files.deleteIfExists(tmp)
         }

@@ -84,45 +84,6 @@ data class EnvironmentSpec(val values: Map<String, String>) {
 }
 
 /**
- * A name and an optional value. DEPRECATED: use [StageOption].
- *
- * The name must not be blank, and the value may be absent. The pair states
- * nothing about which options exist, so it cannot say whether anything will
- * read it — that is what [StageOption] states.
- *
- * Why it is wrong, stated so the deprecation is informative rather than a bare
- * marker: a `name: String` / `value: String?` pair cannot express WHICH options
- * exist, so an option that no interpreter reads is indistinguishable from one that
- * is. It compiles, serializes, and does nothing — the silent drop the contract
- * names as a defect class.
- *
- * It stays because it is PUBLISHED API: it is a public class in
- * `dev.rubentxu.pipeline.v2.domain`, so removing it outright breaks every
- * external plugin author who named it, and the binary-compatibility validator
- * is right to refuse.
- *
- * Nothing enforces that it stays unused, and that is a gap rather than an
- * oversight: what would enforce it is a source-text fitness, and a fitness that
- * greps the tree does not belong inside a unit test. What holds the line today is
- * only the deprecation itself: a construction site would have to name a
- * deprecated type on purpose. The residual risk is real and small, and it is
- * stated here rather than closed.
- *
- * @see StageOption for the carrier to use instead.
-*/
-@Deprecated(
-    message = "OptionSpec is a name/value bag with no type-level statement of which options " +
-        "exist, so an option nothing reads is indistinguishable from one that is. Use " +
-        "StageOption, whose cases are sealed and therefore force an interpreter to exist.",
-    replaceWith = ReplaceWith("StageOption.Timeout(milliseconds)", "dev.rubentxu.pipeline.v2.domain.StageOption"),
-    level = DeprecationLevel.WARNING,
-)
-@Serializable
-data class OptionSpec(val name: String, val value: String? = null) {
-    init { require(name.isNotBlank()) { "OptionSpec.name must not be blank" } }
-}
-
-/**
  * A stage option, as a CLOSED set of cases rather than a name/value bag.
  *
  * A name/value pair forces a stringly-typed hole through the whole path: a

@@ -389,7 +389,7 @@ object DslCompiledPipelineCompiler {
     // with a runtime interpreter, projected via projectShellOptions). retry/skip were
     // removed from the DSL surface; unrepresentable instead of accepted-and-dropped.
     // The typed value now goes straight into the [StageOption] ADT. It used
-    // to be flattened to `OptionSpec("timeout", it.toString())` and recovered by
+    // to be flattened to a name/value pair and recovered by
     // the interpreter with a name filter plus `toLongOrNull`, which made the
     // carrier survive only as text. A non-positive value is rejected by the
     // ADT's own invariant rather than becoming a stage that fails at run time.

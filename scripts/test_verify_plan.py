@@ -62,3 +62,76 @@ for arg in sys.argv[1:]:
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text(MUTATIONS, encoding="utf-8")
 '''
+
+
+def git(root, *args):
+    subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True)
+
+
+def build_tree(root: Path) -> None:
+    scripts = root / "scripts"
+    scripts.mkdir(parents=True)
+    shutil.copy(VERIFY_ALL, scripts / "verify-all.sh")
+    for name in REAL_COPIES:
+        shutil.copy(REPO / "scripts" / name, scripts / name)
+    for name in sorted(set(SCRIPT_RE.findall(VERIFY_ALL.read_text(encoding="utf-8"))) - set(REAL_COPIES)):
+        stub = GUARD_STUB.replace("NAME", name)
+        extra = 'print("reference=contracts:1 unresolved:0")' if name == "check-published-reference.py" else ""
+        (scripts / name).write_text(stub.replace("EXTRA", extra), encoding="utf-8")
+        (scripts / name).chmod(0o755)
+    gradle = root / "pipelinek" / "gradlew"
+    gradle.write_text(GRADLE_STUB, encoding="utf-8")
+    gradle.chmod(0o755)
+    for module in ("alpha", "beta", "gamma"):
+        build_file = root / "pipelinek" / module / "build.gradle.kts"
+        build_file.parent.mkdir(parents=True, exist_ok=True)
+        body = 'plugins { id("info.solidsoft.pitest") }\n' if module in MUTANT_MODULES else "// synthetic\n"
+        build_file.write_text(body, encoding="utf-8")
+    for module, lane in (("alpha", "test"), ("beta", "test"), ("alpha", "integrationTest"), ("gamma", "integrationTest")):
+        source = root / "pipelinek" / module / "src" / lane / "A.kt"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("package synthetic\n", encoding="utf-8")
+    (root / "AGENTS.md").write_text("synthetic\n", encoding="utf-8")
+    (root / "docs").mkdir()
+    (root / "docs" / "note.md").write_text("doc\n", encoding="utf-8")
+    git(root, "init", "-q", "-b", "main")
+    ident = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
+    git(root, *ident, "add", "-A")
+    git(root, *ident, "commit", "-q", "-m", "test: synthetic")
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+def run_gate(root: Path, *args: str):
+    for name in ("tmp", "state", "runtime"):
+        (root / name).mkdir(exist_ok=True)
+    env = dict(os.environ)
+    env.update(
+        PLAN_RECORD=str(root / "record.txt"),
+        TMPDIR=str(root / "tmp"),
+        XDG_STATE_HOME=str(root / "state"),
+        XDG_RUNTIME_DIR=str(root / "runtime"),
+    )
+    for inherited in ("PIPELINEK_GATE_LOCKED", "PIPELINEK_GATE_BOOK", "PIPELINEK_SEAL_CORPUS"):
+        env.pop(inherited, None)
+    return subprocess.run(
+        ["bash", "scripts/verify-all.sh", *args], cwd=root, env=env,
+        capture_output=True, text=True, timeout=180,
+    )
+
+
+def records(root: Path) -> list:
+    path = root / "record.txt"
+    return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+
+def guard_names(lines) -> list:
+    return sorted(line.split()[1] for line in lines if line.startswith("guard "))
+
+
+def gradle_lines(lines) -> list:
+    return [line for line in lines if line.startswith("gradle ")]
+
+
+def gradle_tasks(lines) -> set:
+    return {tok for line in gradle_lines(lines) for tok in line.split() if tok.startswith(":")}
+

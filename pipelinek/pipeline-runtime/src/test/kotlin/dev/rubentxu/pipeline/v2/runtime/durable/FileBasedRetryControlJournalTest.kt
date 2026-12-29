@@ -8,7 +8,9 @@ import dev.rubentxu.pipeline.v2.domain.durable.RetryReconciliationDecision
 import dev.rubentxu.pipeline.v2.domain.durable.RetryReconciliationInput
 import dev.rubentxu.pipeline.v2.domain.durable.RetryReconciler
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -52,6 +54,18 @@ class FileBasedRetryControlJournalTest {
     private fun writeRaw(text: String) {
         Files.createDirectories(controlFile().parent)
         Files.writeString(controlFile(), text)
+    }
+
+    private fun assertRejectedWithoutEcho(raw: String, reason: String, sentinel: String) {
+        writeRaw(raw)
+        val before = Files.readString(controlFile())
+        val error = assertThrows(RetryControlJournalDivergenceException::class.java) {
+            state(journal())
+        }
+        assertEquals(before, Files.readString(controlFile()))
+        val message = error.message ?: ""
+        assertTrue(message.contains(reason), "expected '$reason' in: $message")
+        assertFalse(message.contains(sentinel), "message echoes file content: $message")
     }
 
     private fun attemptJson(attempt: Int, status: String, fingerprint: String?) =
@@ -149,6 +163,62 @@ class FileBasedRetryControlJournalTest {
         assertThrows(RetryControlJournalDivergenceException::class.java) {
             state(journal())
         }
+    }
+
+    @Test
+    fun absentSchemaVersionIsInheritedAsCurrentAndUpgradedOnWrite() {
+        writeRaw(
+            "{\"controlOpId\":\"$OP\",\"fingerprint\":\"${fpA.hex}\"," +
+                "\"attempts\":[${attemptJson(1, "RUNNING", fpA.hex)}]}",
+        )
+        assertEquals(1, state(journal()).controlRows.size)
+
+        journal().beginAttempt(OP, 2, fpA, OperationStatus.RUNNING)
+
+        assertTrue(Files.readString(controlFile()).contains("\"schemaVersion\":1"))
+    }
+
+    @Test
+    fun futureSchemaVersionIsRejectedWithoutRewritingTheFile() {
+        writeRaw(fileJson(99, fpA.hex, listOf(attemptJson(1, "RUNNING", fpA.hex))))
+        val before = Files.readString(controlFile())
+
+        val error = assertThrows(RetryControlJournalDivergenceException::class.java) {
+            state(journal())
+        }
+        assertTrue(error.message!!.contains("unsupported schemaVersion"))
+        assertThrows(RetryControlJournalDivergenceException::class.java) {
+            journal().beginAttempt(OP, 2, fpA, OperationStatus.RUNNING)
+        }
+        assertEquals(before, Files.readString(controlFile()))
+    }
+
+    @Test
+    fun schemaVersionWithWrongTypeIsRejectedWithoutEchoingTheValue() {
+        val attempts = "\"attempts\":[${attemptJson(1, "RUNNING", fpA.hex)}]"
+        assertRejectedWithoutEcho(
+            "{\"schemaVersion\":\"SENTINEL-VERSION\",\"controlOpId\":\"$OP\"," +
+                "\"fingerprint\":\"${fpA.hex}\",$attempts}",
+            "schemaVersion malformed",
+            "SENTINEL-VERSION",
+        )
+        assertRejectedWithoutEcho(
+            "{\"schemaVersion\":null,\"controlOpId\":\"$OP\"," +
+                "\"fingerprint\":\"${fpA.hex}\",$attempts}",
+            "schemaVersion malformed",
+            "SENTINEL-VERSION",
+        )
+    }
+
+    @Test
+    fun nonObjectRootIsRejectedSpecificallyWithoutEchoingContent() {
+        assertRejectedWithoutEcho("[\"SENTINEL-ROOT\"]", "not a JSON object", "SENTINEL-ROOT")
+        assertRejectedWithoutEcho("\"SENTINEL-ROOT\"", "not a JSON object", "SENTINEL-ROOT")
+    }
+
+    @Test
+    fun malformedJsonIsRejectedWithoutEchoingContent() {
+        assertRejectedWithoutEcho("SENTINEL-JSON", "not valid JSON", "SENTINEL-JSON")
     }
 
     @Test

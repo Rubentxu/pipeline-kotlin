@@ -652,9 +652,6 @@ internal class ServiceRunSupervisor(
      */
     private val cleanupFailureLog = CleanupFailureLog(MAX_CLEANUP_FAILURE_DIAGNOSES, onCleanupFailure)
 
-    /** A snapshot of the cleanup failures retained so far, in absorption order. */
-    internal fun cleanupFailures(): List<CleanupFailure> = cleanupFailureLog.snapshot().retained
-
     /**
      * The cleanup diagnosis of this service: the failures retained for a
      * reader to ask after, and how many newer failures made them room.

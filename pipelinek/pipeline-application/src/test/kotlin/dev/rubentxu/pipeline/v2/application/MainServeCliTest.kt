@@ -268,6 +268,17 @@ class MainServeCliTest {
     }
 
     @Test
+    fun `an invalid declaration starts nothing and binds no socket`(@TempDir root: Path) {
+        val answer = ask(root, "--run-deadline-ms", "0")
+
+        assertEquals(4, answer.exit.code)
+        assertFalse(
+            Files.exists(root.resolve("service.sock")),
+            "a request refused while being read must not leave a socket behind: ${answer.stderr}",
+        )
+    }
+
+    @Test
     fun `a record of the starts that cannot be read is refused by name`(@TempDir root: Path) {
         Files.writeString(root.resolve(ServiceStartRegistry.FILE_NAME), "not a document")
 

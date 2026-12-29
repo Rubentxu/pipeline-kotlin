@@ -603,11 +603,7 @@ internal fun composeServiceToServe(
     // The leftovers of an earlier process are swept ONLY once this one holds the socket: a second
     // service on the same directory fails to bind above, and it must not remove the brokers of the
     // runs of the service that is alive.
-    brokers.factory?.sweep()
-    if (brokers.factory == null && toolRegistry != null) {
-        // No factory to sweep the tool brokers' root: leftovers go here, socket held.
-        RunBrokerLease.sweep(brokersRoot)
-    }
+    sweepBrokerLeftovers(brokers.factory, brokersRoot, toolRegistry != null) { line -> err.println(line) }
     // The telemetry is opened last, once nothing can refuse the composition any more: a refusal
     // before this line has nothing to flush. It is the operator's opt-in (`PIPELINEK_OTEL_ENABLED`)
     // and without it the observer is the one that observes nothing.
@@ -629,6 +625,37 @@ internal fun composeServiceToServe(
         brokers.provider,
         telemetry,
     )
+}
+
+/**
+ * Sweeps what earlier processes left below the brokers root and says what stayed.
+ *
+ * Called only once this process holds its socket, and from the one place both modes pass: a
+ * factory sweeping its own root and a service with tool sessions and no factory sweeping the
+ * same root are told apart by who sweeps, never by what is said. What stayed is reported by
+ * count alone —no entry name, no path and nothing held below an entry travels into the line—
+ * and a pass that removes everything stays silent, which is how the next start sees the
+ * recovery. A service with neither a factory nor tool sessions sweeps nothing.
+ *
+ * @param factory the broker factory of this service, or null when it opened none.
+ * @param brokersRoot the directory below which every lease of a run lives.
+ * @param hasToolSessions whether this service serves tool sessions without a factory.
+ * @param report where the one line about what stayed goes.
+ */
+internal fun sweepBrokerLeftovers(
+    factory: RunBrokerFactory?,
+    brokersRoot: Path,
+    hasToolSessions: Boolean,
+    report: (String) -> Unit,
+) {
+    val pending = when {
+        factory != null -> factory.sweep()
+        hasToolSessions -> RunBrokerLease.sweep(brokersRoot)
+        else -> return
+    }
+    if (pending.isNotEmpty()) {
+        report("broker leftovers pending: ${pending.size} (swept again at the next start)")
+    }
 }
 
 /** Prints why the service does not start and gives the exit that says so. */

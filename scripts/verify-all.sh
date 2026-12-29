@@ -791,6 +791,54 @@ collect_stage1_guards() {
     # broken: a guard that accused the exceptions of the JDK of being false
     # would be a guard nobody reads.
     plan_stage1_guards+=("the exceptions the KDoc promises|scripts/check-kdoc-throws.py|throws.out|stage 1: the exception-promise guard")
+
+    # --- Only the entry point may end the process ------------------------------
+    # A helper that ends the process takes a decision that belongs to somebody
+    # else, and the price is paid in the places that cannot be tested: the
+    # helper cannot be called, so the code around it cannot be exercised, and
+    # the exit code it invents is a literal rather than a case of the taxonomy
+    # the CLI already declares. The guard reads the product sources, resolves
+    # the function that holds each exit call, and fails when that function is
+    # not the entry point.
+    plan_stage1_guards+=("process exits|scripts/check-process-exits.py|exits.out|stage 1: the process-exit guard")
+
+    # --- One authority creates every SHA-256 digest ----------------------------
+    # A digest is an identity that travels between builds, so the place that
+    # asks the platform for the algorithm is a decision that must exist once:
+    # a second place agrees today by coincidence and keeps the old answer on
+    # the day the choice changes. The guard reads the production sources with
+    # comments removed and string contents kept, because the algorithm name
+    # lives in a string, and it also reads the catalog, where the two
+    # BouncyCastle version keys must hold the pinned pair, wired to the
+    # artifacts that consume them.
+    plan_stage1_guards+=("the one SHA-256 authority|scripts/check-sha256-authority.py|sha256-authority.out|stage 1: the SHA-256 authority guard")
+
+    # --- A unit test sleeps on nothing and reads no real clock -----------------
+    # A unit test that sleeps, starts a process or reads the clock of the
+    # machine measures the machine instead of the tree: it costs seconds on
+    # every run and its verdict depends on how busy the host was. The unit
+    # lane waits on the seams the product signals and reads an injected
+    # clock; the lane that starts real processes is the integration lane,
+    # whose boot rows the product-boot guard declares. The guard reads the
+    # unit sources with comments and strings blanked, so naming an offence
+    # in prose is not one.
+    plan_stage1_guards+=("unit-test hygiene|scripts/check-unit-test-hygiene.py|unit-hygiene.out|stage 1: the unit-test hygiene guard")
+
+    # --- The durable path spends no probe and no fixed wait --------------------
+    # The durable shell used to establish the child's detachment with an
+    # auxiliary process whose only object was to ask the platform whether
+    # `setsid` was there, and then with a fixed hundred milliseconds whose
+    # only object was to let the answer be inferred from a file's absence.
+    # Both cost every execution a process and a wait, and the wait could
+    # report a wrapper that was merely slow to start as a wrapper that never
+    # started at all.
+    #
+    # The guard is a census, not a linter: every process the durable path
+    # creates and every wait it makes is DECLARED, with the purpose it
+    # serves. A cost that is not in the table fails, a row that the code no
+    # longer has fails too, and a cost whose purpose is a probe or a fixed
+    # wait is refused by name.
+    plan_stage1_guards+=("the durable path's costs|scripts/check-durable-shell-cost.py|durable.out|stage 1: the durable-path cost guard")
 }
 
 # --- The plan of this run -----------------------------------------------------
@@ -1059,54 +1107,6 @@ if want_stage 1; then
     if [[ "$skip_budget" == 1 ]]; then
         log "stage 1/5  LOC census SKIPPED by --no-budget"
     fi
-
-    # --- Only the entry point may end the process ------------------------------
-    # A helper that ends the process takes a decision that belongs to somebody
-    # else, and the price is paid in the places that cannot be tested: the
-    # helper cannot be called, so the code around it cannot be exercised, and
-    # the exit code it invents is a literal rather than a case of the taxonomy
-    # the CLI already declares. The guard reads the product sources, resolves
-    # the function that holds each exit call, and fails when that function is
-    # not the entry point.
-    stage1_guards+=("process exits|scripts/check-process-exits.py|exits.out|stage 1: the process-exit guard")
-
-    # --- One authority creates every SHA-256 digest ----------------------------
-    # A digest is an identity that travels between builds, so the place that
-    # asks the platform for the algorithm is a decision that must exist once:
-    # a second place agrees today by coincidence and keeps the old answer on
-    # the day the choice changes. The guard reads the production sources with
-    # comments removed and string contents kept, because the algorithm name
-    # lives in a string, and it also reads the catalog, where the two
-    # BouncyCastle version keys must hold the pinned pair, wired to the
-    # artifacts that consume them.
-    stage1_guards+=("the one SHA-256 authority|scripts/check-sha256-authority.py|sha256-authority.out|stage 1: the SHA-256 authority guard")
-
-    # --- A unit test sleeps on nothing and reads no real clock -----------------
-    # A unit test that sleeps, starts a process or reads the clock of the
-    # machine measures the machine instead of the tree: it costs seconds on
-    # every run and its verdict depends on how busy the host was. The unit
-    # lane waits on the seams the product signals and reads an injected
-    # clock; the lane that starts real processes is the integration lane,
-    # whose boot rows the product-boot guard declares. The guard reads the
-    # unit sources with comments and strings blanked, so naming an offence
-    # in prose is not one.
-    stage1_guards+=("unit-test hygiene|scripts/check-unit-test-hygiene.py|unit-hygiene.out|stage 1: the unit-test hygiene guard")
-
-    # --- The durable path spends no probe and no fixed wait --------------------
-    # The durable shell used to establish the child's detachment with an
-    # auxiliary process whose only object was to ask the platform whether
-    # `setsid` was there, and then with a fixed hundred milliseconds whose
-    # only object was to let the answer be inferred from a file's absence.
-    # Both cost every execution a process and a wait, and the wait could
-    # report a wrapper that was merely slow to start as a wrapper that never
-    # started at all.
-    #
-    # The guard is a census, not a linter: every process the durable path
-    # creates and every wait it makes is DECLARED, with the purpose it
-    # serves. A cost that is not in the table fails, a row that the code no
-    # longer has fails too, and a cost whose purpose is a probe or a fixed
-    # wait is refused by name.
-    stage1_guards+=("the durable path's costs|scripts/check-durable-shell-cost.py|durable.out|stage 1: the durable-path cost guard")
 
     # --- The tree holds no layer that boots a product -------------------------
     # A layer that starts the product to certify it lives in a harness

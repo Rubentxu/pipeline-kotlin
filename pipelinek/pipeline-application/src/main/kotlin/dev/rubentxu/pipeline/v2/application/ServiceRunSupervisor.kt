@@ -16,6 +16,7 @@ import dev.rubentxu.pipeline.v2.service.ServiceRefusal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
+import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -1771,12 +1772,20 @@ internal sealed interface ServiceLaunchReceipt {
  * standard output, in one line, as soon as it owns itself. The rest of the
  * child's output is the run's own, and the run's facts live in the store.
  *
- * ## Why the lines are assembled
+ * ## Why the lines are assembled, in bytes
  *
  * Because the port delivers the output in CHUNKS, and a line can be split
  * between two of them. A receipt that arrives in halves is a receipt that
  * was never read, and a run that owns itself and is not believed is a run
  * that is refused.
+ *
+ * The assembly is byte by byte, and decoding waits for a complete line:
+ * a chunk boundary may fall inside a multi-byte UTF-8 sequence, and
+ * decoding each chunk on its own would corrupt the characters the cut
+ * separates. Only a whole line is decoded, once. A line that grows past
+ * the limit is dropped whole, together with whatever continues it until
+ * its LF: the fragment after an overflow is never read as a line of its
+ * own, and the line after that LF is read normally.
  */
 internal class LaunchWatcher(
     private val logFile: Path?,
@@ -1789,7 +1798,10 @@ internal class LaunchWatcher(
     private val arrived = CountDownLatch(1)
 
     /** The bytes of the line being assembled. */
-    private val buffer = StringBuilder()
+    private val buffer = ByteArrayOutputStream()
+
+    /** Whether the line being assembled overflowed and is dropped until its LF. */
+    private var discardingOversizedLine = false
 
     /** The lock that guards the buffer. */
     private val bufferLock = Any()
@@ -1800,15 +1812,40 @@ internal class LaunchWatcher(
             return
         }
         val lines = synchronized(bufferLock) {
-            buffer.append(String(chunk.data, StandardCharsets.UTF_8))
             val found = mutableListOf<String>()
-            var newline = buffer.indexOf("\n")
-            while (newline >= 0) {
-                found += buffer.substring(0, newline)
-                buffer.delete(0, newline + 1)
-                newline = buffer.indexOf("\n")
+            var offset = 0
+            while (offset < chunk.data.size) {
+                val newline = indexOfLf(chunk.data, offset)
+                if (discardingOversizedLine) {
+                    if (newline < 0) {
+                        offset = chunk.data.size
+                    } else {
+                        discardingOversizedLine = false
+                        offset = newline + 1
+                    }
+                    continue
+                }
+                if (newline < 0) {
+                    val segmentSize = chunk.data.size - offset
+                    if (buffer.size() + segmentSize > MAX_LINE_BYTES) {
+                        buffer.reset()
+                        discardingOversizedLine = true
+                    } else {
+                        buffer.write(chunk.data, offset, segmentSize)
+                    }
+                    offset = chunk.data.size
+                } else {
+                    val segmentSize = newline - offset
+                    if (buffer.size() + segmentSize > MAX_LINE_BYTES) {
+                        buffer.reset()
+                    } else {
+                        buffer.write(chunk.data, offset, segmentSize)
+                        found += String(buffer.toByteArray(), StandardCharsets.UTF_8)
+                        buffer.reset()
+                    }
+                    offset = newline + 1
+                }
             }
-            if (buffer.length > MAX_LINE_CHARS) buffer.setLength(0)
             found
         }
         for (line in lines) {
@@ -1872,8 +1909,16 @@ internal class LaunchWatcher(
 
     private companion object {
 
-        /** The biggest line the watcher is willing to assemble. */
-        const val MAX_LINE_CHARS: Int = 64 * 1024
+        /** The biggest line the watcher is willing to assemble, in bytes without its LF. */
+        const val MAX_LINE_BYTES: Int = 64 * 1024
+
+        /** The offset of the first LF in [data] at or after [from], or -1 when there is none. */
+        fun indexOfLf(data: ByteArray, from: Int): Int {
+            for (index in from until data.size) {
+                if (data[index] == '\n'.code.toByte()) return index
+            }
+            return -1
+        }
 
         /**
          * The receipt [line] carries, or null when it carries none.

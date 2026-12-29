@@ -13,6 +13,13 @@ enum class TaskStream { STDOUT, STDERR }
  * never O(total output)). Chunks are delivered to the
  * [ExecutionOutputSink] as the process produces them; nothing in the
  * runtime may buffer the whole stream.
+ *
+ * A chunk is an arbitrary byte window, and nothing more: a boundary may
+ * fall at any byte, including inside a multi-byte UTF-8 sequence, and a
+ * read may return fewer bytes than the window holds. A consumer that
+ * assembles text must therefore assemble the BYTES first and decode a
+ * complete unit; decoding chunk by chunk corrupts whatever a cut
+ * separates.
 */
 class OutputChunk(
     val stream: TaskStream,

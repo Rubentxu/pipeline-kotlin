@@ -183,7 +183,6 @@ open class StageScope(
     @Deprecated(
         message = "unstable is rewritten into core.emit.event(StageMarkedUnstable) + core.sh(exit 0). "
             + "Use emitEvent('StageMarkedUnstable', ...) instead.",
-        replaceWith = ReplaceWith("unstable(message)"),
     )
     fun unstable(message: String) {
         ErrorHandlingStepBuilders.unstable(this, message)

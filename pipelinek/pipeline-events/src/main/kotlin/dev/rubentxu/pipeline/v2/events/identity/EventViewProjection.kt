@@ -128,13 +128,18 @@ enum class ViewMode {
     FULL,
     /**
      * DEPRECATED — semantic `core.echo` envelopes only, never a process console.
-     * Kept so the closed enum stays source-compatible for a caller that wants echo events, and so
-     * the wrong thing is named rather than quietly available. A process console is read through
+     * Kept so the published mode name still reads back and the filter below keeps its
+     * meaning: this mode selects `EchoOutputCaptured` envelopes and nothing else.
+     * No automatic substitution is offered, because there is no type-equivalent one:
+     * a `ViewMode` value names a selection over events, while a console read needs a
+     * control root, a run and an operation and answers with a page or a refusal.
+     * The real paths stay separate. Script messages travel the event lane as
+     * `EchoOutputCaptured`. Process stdout and stderr bytes are not events at all:
+     * they live in the Output Plane and are read by committed byte offset through
      * `ConsoleReadService`.
 */
     @Deprecated(
         message = "selects semantic core.echo events, not process output; use ConsoleReadService for a console",
-        replaceWith = ReplaceWith("dev.rubentxu.pipeline.v2.application.ConsoleReadService.read(...)"),
     )
     CONSOLE,
     /** Only `RunFinished` envelopes (the aggregate outcome). */

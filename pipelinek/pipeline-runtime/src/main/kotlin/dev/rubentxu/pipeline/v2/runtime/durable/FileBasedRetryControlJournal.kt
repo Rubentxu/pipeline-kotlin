@@ -12,10 +12,6 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /**
@@ -259,37 +255,38 @@ class FileBasedRetryControlJournal(
         }
         val text = Files.readString(file, Charsets.UTF_8)
         return try {
-            val obj = JSON.parseToJsonElement(text).jsonObject
-            val storedOpId = obj["controlOpId"]?.jsonPrimitive?.content
-            if (storedOpId != null && storedOpId != controlOpId) {
-                throw RetryControlJournalDivergenceException(
-                    "control file for $controlOpId maps to a different identity: $storedOpId",
-                )
-            }
-            val fingerprint = obj["fingerprint"]?.jsonPrimitive?.content ?: ""
+            val obj = controlFileRootOrThrow(
+                JSON.parseToJsonElement(text), file, ::RetryControlJournalDivergenceException,
+            )
+            requireControlIdentity(
+                obj["controlOpId"], controlOpId, file, ::RetryControlJournalDivergenceException,
+            )
+            val schemaVersion = supportedControlSchemaVersion(
+                obj["schemaVersion"], SCHEMA_VERSION, file, ::RetryControlJournalDivergenceException,
+            )
+            val fingerprint = controlFingerprintFieldOrThrow(
+                obj["fingerprint"], file, ::RetryControlJournalDivergenceException,
+            )
             if (fingerprint.isNotEmpty()) {
-                requireFingerprintHex(fingerprint, file)
+                requireControlFingerprintHex(fingerprint, file, ::RetryControlJournalDivergenceException)
             }
-            val schemaVersion = supportedSchemaVersion(obj["schemaVersion"], file)
-            val attemptsJson = obj["attempts"]?.jsonArray ?: buildJsonArray { }
+            val attemptsJson = controlAttemptsOrThrow(
+                obj["attempts"], file, ::RetryControlJournalDivergenceException,
+            )
             val attempts = attemptsJson.map { el ->
-                val ao = el.jsonObject
-                val attempt = ao["attempt"]?.jsonPrimitive?.intOrNull
-                    ?: throw RetryControlJournalDivergenceException("attempt missing in $file")
-                if (attempt < 1) {
-                    throw RetryControlJournalDivergenceException(
-                        "attempt must be >= 1 in $file, got $attempt",
-                    )
-                }
-                val rowFingerprint = ao["fingerprint"]?.jsonPrimitive?.content
-                    ?.takeIf { it.isNotEmpty() } ?: fingerprint
+                val ao = controlAttemptObjectOrThrow(el, file, ::RetryControlJournalDivergenceException)
+                val rowFingerprint = controlFingerprintFieldOrThrow(
+                    ao["fingerprint"], file, ::RetryControlJournalDivergenceException,
+                ).takeIf { it.isNotEmpty() } ?: fingerprint
                 if (rowFingerprint.isNotEmpty()) {
-                    requireFingerprintHex(rowFingerprint, file)
+                    requireControlFingerprintHex(rowFingerprint, file, ::RetryControlJournalDivergenceException)
                 }
                 PersistedAttempt(
-                    attempt = attempt,
+                    attempt = controlAttemptOrdinalOrThrow(
+                        ao["attempt"], file, ::RetryControlJournalDivergenceException,
+                    ),
                     status = operationStatusOrThrow(
-                        raw = ao["status"]?.jsonPrimitive?.content,
+                        raw = controlStringFieldOrNull(ao["status"]),
                         file = file,
                         divergence = ::RetryControlJournalDivergenceException,
                     ),
@@ -300,34 +297,11 @@ class FileBasedRetryControlJournal(
             ControlFile(schemaVersion, controlOpId, fingerprint, attempts)
         } catch (e: SerializationException) {
             throw RetryControlJournalDivergenceException(
-                "control file corrupted at $file: ${e.message}",
+                "control file corrupted at $file: not valid JSON",
             )
         } catch (e: IllegalArgumentException) {
             throw RetryControlJournalDivergenceException(
-                "control file corrupted at $file: ${e.message}",
-            )
-        }
-    }
-
-    private fun supportedSchemaVersion(versionElement: kotlinx.serialization.json.JsonElement?, file: Path): Int {
-        if (versionElement == null) return SCHEMA_VERSION
-        val version = versionElement.jsonPrimitive.intOrNull
-            ?: throw RetryControlJournalDivergenceException(
-                "schemaVersion malformed in $file",
-            )
-        if (version != SCHEMA_VERSION) {
-            throw RetryControlJournalDivergenceException(
-                "unsupported schemaVersion $version in $file; supported is $SCHEMA_VERSION",
-            )
-        }
-        return version
-    }
-
-    private fun requireFingerprintHex(value: String, file: Path) {
-        val valid = value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
-        if (!valid) {
-            throw RetryControlJournalDivergenceException(
-                "fingerprint malformed in $file",
+                "control file corrupted at $file",
             )
         }
     }

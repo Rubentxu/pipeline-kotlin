@@ -181,6 +181,116 @@ class ServeCompositionCloseTest {
         )
     }
 
+    /**
+     * The last child is released after the closing deadline already ran.
+     *
+     * The closing is asked once and its budget expires with the child still
+     * alive, so the store stays open. When the child finally ends, the
+     * store is released by that ending itself —exactly once— with no
+     * further closing asked: a fact appended afterwards no longer lands.
+     */
+    @Test
+    fun `releasing the last child after the deadline closes the store without another closing`(
+        @TempDir root: Path,
+    ) {
+        val release = CountDownLatch(1)
+        val started = CountDownLatch(1)
+        val port = FakePort { request, sink ->
+            sink.append(receiptOf(request))
+            started.countDown()
+            var released = false
+            while (!released) {
+                try {
+                    release.await()
+                    released = true
+                } catch (_: InterruptedException) {
+                    // A child that ignores the interruption outlives the budget.
+                }
+            }
+        }
+        val supervisor = supervisor(root, port)
+        val server = ServiceServer(
+            FailingTransport(),
+            operations(),
+            streets(),
+            authorizations(),
+        )
+        val store = SqliteEventStore(root.resolve("events.db").toString())
+        val telemetry = CountingTelemetry()
+        val composed = ServeComposition.Composed(
+            server = server,
+            supervisor = supervisor,
+            store = store,
+            storePurpose = EventStorePurpose.Write,
+            authorizationCount = 1,
+            credentials = null,
+            telemetry = telemetry,
+        )
+        try {
+            assertInstanceOf(
+                ServiceStartOutcome.Accepted::class.java,
+                supervisor.start(request()),
+                "the child owns itself before it blocks",
+            )
+            assertTrue(started.await(5, TimeUnit.SECONDS), "the child reached its block")
+            store.append(RunStarted("evt-1", "run-close", 0L, Instant.EPOCH, "build.kts"))
+
+            composed.close()
+
+            assertTrue(
+                supervisor.hasLiveSupervisedChildren(),
+                "the child outlived the closing budget and is kept",
+            )
+            store.append(RunStarted("evt-2", "run-close", 0L, Instant.EPOCH, "build.kts"))
+            store.flush()
+            assertEquals(
+                listOf("evt-1", "evt-2"),
+                store.eventsFor("run-close").map { it.eventId }.toList(),
+                "the store stayed open while the child lived: the closing did not release it under the child",
+            )
+            assertEquals(1, telemetry.closes.get(), "the telemetry was exported exactly once")
+
+            release.countDown()
+
+            assertTrue(
+                awaitStoreClosed(store),
+                "the last child drained and released the store without another closing",
+            )
+            assertFalse(
+                supervisor.hasLiveSupervisedChildren(),
+                "no child thread lives any more",
+            )
+        } finally {
+            release.countDown()
+            composed.close()
+        }
+    }
+
+    /**
+     * Waits until a fact appended to [store] no longer lands there: the
+     * store was released. Each probe is given a bounded chance to land —
+     * an open store takes a fact in well under it, a closed one never
+     * does, and flushing a closed store would wait out its own barrier
+     * instead of answering.
+     */
+    private fun awaitStoreClosed(store: SqliteEventStore): Boolean {
+        val deadline = System.nanoTime() + 5_000_000_000L
+        var attempt = 0
+        while (System.nanoTime() < deadline) {
+            attempt++
+            val probe = "evt-probe-$attempt"
+            store.append(RunStarted(probe, "run-close", 0L, Instant.EPOCH, "build.kts"))
+            var landed = false
+            val chanceEnds = System.nanoTime() + 200_000_000L
+            while (!landed && System.nanoTime() < chanceEnds) {
+                landed = store.eventsFor("run-close").any { it.eventId == probe }
+                if (!landed) Thread.sleep(5L)
+            }
+            if (!landed) return true
+        }
+        return false
+    }
+
     /** The request that starts the one blocked child of these rows. */
     private fun request(): ServiceStartRequest = ServiceStartRequest(
         script = "build.kts",

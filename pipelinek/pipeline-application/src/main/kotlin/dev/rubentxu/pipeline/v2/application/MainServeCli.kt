@@ -323,6 +323,15 @@ internal sealed interface ServeComposition {
          */
         private val closeLock = Any()
 
+        init {
+            // The store is also released by the drain itself: when the
+            // last supervised child or the last revoked reservation ends
+            // after a closing already ran its budget out, the supervisor
+            // tells the drain and the store is given back then —once,
+            // through the same CAS the closing uses.
+            supervisor.whenDrained { closeStoreOnce() }
+        }
+
         /**
          * Stops the server, then the children it supervises, then the store, then the credential
          * provider, and the telemetry LAST: the requests that were answered while the service was
@@ -347,21 +356,39 @@ internal sealed interface ServeComposition {
          * left open and a closing asked again later closes it when no
          * child thread lives any more. The other pieces do not wait for
          * that: they are given back in this same closing.
+         *
+         * The same holds for a start still in flight before its child
+         * exists: its reservation is counted by the supervisor until the
+         * launch gate revokes it or the child takes it, so the store is
+         * released only when no reservation is pending either. And when
+         * the last child or reservation ends after this closing already
+         * returned, the supervisor tells the drain and the store is
+         * released by that ending —once, without another closing.
          */
         fun close() {
             synchronized(closeLock) {
                 if (serverClosed.compareAndSet(false, true)) runCatching { server.close() }
                 runCatching { supervisor.close() }
-                if (!supervisor.hasLiveSupervisedChildren() &&
-                    storeClosed.compareAndSet(false, true)
-                ) {
-                    runCatching { store.close() }
+                if (!supervisor.hasLiveSupervisedChildren() && !supervisor.hasPendingStartup()) {
+                    closeStoreOnce()
                 }
                 if (credentialsClosed.compareAndSet(false, true)) {
                     closeServiceCredentials(credentials)
                 }
                 if (telemetryClosed.compareAndSet(false, true)) runCatching { telemetry.close() }
             }
+        }
+
+        /**
+         * Releases the store, exactly once.
+         *
+         * Asked by the closing when nothing accepted is left, and by the
+         * drain telling when the last accepted work ends after the
+         * closing already returned: the CAS is the single fact both paths
+         * share, so the store is closed once however they interleave.
+         */
+        private fun closeStoreOnce() {
+            if (storeClosed.compareAndSet(false, true)) runCatching { store.close() }
         }
     }
 

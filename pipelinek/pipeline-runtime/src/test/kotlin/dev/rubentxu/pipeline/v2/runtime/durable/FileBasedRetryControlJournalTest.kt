@@ -133,6 +133,37 @@ class FileBasedRetryControlJournalTest {
         assertEquals(listOf(fpA), state(journal()).controlRows.map { it.fingerprint })
     }
 
+    @Test
+    fun futureSchemaVersionIsRejectedOnRead() {
+        writeRaw(fileJson(99, fpA.hex, listOf(attemptJson(1, "RUNNING", fpA.hex))))
+
+        assertThrows(RetryControlJournalDivergenceException::class.java) {
+            state(journal())
+        }
+    }
+
+    @Test
+    fun nonObjectRootIsRejectedAsDivergence() {
+        writeRaw("[]")
+
+        assertThrows(RetryControlJournalDivergenceException::class.java) {
+            state(journal())
+        }
+    }
+
+    @Test
+    fun updateStatusWithForeignFingerprintIsRejectedWithoutWriting() {
+        val journal = journal()
+        journal.beginAttempt(OP, 1, fpA, OperationStatus.RUNNING)
+        val before = Files.readString(controlFile())
+
+        assertThrows(RetryControlJournalDivergenceException::class.java) {
+            journal.updateStatus(OP, 1, OperationStatus.SUCCEEDED, fpB)
+        }
+
+        assertEquals(before, Files.readString(controlFile()))
+    }
+
 
     private companion object {
         const val OP = "op-1"

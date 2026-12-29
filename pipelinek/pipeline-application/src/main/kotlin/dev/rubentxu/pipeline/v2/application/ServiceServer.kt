@@ -3,6 +3,7 @@ package dev.rubentxu.pipeline.v2.application
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import dev.rubentxu.pipeline.v2.domain.FailureKind
 import dev.rubentxu.pipeline.v2.service.ServiceCodec
@@ -265,6 +266,29 @@ private class BoundedConnection(
  * The observer is a guest. Whatever it throws is swallowed here, before it
  * can change the line a client reads, the slot a connection gives back or the
  * worker that serves it.
+ *
+ * ## How it closes, and the total order of the closing
+ *
+ * The closing walks three steps, in this fixed order, and every step is
+ * attempted whatever the steps before it did:
+ *
+ * 1. the transport is closed, so no new connection is accepted;
+ * 2. the workers of the questions are stopped;
+ * 3. the workers of the changes are stopped.
+ *
+ * A transport that is already broken therefore cannot spare the workers:
+ * both pools are always stopped, and stopping happens exactly once, however
+ * many closings are asked for at the same time —the shutdown hook and the
+ * end of the verb cannot walk the steps twice. What failed is told apart by
+ * step in a [ServiceServerCloseException]: the first failure is its cause and
+ * the rest travel as suppressed, so a failure met late does not mask the one
+ * met first, and no failure carries its message into the diagnosis —only the
+ * step and the kind travel—, because the message of a broken socket may name
+ * a path or carry what a diagnosis must not repeat. This server is the first
+ * piece of the composed service, and the pieces behind it —the supervised
+ * children, the store, the credential provider and the telemetry, in that
+ * order— are given back by the composition that owns them, still, when this
+ * closing does not land cleanly.
  */
 internal class ServiceServer(
     private val transport: ServiceTransport,
@@ -322,6 +346,21 @@ internal class ServiceServer(
         limits.maxConnections,
     ) { runnable ->
         Thread(runnable, "pipelinek-service-mutation").apply { isDaemon = true }
+    }
+
+    /** Whether the closing already walked its steps: it walks them once, however it is asked. */
+    private val closed = AtomicBoolean(false)
+
+    internal companion object {
+
+        /** The closing step that stops accepting connections. */
+        const val STEP_TRANSPORT: String = "transport"
+
+        /** The closing step that stops the workers of the questions. */
+        const val STEP_WORKERS: String = "workers"
+
+        /** The closing step that stops the workers of the changes. */
+        const val STEP_MUTATING_WORKERS: String = "mutating-workers"
     }
 
     /**
@@ -692,11 +731,95 @@ internal class ServiceServer(
         ServiceCodec.encode(ServiceResponse.Refused(ServiceProtocol.SCHEMA, refusal))
 
     /**
-     * Stops the service and releases the worker.
+     * Stops the service and releases the workers, in the order the type documents.
+     *
+     * The steps are walked ONCE, however many times this is asked for and
+     * however the asks arrive: a second closing —concurrent or later— finds
+     * the service already stopped and does nothing, so no piece is given back
+     * twice. Every step is attempted even when an earlier one failed, which
+     * [closeServiceServer] guarantees over the pieces this server owns.
+     *
+     * @throws ServiceServerCloseException when any step of the closing failed.
      */
     override fun close() {
-        transport.close()
-        worker.shutdownNow()
-        mutatingWorker.shutdownNow()
+        if (!closed.compareAndSet(false, true)) return
+        closeServiceServer(transport, worker, mutatingWorker)?.let { throw it }
+    }
+}
+
+/**
+ * Closes the pieces a [ServiceServer] owns, over the dependencies already built.
+ *
+ * ## Why it is a function of its arguments and nothing else
+ *
+ * The closing is a sequence over three built things —the transport and the two
+ * pools— and nothing it needs hides in the server: given the pieces, the order
+ * and the telling apart of the failures are the same whoever asks. That makes
+ * the guarantee testable over doubles of the pieces themselves, which is where
+ * a failure can be injected and a stopping observed, instead of through the
+ * server that happens to hold them today.
+ *
+ * ## The order, and what a failure does to it
+ *
+ * The transport first, so nothing new is accepted while the workers stop; then
+ * the workers of the questions; then the workers of the changes. Each step is
+ * attempted on its own: a transport already broken does not spare either pool,
+ * and a pool that fails to stop does not spare the other. What failed comes
+ * back told apart by step in a [ServiceServerCloseException], or null when
+ * every step landed —the first failure as its cause, the rest as suppressed,
+ * and no message of any failure in the diagnosis, only its step and its kind.
+ */
+internal fun closeServiceServer(
+    transport: ServiceTransport,
+    worker: ExecutorService,
+    mutatingWorker: ExecutorService,
+): ServiceServerCloseException? {
+    val failures = mutableListOf<ServiceServerCloseFailure>()
+    val causes = mutableListOf<Throwable>()
+    fun attempt(step: String, action: () -> Unit) {
+        try {
+            action()
+        } catch (failure: Exception) {
+            failures += ServiceServerCloseFailure(step, failure.javaClass.simpleName)
+            causes += failure
+        }
+    }
+    attempt(ServiceServer.STEP_TRANSPORT) { transport.close() }
+    attempt(ServiceServer.STEP_WORKERS) { worker.shutdownNow() }
+    attempt(ServiceServer.STEP_MUTATING_WORKERS) { mutatingWorker.shutdownNow() }
+    return if (failures.isEmpty()) null else ServiceServerCloseException(failures, causes)
+}
+
+/**
+ * One step of the closing of the server that failed, by its fixed name and the kind of
+ * the failure: never its message, which may name a path or carry what a diagnosis must
+ * not repeat.
+ *
+ * @property step the closing step that failed, by its fixed name.
+ * @property kind the simple name of the failure's class.
+ */
+internal data class ServiceServerCloseFailure(
+    val step: String,
+    val kind: String,
+)
+
+/**
+ * The closing of the server reached every step and some of them failed.
+ *
+ * [failures] tells the steps apart in the order the closing attempted them. The first
+ * failure is the cause a catcher sees first; the rest travel as suppressed, so a step
+ * that failed late does not mask the one that failed early. The message is fixed: it
+ * says the server did not close cleanly and nothing read from the machine.
+ */
+internal class ServiceServerCloseException(
+    val failures: List<ServiceServerCloseFailure>,
+    causes: List<Throwable>,
+) : RuntimeException("the service server could not be closed cleanly", causes.first()) {
+
+    init {
+        require(failures.isNotEmpty() && failures.size == causes.size) {
+            "every failure of a closing needs its cause"
+        }
+        causes.drop(1).forEach { addSuppressed(it) }
     }
 }

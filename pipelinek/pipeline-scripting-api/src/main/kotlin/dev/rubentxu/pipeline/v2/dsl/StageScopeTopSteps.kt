@@ -1,5 +1,7 @@
 package dev.rubentxu.pipeline.v2.dsl
 
+import dev.rubentxu.pipeline.v2.domain.RuntimeConfig
+
 /** Jenkins top-step builders kept separate from the core stage DSL. */
 open class StageScopeTopSteps(
     stageName: String,

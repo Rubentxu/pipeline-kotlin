@@ -1,5 +1,7 @@
 package dev.rubentxu.pipeline.v2.dsl
 
+import dev.rubentxu.pipeline.v2.domain.FailureKind
+
 /**
  * Parallel execution scope.
 */

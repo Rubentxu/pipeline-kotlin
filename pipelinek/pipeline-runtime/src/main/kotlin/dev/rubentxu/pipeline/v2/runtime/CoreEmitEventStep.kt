@@ -114,7 +114,7 @@ object CoreEmitEventStep {
 
     /**
      * Canonical dsl-v1 envelope, byte-identical to the legacy decode form emitted by
-     * `DslCompiledPipelineCompiler.emitEventPayload`: `kind` first, then fields in map
+     * `DslTerminalFamilyTranslator.emitEventPayload`: `kind` first, then fields in map
      * order, with null values encoded as JSON `null`.
 */
     private val inputCodec = object : StepCodec<CoreEmitEventInput> {

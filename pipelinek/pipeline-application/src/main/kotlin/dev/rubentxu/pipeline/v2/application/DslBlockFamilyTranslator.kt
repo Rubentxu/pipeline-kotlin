@@ -59,13 +59,13 @@ internal object DslBlockFamilyTranslator {
             BlockStepNode(
                 id = stepId,
                 pluginStepId = PluginStepId("core.${step.name}"),
-                payload = VersionedStepPayload(DslCompiledPipelineCompiler.PAYLOAD_SCHEMA_VERSION, payload(step)),
+                payload = VersionedStepPayload(PAYLOAD_SCHEMA_VERSION, payload(step)),
                 body = body,
             )
         )
     }
 
-    internal fun bodySteps(step: StepSpec): List<StepSpec> = when (step) {
+    private fun bodySteps(step: StepSpec): List<StepSpec> = when (step) {
             is StepSpec.CatchError -> step.steps
             is StepSpec.WarnError -> step.steps
             is StepSpec.TimeoutBlock -> step.steps
@@ -92,7 +92,7 @@ internal object DslBlockFamilyTranslator {
             )
     }
 
-    fun payload(step: StepSpec): String = when (step) {
+    private fun payload(step: StepSpec): String = when (step) {
         // A control scope carries its contract in the payload and its children in the
         // body. The compiler does NOT hand-write that JSON: CoreWorkflowControlWireCodec
         // is THE single authority for the format, the same law as core.lock, core.input

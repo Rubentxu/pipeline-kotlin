@@ -16,7 +16,7 @@ import kotlinx.serialization.json.longOrNull
 /**
  * THE single wire authority for the `core.waitUntil` **block** payload
  * format that the compiler writes and the Step reads.
- * Before this object existed, `DslCompiledPipelineCompiler.blockPayload`
+ * Before this object existed, `DslBlockFamilyTranslator.payload`
  * hand-wrote this format in JSON while the Step's own codec wrote the
  * registry one — the same shape of divergence `core.sh` suffered
  * (`kind=sh|shell`, `command|script`, `returnStdout|returnMode`), where every

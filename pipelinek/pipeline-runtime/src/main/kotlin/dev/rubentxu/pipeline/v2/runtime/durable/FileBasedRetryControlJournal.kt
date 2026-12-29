@@ -36,8 +36,9 @@ import kotlinx.serialization.json.put
  * ## Persist-before-effects contract
  * [beginAttempt] writes the control row to the file BEFORE returning. The
  * caller MUST launch any child effect only after [beginAttempt] has
- * returned without throwing. The atomic-rename write ensures a crashed
- * worker never sees a half-written file.
+ * returned without throwing. The write goes to a temp file moved over the
+ * control file (atomically where the filesystem supports it), so a crash
+ * leaves the previous file or the new one, never a half-written file.
  * ## Read shape
  * [readState] returns the persisted control rows for the given retry,
  * supplemented (when a [ChildRowReader] is bound) by per-attempt child rows
@@ -45,11 +46,6 @@ import kotlinx.serialization.json.put
  * Those without an associated control row —
  * are routed through [readState]'s [RetryControlState.preControlChildren]
  * bucket so the Reconciler can apply the legacy compat policy.
- * ## Fingerprint propagation
- * The retry contract fingerprint is stored at the file root and copied
- * into every [RetryControlRowSnapshot.fingerprint] on read. The Reconciler
- * compares the stored fingerprint against [currentFingerprint] to detect
- * contract drift.
 */
 class FileBasedRetryControlJournal(
     controlDirRoot: Path,
@@ -131,7 +127,8 @@ class FileBasedRetryControlJournal(
     /**
      * Update the aggregate status of an existing attempt. Throws
      * [RetryControlJournalDivergenceException] if the persisted fingerprint
-     * differs from [fingerprint]. The control row is rewritten atomically.
+     * differs from [fingerprint]. The control row is rewritten via a
+     * temp file moved over the control file.
 */
     override fun updateStatus(
         controlOpId: String,
@@ -182,7 +179,7 @@ class FileBasedRetryControlJournal(
                 RetryControlRowSnapshot(
                     attempt = it.attempt,
                     status = it.status,
-                    fingerprint = Fingerprint(file.fingerprint),
+                    fingerprint = Fingerprint(it.fingerprint),
                 )
             }
             .sortedBy { it.attempt }
@@ -205,7 +202,7 @@ class FileBasedRetryControlJournal(
         )
     }
 
-    /** Atomically read (or initialize) the on-disk control file. */
+    /** Read and validate the on-disk control file, or the empty initial content when no file exists yet. */
     private fun readFile(controlOpId: String): ControlFile {
         val file = controlFile(controlOpId)
         if (!Files.exists(file)) {
@@ -226,30 +223,98 @@ class FileBasedRetryControlJournal(
                 )
             }
             val fingerprint = obj["fingerprint"]?.jsonPrimitive?.content ?: ""
-            val schemaVersion = obj["schemaVersion"]?.jsonPrimitive?.intOrNull ?: SCHEMA_VERSION
+            if (fingerprint.isNotEmpty()) {
+                requireFingerprintHex(fingerprint, file)
+            }
+            val schemaVersion = supportedSchemaVersion(obj["schemaVersion"], file)
             val attemptsJson = obj["attempts"]?.jsonArray ?: buildJsonArray { }
             val attempts = attemptsJson.map { el ->
                 val ao = el.jsonObject
+                val attempt = ao["attempt"]?.jsonPrimitive?.intOrNull
+                    ?: throw RetryControlJournalDivergenceException("attempt missing in $file")
+                if (attempt < 1) {
+                    throw RetryControlJournalDivergenceException(
+                        "attempt must be >= 1 in $file, got $attempt",
+                    )
+                }
+                val rowFingerprint = ao["fingerprint"]?.jsonPrimitive?.content
+                    ?.takeIf { it.isNotEmpty() } ?: fingerprint
+                if (rowFingerprint.isNotEmpty()) {
+                    requireFingerprintHex(rowFingerprint, file)
+                }
                 PersistedAttempt(
-                    attempt = ao["attempt"]?.jsonPrimitive?.intOrNull
-                        ?: throw RetryControlJournalDivergenceException("attempt missing in $file"),
+                    attempt = attempt,
                     status = operationStatusOrThrow(
                         raw = ao["status"]?.jsonPrimitive?.content,
                         file = file,
                         divergence = ::RetryControlJournalDivergenceException,
                     ),
-                    fingerprint = ao["fingerprint"]?.jsonPrimitive?.content ?: fingerprint,
+                    fingerprint = rowFingerprint,
                 )
             }
+            requireCoherentHistory(fingerprint, attempts, file)
             ControlFile(schemaVersion, controlOpId, fingerprint, attempts)
         } catch (e: SerializationException) {
+            throw RetryControlJournalDivergenceException(
+                "control file corrupted at $file: ${e.message}",
+            )
+        } catch (e: IllegalArgumentException) {
             throw RetryControlJournalDivergenceException(
                 "control file corrupted at $file: ${e.message}",
             )
         }
     }
 
-    /** Atomically write the on-disk control file. */
+    private fun supportedSchemaVersion(versionElement: kotlinx.serialization.json.JsonElement?, file: Path): Int {
+        if (versionElement == null) return SCHEMA_VERSION
+        val version = versionElement.jsonPrimitive.intOrNull
+            ?: throw RetryControlJournalDivergenceException(
+                "schemaVersion malformed in $file",
+            )
+        if (version != SCHEMA_VERSION) {
+            throw RetryControlJournalDivergenceException(
+                "unsupported schemaVersion $version in $file; supported is $SCHEMA_VERSION",
+            )
+        }
+        return version
+    }
+
+    private fun requireFingerprintHex(value: String, file: Path) {
+        val valid = value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
+        if (!valid) {
+            throw RetryControlJournalDivergenceException(
+                "fingerprint malformed in $file: $value",
+            )
+        }
+    }
+
+    private fun requireCoherentHistory(header: String, attempts: List<PersistedAttempt>, file: Path) {
+        if (attempts.map { it.attempt }.distinct().size != attempts.size) {
+            throw RetryControlJournalDivergenceException(
+                "duplicate attempt rows in $file",
+            )
+        }
+        if (attempts.any { it.fingerprint.isEmpty() }) {
+            throw RetryControlJournalDivergenceException(
+                "attempt without fingerprint in $file",
+            )
+        }
+        val distinct = attempts.map { it.fingerprint }.distinct()
+        if (header.isNotEmpty()) {
+            if (distinct.any { it != header }) {
+                throw RetryControlJournalDivergenceException(
+                    "inconsistent attempt fingerprints in $file: header=$header rows=$distinct",
+                )
+            }
+        } else if (distinct.size > 1) {
+            throw RetryControlJournalDivergenceException(
+                "inconsistent attempt fingerprints in $file: rows=$distinct",
+            )
+        }
+    }
+
+
+    /** Write the on-disk control file via a temp file moved over it. */
     private fun writeFile(controlOpId: String, contents: ControlFile) {
         val file = controlFile(controlOpId)
         Files.createDirectories(file.parent)

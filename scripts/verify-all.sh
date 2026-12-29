@@ -941,6 +941,47 @@ collect_stage1_guards() {
         plan_seal_adoption=1
         plan_stage1_guards+=("the seal corpus the book adopts|scripts/check-seal-adoption.py|seal-adoption.out|stage 1: the seal corpus adoption guard")
     fi
+
+    # --- The selection by diff fails closed ----------------------------------
+    # `--by-diff` lets a diff of documents, declared contract files or the
+    # version line pay less than the whole gate. The law compares the classifier
+    # with an oracle that enumerates every tracked path, and shows through real
+    # git diffs that anything else pays the complete gate. Its mutants are paid
+    # by stage 5.
+    plan_stage1_guards+=("the selection by diff fails closed|scripts/test_classify_diff.py|selection-by-diff.out|stage 1: the selection-by-diff law")
+
+    # --- The census of the JUnit reports counts in one process -----------------
+    # The reader walks a lane's results directory itself and prints the
+    # verdict, so a report is never priced by a process of its own and never
+    # cut in two by the shell. The law holds the control cases apart: a lane
+    # that wrote nothing, a lane whose reports declare nothing executed, a
+    # report that declares no counter, a report that cannot be read, and a
+    # report whose name holds a space or a character outside ASCII.
+    plan_stage1_guards+=("the census of the JUnit reports|scripts/test_read_junit_reports.py|junit-census.out|stage 1: the JUnit census law")
+
+    # --- The verdict refuses the tests the reports declare failed ----------
+    # A build that succeeds over reports declaring failures is not a green.
+    plan_stage1_guards+=("the verdict refuses failed tests|scripts/test_verify_verdict.py|verdict.out|stage 1: the verdict failed-tests law")
+
+    # --- A failing suite of the worked-out example keeps its reports ---------
+    # Each test stage runs under an interpreter that exits on the first error,
+    # so the stage captures the build status, copies whatever reports the
+    # attempt produced, and only then propagates the failure. The law runs
+    # the declared fragments with a substituted build tool and holds the
+    # shapes apart: a failure with a report, a failure with none, a copy that
+    # cannot be made, and a suite the machine cannot run at all.
+    plan_stage1_guards+=("a failing suite of the worked-out example keeps its reports|scripts/test_petclinic_example.py|petclinic-example.out|stage 1: the worked-out example reports law")
+
+    # --- The installer refuses a cleartext base and keeps the token out of argv ---
+    # The base URL is decided on its scheme before the scheme is stripped for
+    # host parsing: https for a remote host, cleartext http only for a
+    # loopback host with PIPELINEK_ALLOW_INSECURE_HTTP=1 printed as a warning.
+    # The GitHub token reaches curl as stdin configuration (--config -), never
+    # as an -H argument, so /proc/*/cmdline and xtrace never carry it. The law
+    # runs the real installer against a curl stub that records argv and stdin
+    # and against a loopback server for the happy path, and proves its oracle
+    # sees a mutant that puts the token back in argv.
+    plan_stage1_guards+=("the installer refuses a cleartext base and keeps the token out of argv|scripts/test_install_pipelinek.py|installer.out|stage 1: the installer credential law")
 }
 
 # --- The plan of this run -----------------------------------------------------
@@ -1213,47 +1254,6 @@ if want_stage 1; then
     if [[ "$plan_seal_adoption" != "1" ]]; then
         log "stage 1/5  seal corpus adoption NOT_RUN (no corpus found; the book still measures)"
     fi
-
-    # --- The selection by diff fails closed ----------------------------------
-    # `--by-diff` lets a diff of documents, declared contract files or the
-    # version line pay less than the whole gate. The law compares the classifier
-    # with an oracle that enumerates every tracked path, and shows through real
-    # git diffs that anything else pays the complete gate. Its mutants are paid
-    # by stage 5.
-    stage1_guards+=("the selection by diff fails closed|scripts/test_classify_diff.py|selection-by-diff.out|stage 1: the selection-by-diff law")
-
-    # --- The census of the JUnit reports counts in one process -----------------
-    # The reader walks a lane's results directory itself and prints the
-    # verdict, so a report is never priced by a process of its own and never
-    # cut in two by the shell. The law holds the control cases apart: a lane
-    # that wrote nothing, a lane whose reports declare nothing executed, a
-    # report that declares no counter, a report that cannot be read, and a
-    # report whose name holds a space or a character outside ASCII.
-    stage1_guards+=("the census of the JUnit reports|scripts/test_read_junit_reports.py|junit-census.out|stage 1: the JUnit census law")
-
-    # --- The verdict refuses the tests the reports declare failed ----------
-    # A build that succeeds over reports declaring failures is not a green.
-    stage1_guards+=("the verdict refuses failed tests|scripts/test_verify_verdict.py|verdict.out|stage 1: the verdict failed-tests law")
-
-    # --- A failing suite of the worked-out example keeps its reports ---------
-    # Each test stage runs under an interpreter that exits on the first error,
-    # so the stage captures the build status, copies whatever reports the
-    # attempt produced, and only then propagates the failure. The law runs
-    # the declared fragments with a substituted build tool and holds the
-    # shapes apart: a failure with a report, a failure with none, a copy that
-    # cannot be made, and a suite the machine cannot run at all.
-    stage1_guards+=("a failing suite of the worked-out example keeps its reports|scripts/test_petclinic_example.py|petclinic-example.out|stage 1: the worked-out example reports law")
-
-    # --- The installer refuses a cleartext base and keeps the token out of argv ---
-    # The base URL is decided on its scheme before the scheme is stripped for
-    # host parsing: https for a remote host, cleartext http only for a
-    # loopback host with PIPELINEK_ALLOW_INSECURE_HTTP=1 printed as a warning.
-    # The GitHub token reaches curl as stdin configuration (--config -), never
-    # as an -H argument, so /proc/*/cmdline and xtrace never carry it. The law
-    # runs the real installer against a curl stub that records argv and stdin
-    # and against a loopback server for the happy path, and proves its oracle
-    # sees a mutant that puts the token back in argv.
-    stage1_guards+=("the installer refuses a cleartext base and keeps the token out of argv|scripts/test_install_pipelinek.py|installer.out|stage 1: the installer credential law")
 
     # The checks run together, and every one of them is waited for before any
     # verdict is read, so a run that stops leaves no check running behind it.

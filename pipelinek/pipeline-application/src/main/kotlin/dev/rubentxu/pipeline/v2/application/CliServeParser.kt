@@ -76,8 +76,10 @@ internal sealed interface ServeParseResult {
  */
 internal object CliServeParser {
 
-    fun parse(args: Array<String>): ServeParseResult {
-        val accepted = when (val admission = CliOptionAdmission.admit(args, SERVE_REQUEST)) {
+    fun parse(args: Array<out String>): ServeParseResult {
+        val accepted = when (
+            val admission = CliOptionAdmission.admit(args.toList().toTypedArray(), SERVE_REQUEST)
+        ) {
             is CliAdmission.Rejected -> return ServeParseResult.Rejected(admission.error)
             is CliAdmission.Admitted -> admission
         }

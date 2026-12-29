@@ -102,15 +102,9 @@ class StashOperationsAdapter(
      * The stash *store* stays under `controlDirRoot/stashes/...` and is never a
      * workspace anchor (INTERNAL_STORE in the anchor matrix).
      */
-    private fun sourceRoot(): Path {
-        val shared = executionLocation?.cwd
-        if (shared != null) {
-            Files.createDirectories(shared)
-            return shared
-        }
-        val resolver = WorkspaceResolver(controlDirRoot, workspaceBase)
-        return resolver.ensureCreated(resolver.resolve(stageIdentity.name, stageIdentity.index))
-    }
+    private fun sourceRoot(): Path =
+        WorkspaceResolver(controlDirRoot, workspaceBase)
+            .sourceRoot(executionLocation, stageIdentity.name, stageIdentity.index)
 
     /**
      * The real path of a location that may not exist yet.

@@ -478,27 +478,9 @@ open class ArchiveArtifactsOperationsAdapter(
     ) : this(runIdString, stageIdentity, controlDirRoot, eventSink, workspaceBase, executionLocation, null)
 
 
-    /**
-     * The directory the user pattern is resolved against.
-     * The archive source is a user path, so it anchors on
-     * CURRENT_DIRECTORY and a `dir(...)` scope moves it. With no scope this is
-     * the stage workspace — what the private resolver returned — so behaviour at
-     * the root is unchanged.
-     * The durable store stays under `controlDirRoot/artefacts/...`; it is an
-     * INTERNAL_STORE path and is never a workspace anchor.
-*/
-    private fun sourceRoot(resolver: WorkspaceResolver): Path {
-        val shared = executionLocation?.cwd
-        if (shared != null) {
-            Files.createDirectories(shared)
-            return shared
-        }
-        return resolver.ensureCreated(resolver.resolve(stageIdentity.name, stageIdentity.index))
-    }
-
     override fun archive(input: ArchiveArtifactsInput): ArchiveArtifactsResult {
         val resolver = WorkspaceResolver(controlDirRoot, workspaceBase)
-        val workspace = sourceRoot(resolver)
+        val workspace = resolver.sourceRoot(executionLocation, stageIdentity.name, stageIdentity.index)
         val limits = input.captureLimits
 
         val matched: List<Path> = try {

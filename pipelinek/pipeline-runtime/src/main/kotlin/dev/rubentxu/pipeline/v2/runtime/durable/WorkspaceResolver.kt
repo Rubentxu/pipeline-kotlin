@@ -1,6 +1,7 @@
 package dev.rubentxu.pipeline.v2.runtime.durable
 
 import dev.rubentxu.pipeline.v2.domain.RunId
+import dev.rubentxu.pipeline.v2.domain.workspace.ExecutionLocation
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -111,6 +112,24 @@ class WorkspaceResolver(
             Files.createDirectories(path)
         }
         return path
+    }
+
+    /**
+     * The directory a user pattern is resolved against for one stage.
+     *
+     * A user path anchors on the current directory of the shared execution
+     * location, so a `dir(...)` scope moves it; with no location it is the
+     * stage workspace [resolve] names, created on demand. The durable
+     * stores are never returned here: they stay under the control root and
+     * are not workspace anchors.
+     */
+    internal fun sourceRoot(executionLocation: ExecutionLocation?, stageName: String, stageIndex: Int): Path {
+        val shared = executionLocation?.cwd
+        if (shared != null) {
+            Files.createDirectories(shared)
+            return shared
+        }
+        return ensureCreated(resolve(stageName, stageIndex))
     }
 
     /**

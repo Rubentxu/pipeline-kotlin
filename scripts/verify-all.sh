@@ -879,6 +879,41 @@ collect_stage1_guards() {
     # leaves the canonical half skipped, never green, while the derived
     # half is still measured against the pin.
     plan_stage1_guards+=("the provenance of the harness-paired catalogue bodies|scripts/check-catalogue-provenance.py|catalogue-provenance.out|stage 1: the catalogue-provenance guard")
+
+    # --- The table of equivalences with Jenkins --------------------------------
+    # The catalogue publishes, for every entry, the step of Jenkins it
+    # corresponds to and the divergence it has with it, and those facts are
+    # DECLARED in the code that describes the step. So the guard reads the
+    # code, and it checks four failures the tree can see by itself: an
+    # equivalent that names something Jenkins does not publish; a step whose
+    # contract carries no descriptor, or carries one that describes another
+    # step, so the catalogue publishes nothing for a step the tree offers; a
+    # row that declares no fact at all, so the table says nothing about an
+    # entry; and a README whose sample drifts from the tree.
+    #
+    # The dictionary of Jenkins the guard carries cites the source it was read
+    # from, so the check is auditable and not a second opinion of this
+    # product about the other one. The guard does not run the product to ask
+    # it what it supports: it reads the tree, and it starts nothing.
+    plan_stage1_guards+=("the table of equivalences with Jenkins|scripts/check-jenkins-surface.py|jenkins-surface.out|stage 1: the Jenkins-surface guard")
+
+    # --- The releases the compatibility gate compares against ----------------
+    # The external-consumer gate of the publication compares the candidate
+    # against PUBLISHED releases, and which release fills each of the three
+    # roles is a rule of its own: the baseline is a published SDK of the same
+    # LINE, the older side is a published SDK of an OLDER LINE, and the
+    # previous side is the last release published before them.
+    #
+    # The rule used to compare TRAINS there, and the two are the same thing
+    # only while every release opens a new minor. The first patch train broke
+    # it, and the break was invisible until a release was refused by it: the
+    # gate measured a plugin the candidate admits and called it a refusal that
+    # never happened. Measured 2026-11-08 against v0.94.1-rc1.
+    #
+    # The guard runs the gate's own selection against a FIXED published
+    # history, so the authority stays the gate that publishes and the guard
+    # never reaches the network.
+    plan_stage1_guards+=("the releases the compatibility gate compares against|scripts/check-compat-comparison-selection.py|compat-selection.out|stage 1: the compatibility comparison selection guard")
 }
 
 # --- The plan of this run -----------------------------------------------------
@@ -1147,41 +1182,6 @@ if want_stage 1; then
     if [[ "$skip_budget" == 1 ]]; then
         log "stage 1/5  LOC census SKIPPED by --no-budget"
     fi
-
-    # --- The table of equivalences with Jenkins --------------------------------
-    # The catalogue publishes, for every entry, the step of Jenkins it
-    # corresponds to and the divergence it has with it, and those facts are
-    # DECLARED in the code that describes the step. So the guard reads the
-    # code, and it checks four failures the tree can see by itself: an
-    # equivalent that names something Jenkins does not publish; a step whose
-    # contract carries no descriptor, or carries one that describes another
-    # step, so the catalogue publishes nothing for a step the tree offers; a
-    # row that declares no fact at all, so the table says nothing about an
-    # entry; and a README whose sample drifts from the tree.
-    #
-    # The dictionary of Jenkins the guard carries cites the source it was read
-    # from, so the check is auditable and not a second opinion of this
-    # product about the other one. The guard does not run the product to ask
-    # it what it supports: it reads the tree, and it starts nothing.
-    stage1_guards+=("the table of equivalences with Jenkins|scripts/check-jenkins-surface.py|jenkins-surface.out|stage 1: the Jenkins-surface guard")
-
-    # --- The releases the compatibility gate compares against ----------------
-    # The external-consumer gate of the publication compares the candidate
-    # against PUBLISHED releases, and which release fills each of the three
-    # roles is a rule of its own: the baseline is a published SDK of the same
-    # LINE, the older side is a published SDK of an OLDER LINE, and the
-    # previous side is the last release published before them.
-    #
-    # The rule used to compare TRAINS there, and the two are the same thing
-    # only while every release opens a new minor. The first patch train broke
-    # it, and the break was invisible until a release was refused by it: the
-    # gate measured a plugin the candidate admits and called it a refusal that
-    # never happened. Measured 2026-11-08 against v0.94.1-rc1.
-    #
-    # The guard runs the gate's own selection against a FIXED published
-    # history, so the authority stays the gate that publishes and the guard
-    # never reaches the network.
-    stage1_guards+=("the releases the compatibility gate compares against|scripts/check-compat-comparison-selection.py|compat-selection.out|stage 1: the compatibility comparison selection guard")
 
     # --- The book adopts the shared seal corpus ------------------------------
     # The meaning of the seal and of a reused verdict is fixed once, in

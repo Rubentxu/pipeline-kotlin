@@ -38,7 +38,8 @@ import kotlinx.serialization.json.put
  * caller MUST launch any child effect only after [beginAttempt] has
  * returned without throwing. The write goes to a temp file moved over the
  * control file (atomically where the filesystem supports it), so a crash
- * leaves the previous file or the new one, never a half-written file.
+ * before the move leaves the previous complete file in place; what a
+ * reader can observe during the move itself is under Storage guarantees.
  * ## Read shape
  * [readState] returns the persisted control rows for the given retry,
  * supplemented (when a [ChildRowReader] is bound) by per-attempt child rows
@@ -63,6 +64,29 @@ import kotlinx.serialization.json.put
  * invocation relaunched under changed rules presents the same
  * controlOpId with a different fingerprint: exactly the divergence
  * this law refuses.
+ * ## Storage guarantees, as implemented
+ * The write goes to a temporary file in the same directory and is moved
+ * over the control file, atomically where the filesystem supports an
+ * atomic move. Where it does not, the fallback is a plain same-directory
+ * move, which the platform does not guarantee to be atomic: a reader may
+ * observe the previous file or the new one, and a move implemented as a
+ * copy could be observed incomplete. No step syncs the file or the
+ * directory, so nothing here promises durability across a power loss
+ * beyond what the filesystem gives a rename. What recovery can rely on is
+ * narrower: a crash before the move leaves the previous complete file in
+ * place, and a torn file is refused on read instead of being acted on.
+ * ## Schema and shape, validated before recovery
+ * Every read — [readState] and the write paths, which read first —
+ * validates the whole file before any row is returned or written: the
+ * root is a JSON object, an absent schema version is inherited as the
+ * supported one and any other present version is refused, the stored
+ * control identity must equal the requested one, attempts is a JSON
+ * array, every attempt ordinal is a unique JSON number at least 1, every
+ * status is a known [OperationStatus], and the fingerprints are coherent.
+ * A refusal names the file and the reason kind only; values read from the
+ * file are never echoed. A file with an unsupported version is refused on
+ * every path and is never rewritten, because the writes read through the
+ * same validation.
 */
 class FileBasedRetryControlJournal(
     controlDirRoot: Path,

@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 
 /**
@@ -167,6 +168,60 @@ class GitCheckoutLocalStoreTest {
         )
     }
 
+    @Test
+    fun `a revoked credential spawns no process and writes no temporary credential`() {
+        val store = store()
+        val id = CredentialsId("ci-revoked")
+        store.add(
+            id,
+            UsernamePassword(id = id, username = USER, password = PASSWORD.toByteArray()),
+        )
+        store.remove(id)
+        val applier = applier("applier-revoked")
+        val events = mutableListOf<DomainEvent>()
+        val runtime = AnsweringRuntime()
+        val checkout = GitCheckoutExecutor(
+            poll = GitPollExecutor(
+                taskRuntime = runtime,
+                controlRoot = temp.resolve("poll-revoked"),
+            ),
+            changelog = GitChangelogWriter(
+                taskRuntime = runtime,
+                controlRoot = temp.resolve("changelog-revoked"),
+            ),
+            credentialsApplier = applier,
+            taskRuntime = runtime,
+            gitControlRoot = temp.resolve("control-revoked"),
+        )
+
+        val thrown = assertThrows<IllegalArgumentException> {
+            checkout.execute(request("https://github.com/org/repo.git", id, events))
+        }
+
+        assertEquals(
+            "Could not find credentials entry with ID '${id.value}'",
+            thrown.message,
+            "a revoked credential was refused for a reason other than the store no longer holding it",
+        )
+        assertTrue(
+            runtime.invocations.isEmpty(),
+            "a revoked credential still reached a git process: ${runtime.invocations}",
+        )
+        val root = applierRoot(applier)
+        val leftBehind = Files.list(root).use { stream -> stream.toList() }
+        assertTrue(
+            leftBehind.isEmpty(),
+            "the denied checkout wrote temporary credential files: $leftBehind",
+        )
+
+        checkout.close()
+
+        assertFalse(
+            Files.exists(root),
+            "the credential directory is still on disk after the denied checkout ended",
+        )
+    }
+
     /** A store of its own, in a directory of its own. */
     private fun store(): LocalSecretStore =
         LocalSecretStore(
@@ -251,11 +306,15 @@ class GitCheckoutLocalStoreTest {
      * a tree that is clean as one that carries work.
      */
     private class AnsweringRuntime : DurableTaskRuntime {
+        /** Every argv this runtime was asked to run, in order. */
+        val invocations: MutableList<List<String>> = mutableListOf()
+
         override suspend fun execute(
             request: TaskExecutionRequest,
             outputSink: ExecutionOutputSink,
         ): TaskExecutionResult {
             val argv = (request.task as TaskSpec.ExecTask).argv
+            invocations.add(argv)
             when {
                 argv.contains("ls-remote") -> outputSink.append(
                     OutputChunk(

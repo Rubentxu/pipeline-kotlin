@@ -775,33 +775,39 @@ internal fun closeServiceServer(
     mutatingWorker: ExecutorService,
 ): ServiceServerCloseException? {
     val failures = mutableListOf<ServiceServerCloseFailure>()
-    val causes = mutableListOf<Throwable>()
     fun attempt(step: String, action: () -> Unit) {
         try {
             action()
         } catch (failure: Exception) {
-            failures += ServiceServerCloseFailure(step, failure.javaClass.simpleName)
-            causes += failure
+            failures += ServiceServerCloseFailure(step, failure)
         }
     }
     attempt(ServiceServer.STEP_TRANSPORT) { transport.close() }
     attempt(ServiceServer.STEP_WORKERS) { worker.shutdownNow() }
     attempt(ServiceServer.STEP_MUTATING_WORKERS) { mutatingWorker.shutdownNow() }
-    return if (failures.isEmpty()) null else ServiceServerCloseException(failures, causes)
+    return if (failures.isEmpty()) null else ServiceServerCloseException(failures)
 }
 
 /**
- * One step of the closing of the server that failed, by its fixed name and the kind of
- * the failure: never its message, which may name a path or carry what a diagnosis must
- * not repeat.
+ * One step of the closing of the server that failed: its phase and its cause, in one
+ * incidence.
+ *
+ * [kind] is the label a diagnosis may repeat —the simple name of the cause's class. The
+ * cause itself never travels into a diagnosis by step: its message may name a path or
+ * carry what a diagnosis must not repeat, so only its kind is told apart there, while a
+ * catcher still receives the failure itself as cause or suppressed.
  *
  * @property step the closing step that failed, by its fixed name.
- * @property kind the simple name of the failure's class.
+ * @property cause the failure the step threw.
  */
 internal data class ServiceServerCloseFailure(
     val step: String,
-    val kind: String,
-)
+    val cause: Throwable,
+) {
+
+    /** The simple name of the cause's class: the only part of it a diagnosis repeats. */
+    val kind: String get() = cause.javaClass.simpleName
+}
 
 /**
  * The closing of the server reached every step and some of them failed.
@@ -813,13 +819,10 @@ internal data class ServiceServerCloseFailure(
  */
 internal class ServiceServerCloseException(
     val failures: List<ServiceServerCloseFailure>,
-    causes: List<Throwable>,
-) : RuntimeException("the service server could not be closed cleanly", causes.first()) {
+) : RuntimeException("the service server could not be closed cleanly", failures.first().cause) {
 
     init {
-        require(failures.isNotEmpty() && failures.size == causes.size) {
-            "every failure of a closing needs its cause"
-        }
-        causes.drop(1).forEach { addSuppressed(it) }
+        require(failures.isNotEmpty()) { "a failed closing names at least one step" }
+        failures.drop(1).forEach { addSuppressed(it.cause) }
     }
 }

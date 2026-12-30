@@ -190,15 +190,16 @@ class PipelineScope(
     private var formScope: FormScope? = null
 
     /**
-     * The values the run that is building this plan was given.
+     * The binding between the declaration collected so far and the values the run was
+     * given.
      *
-     * The map holds what the run DELIVERED, never the defaults of the declaration: the
-     * defaults are read from [parameterSpecs] by the same rule the admission of the run
-     * applies, so the delivered values and the declared ones are not conflated here.
-     * The map is EMPTY for a plan built without a run that gave values, and that is the
-     * plan the product built before these values existed.
+     * The binding holds what the run DELIVERED, never the defaults of the declaration:
+     * the defaults are read from [parameterSpecs] through the binding by the same rule
+     * the admission of the run applies, so the delivered values and the declared ones
+     * are not conflated here. Until [bindInputs] is called it holds no values, and that
+     * is the plan the product built before these values existed.
      */
-    private var deliveredParameters: Map<String, String> = emptyMap()
+    private val inputBinding = InputBinding { parameterSpecs }
 
     /**
      * The values the run that is building this plan was given.
@@ -208,7 +209,7 @@ class PipelineScope(
      * it reads a plan whose parameters resolve to their declared defaults or stay absent.
      */
     internal fun bindInputs(inputs: PipelineInputs) {
-        deliveredParameters = inputs.values
+        inputBinding.bind(inputs)
     }
 
     /**
@@ -218,8 +219,7 @@ class PipelineScope(
      * It is a function and not a stored reader because the declaration grows while the block
      * runs: a parameter declared after a read is not declared while the read happens.
      */
-    private fun parameterReader(): ParameterReader =
-        ParameterReader({ parameterSpecs }, deliveredParameters)
+    private fun parameterReader(): ParameterReader = inputBinding.reader()
 
     /**
      * The variables the pipeline declares, and the default the stages that

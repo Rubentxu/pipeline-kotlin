@@ -1,5 +1,5 @@
 // TooManyFunctions fires on SegmentOutputStore because the file-backed output
-// facade plus its inner Handle and Reserve classes carry the functions
+// facade plus its inner Handle class carry the functions
 // across the surface the adapter contract (OutputPinPort, OutputReadPort,
 // OutputTailPort, OutputRetentionPort, OutputFrameIndex) requires. The number
 // is intrinsic to the published contract — extracting helpers would either
@@ -57,7 +57,7 @@ import kotlin.concurrent.withLock
  *   one atomic unit — but is single-writer by construction.
  * - **C** (per-operation file + global index) stranded bytes at the window and was the slowest.
  * ## The three obligations, and where each one lives
- * **Reserve** — [Reserve]'s initialiser writes `cur.res` and returns only afterwards. The
+ * **Reserve** — the reservation initialiser in [SegmentCommit] writes `cur.res` and returns only afterwards. The
  *   acknowledgement *is* the reservation, not the append.
  * **Commit** — the committed offset lives in `cur.cmt`, never in the size of a byte file
  * **Recover** — [recover] is a distinct entry point. Until it completes, every read is refused with
@@ -133,6 +133,19 @@ class SegmentOutputStore(
      * pass is handed. The confirmed end has exactly one reader and one writer.
      */
     private val recovery = SegmentRecovery(ownership)
+
+    /**
+     * The reservation lifecycle of every stream: taking a durable reservation, rotation at
+     * reservation time, writing into it, and publishing or releasing it. The store hands it
+     * the truncation primitive both it and recovery share, and keeps around it the stream
+     * lock a reservation is taken under, the sealed-stream refusal and the directory claim
+     * at open time. The commit record it publishes is read back through [recovery] alone.
+     */
+    private val commit = SegmentCommit(
+        ownership = ownership,
+        recovery = recovery,
+        truncateTo = { file, size -> truncateTo(file, size) },
+    )
 
     private val recoveryLock = ReentrantLock()
 
@@ -619,14 +632,6 @@ class SegmentOutputStore(
     private fun committedLocked(layout: StreamLayout): Long = recovery.committed(layout)
 
     /**
-     * Publish a new confirmed end. Delegates to [SegmentRecovery.writeCommit], which owns
-     * the record's format and its atomic move; this name stays for the write paths that
-     * publish under the stream lock.
-     */
-    private fun writeCommitRecord(layout: StreamLayout, committed: Long) =
-        recovery.writeCommit(layout, committed)
-
-    /**
      * One past the last sealed segment: the global base of the current segment.
      * Delegates to [SegmentRecovery.currentBase] instead of repeating the enumeration.
      * A second copy of "which segments are sealed" here would be a second authority for
@@ -694,27 +699,6 @@ class SegmentOutputStore(
         FileChannel.open(file, StandardOpenOption.WRITE).use { it.truncate(size) }
     }
 
-    /**
-     * Seal the current segment and start a new one, so a stream is not one unbounded file.
-     * Whether now is the moment is [decideSegmentRotation]; this function only carries the
-     * decision out and does nothing when the answer is to keep the segment.
-     */
-    private fun rotateLocked(layout: StreamLayout, committed: Long, currentBase: Long) {
-        val rotation = decideSegmentRotation(committed, currentBase, SEGMENT_MAX_BYTES)
-        if (rotation !is SegmentRotation.Rotate) return
-        Files.createDirectories(layout.sealedDir)
-        Files.move(
-            layout.segmentFile,
-            layout.sealedDir.resolve(SegmentReader.sealedName(currentBase, rotation.length)),
-            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-        )
-        // The committed offset is GLOBAL and rotation does not move it. Writing `currentBase` here
-        // would rewind the stream to the start of the new segment and silently discard every byte
-        // already committed — which is what a segmented read-back mismatch looks like from the
-        // outside, with no error anywhere.
-        writeCommitRecord(layout, committed)
-    }
-
     // ---------------------------------------------------------------- handles
 
     private inner class Handle(private val streamId: OutputStreamId) : OutputStreamHandle {
@@ -731,146 +715,9 @@ class SegmentOutputStore(
                     "stream ${streamId.value} is sealed at ${sealedEnd(layout)} bytes and cannot " +
                         "accept more; sealing means the tail is final, not merely current"
                 }
-                Reserve(streamId, layout, minBytes)
+                commit.reserve(streamId, layout, minBytes)
             }
         }
-    }
-
-    private inner class Reserve(
-        private val streamId: OutputStreamId,
-        private val layout: StreamLayout,
-        minBytes: Int,
-    ) : OutputReservation {
-
-        override val stream: OutputStreamId get() = streamId
-        override val base: Long get() = baseInternal
-        override val limit: Long get() = limitInternal
-        override val written: Long get() = writtenInternal
-
-        private var writtenInternal = 0L
-        private var position = 0L
-        private var baseInternal = 0L
-        private var limitInternal = 0L
-        private var segmentBaseInternal = 0L
-        private var open = true
-
-        /** Held for the whole reservation,. Closed by [releaseOwnership] */
-        private var ownershipChannel: FileChannel? = null
-
-        init {
-            Files.createDirectories(layout.streamDir)
-            // Claimed again here, because a reservation can be taken on a handle that was opened
-            // before the directory existed. The claim is idempotent: the second call sees the
-            // record the first one wrote and does nothing.
-            ownership.claim(layout, streamId)
-            if (Files.exists(layout.reservationFile)) {
-                // A stale reservation must never be honoured — recovery owns that decision. Taking
-                // a new one over an unresolved one would strand the first range permanently.
-                throw IllegalStateException(
-                    "stream ${streamId.value}: an outstanding reservation exists; recover() must " +
-                        "resolve it before another is taken (O3)",
-                )
-            }
-
-            val committed = committedLocked(layout)
-            val currentBase = currentBaseLocked(layout)
-            // Rotation is decided by policy inside rotateLocked: it seals the segment only
-            // once its committed length has reached the ceiling, and is a no-op below it.
-            rotateLocked(layout, committed, currentBase)
-
-            val base = committedLocked(layout)
-            segmentBaseInternal = currentBaseLocked(layout)
-            // No truncation happens here, and that is a decision rather than an omission.
-            // A segment longer than the committed extent means a writer crashed between write and
-            // commit, and [SegmentRecovery.reconcile] is the single authority that resolves it: it runs on
-            // [recover], which requires before any reservation can be taken at all — this very
-            // initialiser refuses a stream that still carries an outstanding reservation precisely
-            // because "recovery owns that decision". Enabling a second truncation here would give
-            // that one fact two authorities, and the two would disagree about which is right.
-            // There used to be one here, disabled with `if (false)`, carrying a dead `onDisk` local
-            // and a comment that described the property it no longer enforced. The mutation harness
-            // had already measured it as non-load-bearing, so the line was a guard that guarded
-            // nothing: it read like a defence and enforced none. It is deleted rather than switched
-            // off, because a disabled guard is a claim the code is not making.
-
-            baseInternal = base
-            position = base
-            limitInternal = reservationLimit(base, minBytes.toLong(), DEFAULT_RESERVATION_BYTES)
-
-            // The reservation is durable before this returns, and before any byte is written.
-            Files.writeString(layout.reservationFile, "$baseInternal|$limitInternal\n")
-
-            // From here until commit/abandon, this stream is OWNED, and any recovery in
-            // any process skips it. Taken last, after every failure that could throw, so a reservation
-            // that never became durable also never advertises an owner.
-            // A reservation that is abandoned without committing or abandoning leaks this channel, and
-            // a leaked channel keeps the lock for the life of the process. That failure direction is
-            // deliberate: the stream stays unreconcilable, which is the safe way to be wrong. Recovery
-            // is still possible after the process dies, because the kernel drops the lock with it.
-            val channel = FileChannel.open(
-                layout.ownershipFile,
-                StandardOpenOption.CREATE,
-                StandardOpenOption.WRITE,
-            )
-            channel.lock()
-            ownershipChannel = channel
-        }
-
-        override fun write(bytes: ByteArray) {
-            ensureOpen()
-            if (position + bytes.size > limitInternal) {
-                throw OutputReservationExceeded(streamId, position + bytes.size, limitInternal)
-            }
-            Files.write(
-                layout.segmentFile,
-                bytes,
-                StandardOpenOption.CREATE,
-                StandardOpenOption.WRITE,
-                StandardOpenOption.APPEND,
-            )
-            position += bytes.size
-            writtenInternal += bytes.size
-        }
-
-        override fun commit(): Long {
-            ensureOpen()
-            open = false
-            // This file is the committed offset, not the size of the segment.
-            writeCommitRecord(layout, position)
-            Files.deleteIfExists(layout.reservationFile)
-            // Released AFTER the commit record lands: releasing first would open a window in which a
-            // recovery sees neither an owner nor the bytes, and reconciles a range that is about to be
-            // committed rather than one that was abandoned.
-            releaseOwnership()
-            return position
-        }
-
-        override fun abandon(): Long {
-            ensureOpen()
-            open = false
-            // Truncate back to what was committed in this segment, so the range is reusable rather
-            // than a permanent hole. This is the release that makes the order dense.
-            truncateTo(layout.segmentFile, segmentBytesKeptOnAbandon(baseInternal, segmentBaseInternal))
-            Files.deleteIfExists(layout.reservationFile)
-            releaseOwnership()
-            return baseInternal
-        }
-
-        private fun ensureOpen() {
-            check(open) { "reservation on ${streamId.value} is already closed" }
-        }
-
-        /** Idempotent: a second call is a no-op rather than an error, so `finally` blocks can be free. */
-        private fun releaseOwnership() {
-            val channel = ownershipChannel ?: return
-            ownershipChannel = null
-            channel.close()
-        }
-    }
-
-    private companion object {
-        const val DEFAULT_RESERVATION_BYTES = 64L * 1024L
-        const val SEGMENT_MAX_BYTES = 8L * 1024L * 1024L
     }
 }
 

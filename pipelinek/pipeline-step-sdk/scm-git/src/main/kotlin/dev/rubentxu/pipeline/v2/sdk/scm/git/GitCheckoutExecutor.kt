@@ -10,10 +10,6 @@ import dev.rubentxu.pipeline.v2.domain.durable.TaskSpec
 import dev.rubentxu.pipeline.v2.domain.scm.CheckoutSpec
 import dev.rubentxu.pipeline.v2.domain.scm.GitRemotePolicy
 import dev.rubentxu.pipeline.v2.events.EventSink
-import dev.rubentxu.pipeline.v2.events.GitCheckoutCompleted
-import dev.rubentxu.pipeline.v2.events.GitCheckoutFailed
-import dev.rubentxu.pipeline.v2.events.GitCheckoutStarted
-import dev.rubentxu.pipeline.v2.events.GitPollChanged
 import dev.rubentxu.pipeline.v2.sdk.runtime.durable.task.ProcessDurableTaskRuntime
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
@@ -112,20 +108,6 @@ open class GitCheckoutExecutor(
 ) : AutoCloseable {
 
     /**
-     * Scrubs [text] with the registry that decides what is a secret in THIS run.
-     *
-     * The host's transcript carries the run's registry, and that registry is the same one the
-     * run's own diagnostics are scrubbed with. Preferring it over the constructor argument means
-     * the transcript and the failure message agree on what a secret is; the argument remains for
-     * the compositions that have a registry and no transcript.
-     *
-     * A FUNCTION and not a captured property: the registry is chosen where the scrub happens,
-     * so the choice is part of the behaviour instead of a value frozen at construction time.
-     */
-    private fun scrubSecrets(text: String): String =
-        (transcript?.secretPatterns ?: secretPatternRegistry).scrub(text)
-
-    /**
      * The monotonic source a checkout measures its duration with.
      *
      * A duration is an ELAPSED time, so it is read from a clock that only
@@ -195,6 +177,18 @@ open class GitCheckoutExecutor(
      * resolution.
      */
     private val checkoutCredentials = CheckoutCredentials(secretStore)
+
+    /**
+     * The events a checkout publishes, translated in one place.
+     *
+     * This executor keeps owning the process, the monotonic source and the
+     * civil clock it stamps with; [CheckoutEvents] owns what an outcome
+     * becomes once it is published — the event shapes, the redaction of the
+     * failure reason and the refusal a lost record travels as. The sink
+     * still arrives with each request, so the events are lent this
+     * executor's registries and clock and nothing else.
+     */
+    private val checkoutEvents = CheckoutEvents(secretPatternRegistry, transcript, clock)
 
     /**
      * The runtime used to execute git subcommands. Lazily built per instance
@@ -302,17 +296,8 @@ open class GitCheckoutExecutor(
             return Result.failure(refused)
         }
 
-        // Emit GitCheckoutStarted
         try {
-            emitEvent(req, GitCheckoutStarted(
-                eventId = newEventId(),
-                runId = req.runId,
-                sequence = 0L,
-                occurredAt = Instant.now(clock),
-                url = spec.url,
-                branch = spec.branch,
-                credentialsRef = spec.credentialsId?.let { dev.rubentxu.pipeline.v2.domain.CredentialsRef(it) }
-            ))
+            checkoutEvents.started(req.eventSink, req.runId, spec.url, spec.branch, spec.credentialsId)
         } catch (refused: CheckoutRecordRefused) {
             // The run's record cannot hold what the checkout is about to do, so the
             // checkout does not do it. A checkout that cannot say what it did is a
@@ -387,21 +372,15 @@ open class GitCheckoutExecutor(
                     )
                 }
         } catch (e: Exception) {
-            // GitCheckoutFailed.reason must be scrubbed before emission.
-            // Scrub removes registered secret patterns (canaries + real credentials).
-            val rawReason = e.message?.take(256) ?: "Unknown error"
-            val scrubbedReason = scrubSecrets(rawReason)
             val failure = try {
-                emitEvent(req, GitCheckoutFailed(
-                    eventId = newEventId(),
-                    runId = req.runId,
-                    sequence = 0L,
-                    occurredAt = Instant.now(clock),
-                    url = spec.url,
-                    branch = spec.branch,
-                    reason = scrubbedReason,
-                    exitCode = -1
-                ))
+                checkoutEvents.failed(
+                    req.eventSink,
+                    req.runId,
+                    spec.url,
+                    spec.branch,
+                    e.message ?: "Unknown error",
+                    -1,
+                )
                 e
             } catch (refused: CheckoutRecordRefused) {
                 // The failure could not be recorded either. The refused record is the fact
@@ -441,18 +420,14 @@ open class GitCheckoutExecutor(
         val remoteSha = when (val remote = probed.remote) {
             GitRemoteFact.NotConsulted -> null
             is GitRemoteFact.Declared -> {
-                if (previousRemoteSha != null && previousRemoteSha != remote.sha) {
-                    emitEvent(req, GitPollChanged(
-                        eventId = newEventId(),
-                        runId = req.runId,
-                        sequence = 0L,
-                        occurredAt = Instant.now(clock),
-                        url = spec.url,
-                        branch = spec.branch,
-                        previousSha = previousRemoteSha,
-                        newSha = remote.sha
-                    ))
-                }
+                checkoutEvents.pollChanged(
+                    req.eventSink,
+                    req.runId,
+                    spec.url,
+                    spec.branch,
+                    previousRemoteSha,
+                    remote.sha,
+                )
                 remote.sha
             }
             is GitRemoteFact.Failed -> {
@@ -462,16 +437,7 @@ open class GitCheckoutExecutor(
                 // like this one is not a branch that does not exist.
                 val reason = remote.error.message
                     ?: "git ls-remote did not answer the question it was asked"
-                emitEvent(req, GitCheckoutFailed(
-                    eventId = newEventId(),
-                    runId = req.runId,
-                    sequence = 0L,
-                    occurredAt = Instant.now(clock),
-                    url = spec.url,
-                    branch = spec.branch,
-                    reason = scrubReason(reason.take(256)),
-                    exitCode = 128
-                ))
+                checkoutEvents.failed(req.eventSink, req.runId, spec.url, spec.branch, reason, 128)
                 return Result.failure(remote.error)
             }
         }
@@ -522,16 +488,7 @@ open class GitCheckoutExecutor(
             is GitActionsResult.Materialised ->
                 completeCheckout(req, spec, result.sha, result.outcome, result.localState, startedNanos)
             is GitActionsResult.Failed -> {
-                emitEvent(req, GitCheckoutFailed(
-                    eventId = newEventId(),
-                    runId = req.runId,
-                    sequence = 0L,
-                    occurredAt = Instant.now(clock),
-                    url = spec.url,
-                    branch = spec.branch,
-                    reason = scrubReason(result.reason.take(256)),
-                    exitCode = 128
-                ))
+                checkoutEvents.failed(req.eventSink, req.runId, spec.url, spec.branch, result.reason, 128)
                 Result.failure(result.error)
             }
             is GitActionsResult.Unpublishable -> Result.failure(result.error)
@@ -551,8 +508,9 @@ open class GitCheckoutExecutor(
      *
      * Each route keeps what is particular to it: the SHA it read back from
      * the tree, the outcome it enacted, and the local state it found. What
-     * is common — the event shape, the single duration, whether the remote
-     * was polled, the changelog path — is projected here once.
+     * is common — the event shape, whether the remote was polled, the
+     * changelog path — is projected by [CheckoutEvents] once, from the
+     * single duration measured here.
      */
     private fun completeCheckout(
         req: GitCheckoutRequest,
@@ -563,17 +521,16 @@ open class GitCheckoutExecutor(
         startedNanos: Long,
     ): Result<GitCheckoutResult> {
         val durationMs = elapsedMillis(startedNanos, monotonicNanos())
-        emitEvent(req, GitCheckoutCompleted(
-            eventId = newEventId(),
-            runId = req.runId,
-            sequence = 0L,
-            occurredAt = Instant.now(clock),
-            url = spec.url,
-            branch = spec.branch,
-            sha = sha,
-            changelogPath = if (spec.changelog) req.workspaceRoot.resolve("changelog.txt").toString() else "",
-            durationMs = durationMs
-        ))
+        checkoutEvents.completed(
+            req.eventSink,
+            req.runId,
+            spec.url,
+            spec.branch,
+            sha,
+            req.workspaceRoot,
+            spec.changelog,
+            durationMs,
+        )
         return Result.success(
             GitCheckoutResult(
                 sha = sha,
@@ -584,49 +541,6 @@ open class GitCheckoutExecutor(
             )
         )
     }
-
-    /**
-     * Emits a SEMANTIC event about what the checkout did.
-     * ## Why git's own stdout does not come through here
-     * The event plane carries SEMANTIC facts, and process bytes are not one of them. Pushing
-     * `git`'s stdout and stderr into `EchoOutputCaptured` would be a second authority over
-     * process bytes: the event log would carry process output, and the Output Plane — where
-     * process output belongs — would be unreachable from this module. So `scm.git` would keep
-     * the transcript alive in the event log as a side effect of having an `EventSink`.
-     * A caller loses nothing it could act on:
-     *  - **Failures** already carry their stderr, in the typed failure itself
-     *    (`"git clone failed${captured.stderr.prependIndent()}"`).
-     *  - **Progress** lines like `Cloning into '…'` are process logging, not a semantic fact, and
-     *    their rightful home is the transcript — not the event plane.
-     * What this DOES leave open, stated plainly rather than papered over: the git transcript is
-     * published to the Output Plane through the injected [GitTranscript] port, so a reader CAN
-     * retrieve it with a cursor — but what lives there is the PROCESS OUTPUT, not the semantic
-     * fact. The events remain the only place a reader finds what the checkout DID. Two
-     * authorities over two different questions, with no overlap between them.
-     * ## A record that cannot be written is not a warning
-     * The sink is where the run's memory of the checkout lives, so a write it refuses takes the
-     * fact away. Printing a warning on stderr and letting the checkout carry on would let the
-     * checkout go on to do work, report success, and leave the run's record saying nothing about
-     * any of it. The refusal travels as [CheckoutRecordRefused] and the checkout ends in failure,
-     * which is the only honest outcome when the fact is gone.
-*/
-    private fun emitEvent(req: GitCheckoutRequest, event: dev.rubentxu.pipeline.v2.events.DomainEvent) {
-        try {
-            req.eventSink.append(event)
-        } catch (e: Exception) {
-            throw CheckoutRecordRefused(event.kind, e)
-        }
-    }
-
-    /**
-     * Scrubs a reason string using the secret pattern registry.
-     * GitCheckoutFailed.reason must be scrubbed before emission.
-*/
-    private fun scrubReason(reason: String): String {
-        return scrubSecrets(reason)
-    }
-
-    private fun newEventId(): String = java.util.UUID.randomUUID().toString()
 
     override fun close() {
         // The credentials files are wiped AFTER execute completes, so they persist through

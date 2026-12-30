@@ -22,10 +22,9 @@ import java.nio.file.Path
  * [Throwable] the effect produced, so the caller classifies it by type,
  * and the reason string built next to that effect, so the announcement
  * says what stopped. The reason is not scrubbed here: scrubbing is the
- * publication's work, done by the executor that owns the event sink and
- * the secret registry, and a reason that travelled already scrubbed
- * would have been scrubbed with a registry chosen before the run's own
- * was known.
+ * publication's work, done by [CheckoutEvents] where the announcement is
+ * built, and a reason that travelled already scrubbed would have been
+ * scrubbed with a registry chosen before the run's own was known.
  */
 internal sealed interface GitActionsResult {
 
@@ -45,7 +44,7 @@ internal sealed interface GitActionsResult {
      * @param error the failure the effect produced, carried so the caller
      *   classifies it by type and identity instead of by reading a sentence.
      * @param reason what stopped, in the words built next to the effect.
-     *   Unscrubbed: the executor scrubs it where it is published.
+     *   Unscrubbed: [CheckoutEvents] scrubs it where it is published.
      */
     data class Failed(val error: Throwable, val reason: String) : GitActionsResult
 
@@ -109,11 +108,12 @@ internal fun interface GitChangelogPort {
  * only what the tree holds. Concentrating that sequence in one place
  * means the executor asks once, and the asking cannot drift into asking
  * twice — a second clone, or a materialisation after a failed fetch,
- * would each leave a tree nobody verified. Publishing — the events, the
- * single duration, the public result — stays with the executor that owns
- * the sink, the clocks and the scrubbing registry, for the same reason
- * the reading stayed with the probe's caller: an action that carried a
- * sink or a clock would impose the adapter on every reader of its result.
+ * would each leave a tree nobody verified. Publishing stays elsewhere
+ * for the same reason the reading stayed with the probe's caller: the
+ * single duration and the public result belong to the executor that owns
+ * the clocks, an action that carried a clock would impose the adapter on
+ * every reader of its result, and the events themselves — scrubbed where
+ * they are published — are the work of [CheckoutEvents].
  *
  * **The failure is translated next to the effect.** Each command that
  * stops becomes the [GitActionsResult.Failed] carrying that command's own

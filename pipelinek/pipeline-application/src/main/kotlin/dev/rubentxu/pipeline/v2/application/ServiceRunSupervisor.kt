@@ -649,50 +649,14 @@ internal class ServiceRunSupervisor(
     private val closeLock = Any()
 
     /**
-     * Where the admission stands: open, closing or closed.
+     * The admission of this service: its reservations, its closing and its drain.
      *
-     * A start reserves its place while the supervisor is open and is
-     * revoked at the launch gate when it is not; a closing moves the
-     * supervisor open to closing before it joins anything, and the last
-     * accepted work to end moves it closing to closed.
+     * A start reserves its place while the admission is open and is revoked at the launch
+     * gate when it is not; a closing moves the admission open to closing before it joins
+     * anything, and the last accepted work to end moves it closing to closed. The live
+     * children are asked of the thread set above, which this supervisor owns.
      */
-    private enum class Lifecycle {
-        Open,
-        Closing,
-        Closed,
-    }
-
-    /**
-     * The lock that guards [lifecycle] and [startupReservations].
-     *
-     * It is held only for the bookkeeping —take or give back a reservation,
-     * move the lifecycle, register a thread about to be started— and never
-     * for the preparation, the joins or the closing of a broker: waiting
-     * on IO under it would hold every start and every closing behind one
-     * slow preparation.
-     */
-    private val lifecycleLock = Any()
-
-    /** Where the admission stands. Guarded by [lifecycleLock]. */
-    private var lifecycle = Lifecycle.Open
-
-    /**
-     * The starts in flight that have taken no child thread yet.
-     *
-     * A reservation is taken before the preparation starts and given back
-     * in exactly one of two places: when the child thread takes the launch,
-     * or when the start ends without one. Guarded by [lifecycleLock].
-     */
-    private var startupReservations = 0
-
-    /**
-     * Whoever must be told, once, that the last accepted work drained.
-     *
-     * A guest, like the observation sink: its failure changes nothing that
-     * was already settled, and the telling happens outside [lifecycleLock].
-     */
-    @Volatile
-    private var onDrained: () -> Unit = {}
+    private val admissionLifecycle = AdmissionLifecycle(hasLiveChildren = { liveThreads.any { it.isAlive } })
 
     /**
      * The children this service watches, by the RUN's own id.
@@ -738,7 +702,7 @@ internal class ServiceRunSupervisor(
      * only a reservation still counted here gets to decide whether the
      * store may be released yet.
      */
-    internal fun hasPendingStartup(): Boolean = synchronized(lifecycleLock) { startupReservations > 0 }
+    internal fun hasPendingStartup(): Boolean = admissionLifecycle.hasPendingStartup()
 
     /**
      * Registers [action] as the one told when the last accepted work drains.
@@ -751,75 +715,7 @@ internal class ServiceRunSupervisor(
      * @param action what the drain releases.
      */
     internal fun whenDrained(action: () -> Unit) {
-        onDrained = action
-    }
-
-    /**
-     * Takes a startup reservation, or says the admission is not open.
-     *
-     * The reservation is held across the whole preparation, which is IO and
-     * takes its time: a closing that begins meanwhile finds the start
-     * counted here and revokes it at the launch gate instead of missing it.
-     */
-    private fun reserveStartup(): StartupReservation? = synchronized(lifecycleLock) {
-        if (lifecycle != Lifecycle.Open) {
-            null
-        } else {
-            startupReservations++
-            StartupReservation()
-        }
-    }
-
-    /**
-     * Tells the drain when this closing has nothing accepted left.
-     *
-     * The move to closed happens under [lifecycleLock] —only the thread
-     * that moves it tells— and the telling itself happens outside the lock,
-     * because the guest may do IO: holding the lock across it would block
-     * every reservation behind the guest's work.
-     */
-    private fun fireOnDrainedIfDrained() {
-        val drained = synchronized(lifecycleLock) {
-            if (lifecycle == Lifecycle.Closing &&
-                startupReservations == 0 &&
-                liveThreads.none { it.isAlive }
-            ) {
-                lifecycle = Lifecycle.Closed
-                true
-            } else {
-                false
-            }
-        }
-        if (drained) {
-            try {
-                onDrained()
-            } catch (_: Exception) {
-                // The drain was already told here; a guest that cannot take
-                // the telling does not unsettle it.
-            }
-        }
-    }
-
-    /**
-     * One start's hold on the admission, given back exactly once.
-     *
-     * Giving it back wakes a closing that is waiting for the drain: the
-     * reservation count is the fact that wait judges under [lifecycleLock].
-     */
-    private inner class StartupReservation {
-
-        /** Whether this reservation was already given back. */
-        private val released = AtomicBoolean(false)
-
-        /** Gives the reservation back, once, and tells the drain if it was the last. */
-        fun release() {
-            if (!released.compareAndSet(false, true)) return
-            synchronized(lifecycleLock) {
-                if (startupReservations > 0) startupReservations--
-                (lifecycleLock as Object).notifyAll()
-            }
-            fireOnDrainedIfDrained()
-        }
+        admissionLifecycle.whenDrained(action)
     }
 
     /**
@@ -965,7 +861,7 @@ internal class ServiceRunSupervisor(
      * request is not evidence of anything, and it is refused.
      */
     override fun start(request: ServiceStartRequest): ServiceStartOutcome {
-        val reservation = reserveStartup() ?: return ServiceStartOutcome.Refused(
+        val reservation = admissionLifecycle.reserve() ?: return ServiceStartOutcome.Refused(
             ServiceRefusal.RunStartRefused(
                 "the-service-is-closing",
                 "the service is stopping; the run was not started",
@@ -988,7 +884,7 @@ internal class ServiceRunSupervisor(
      */
     private fun startReserved(
         request: ServiceStartRequest,
-        reservation: StartupReservation,
+        reservation: AdmissionLifecycle.Reservation,
     ): ServiceStartOutcome {
         val prepared = when (val outcome = preparation.prepare(request)) {
             is ServiceStartPreparation.PreparationOutcome.Answered -> return outcome.outcome
@@ -1030,7 +926,7 @@ internal class ServiceRunSupervisor(
     private fun launchChild(
         launch: ServiceStartPreparation.PreparedLaunch,
         ownership: LaunchOwnership,
-        reservation: StartupReservation,
+        reservation: AdmissionLifecycle.Reservation,
     ): ServiceStartOutcome {
         val prepared = launch.prepared
         val digest = prepared.digest
@@ -1049,53 +945,45 @@ internal class ServiceRunSupervisor(
         supervision.thread = thread
         thread.isDaemon = true
         // The launch gate: registering the thread and starting it is one
-        // step under the lifecycle lock, so a closing either finds this
+        // step under the admission lock, so a closing either finds this
         // thread in the set it joins, or finds the admission already
         // closing and this reservation is revoked here instead. Starting
         // a thread is not IO the lock has to wait on; everything behind
         // it —the broker, the slot, the key— is settled outside the lock.
-        var revokedByClosing = false
-        var launchFailure: Exception? = null
-        synchronized(lifecycleLock) {
-            if (lifecycle != Lifecycle.Open) {
-                revokedByClosing = true
-            } else {
+        when (val gate = admissionLifecycle.tryStartChild(
+            register = {
                 liveJobs.add(job)
                 liveThreads.add(thread)
-                try {
-                    thread.start()
-                } catch (failure: Exception) {
-                    launchFailure = failure
-                    try {
-                        liveJobs.remove(job)
-                        liveThreads.remove(thread)
-                    } catch (_: Exception) {
-                        // Nothing to undo is not a reason to skip the ownership.
-                    }
-                }
+            },
+            unregister = {
+                liveJobs.remove(job)
+                liveThreads.remove(thread)
+            },
+            start = { thread.start() },
+        )) {
+            AdmissionLifecycle.ChildStart.Started -> Unit
+            AdmissionLifecycle.ChildStart.RevokedByClosing -> {
+                // The thread never ran, so nobody else will close the broker:
+                // the ownership gives the broker, the slot and the key back,
+                // each exactly once, and the caller gives the reservation back.
+                val refusal = ServiceRefusal.RunStartRefused(
+                    "the-service-is-closing",
+                    "the service stopped while the run was starting",
+                )
+                ownership.failBeforeTransfer(refusal)
+                return ServiceStartOutcome.Refused(refusal)
             }
-        }
-        if (revokedByClosing) {
-            // The thread never ran, so nobody else will close the broker:
-            // the ownership gives the broker, the slot and the key back,
-            // each exactly once, and the caller gives the reservation back.
-            val refusal = ServiceRefusal.RunStartRefused(
-                "the-service-is-closing",
-                "the service stopped while the run was starting",
-            )
-            ownership.failBeforeTransfer(refusal)
-            return ServiceStartOutcome.Refused(refusal)
-        }
-        launchFailure?.let { failure ->
-            // The thread never ran, so nobody else will close the broker:
-            // the ownership gives the broker, the slot and the key back,
-            // each exactly once, and the registration was undone above.
-            val refusal = ServiceRefusal.RunStartRefused(
-                "the-child-could-not-be-launched",
-                failure.message ?: "the run's process could not be started",
-            )
-            ownership.failBeforeTransfer(refusal)
-            return ServiceStartOutcome.Refused(refusal)
+            is AdmissionLifecycle.ChildStart.Failed -> {
+                // The thread never ran, so nobody else will close the broker:
+                // the ownership gives the broker, the slot and the key back,
+                // each exactly once, and the registration was undone at the gate.
+                val refusal = ServiceRefusal.RunStartRefused(
+                    "the-child-could-not-be-launched",
+                    gate.failure.message ?: "the run's process could not be started",
+                )
+                ownership.failBeforeTransfer(refusal)
+                return ServiceStartOutcome.Refused(refusal)
+            }
         }
         // The thread is running, and its finally is the one that gives the
         // broker and the slot back when the child is over. From here the
@@ -1315,7 +1203,7 @@ internal class ServiceRunSupervisor(
             // and nothing accepted is left —no thread in the set any more,
             // this one included— the drain is told from here, after every
             // write this child owed is already settled above.
-            fireOnDrainedIfDrained()
+            admissionLifecycle.fireOnDrainedIfDrained()
         }
     }
 
@@ -1650,9 +1538,7 @@ internal class ServiceRunSupervisor(
             // The admission stops BEFORE anything is joined: from here a
             // start still in flight revokes its reservation at the launch
             // gate instead of registering a thread behind this closing.
-            synchronized(lifecycleLock) {
-                if (lifecycle == Lifecycle.Open) lifecycle = Lifecycle.Closing
-            }
+            admissionLifecycle.beginClosing()
             val deadline = monotonicMillis() + shutdownWaitMillis
             liveJobs.toList().forEach { it.cancel() }
             var interrupted = false
@@ -1671,55 +1557,21 @@ internal class ServiceRunSupervisor(
                 survivor.interrupt()
                 recordCleanupFailure(CleanupFailure("shutdown-wait", survivorKind))
             }
-            if (!interrupted && synchronized(lifecycleLock) { startupReservations > 0 }) {
-                if (awaitStartupReservationsDrained(deadline) == ReservationDrain.Interrupted) {
+            if (!interrupted && admissionLifecycle.hasPendingStartup()) {
+                val drained = admissionLifecycle.awaitReservationsDrained(deadline) { waitedDeadline ->
+                    shutdownRemainingMillis(waitedDeadline, monotonicMillis())
+                }
+                if (drained == AdmissionLifecycle.ReservationDrain.Interrupted) {
                     interrupted = true
                 }
             }
             val pendingKind = if (interrupted) "InterruptedException" else "ShutdownDeadlineExceeded"
-            val stillPending = synchronized(lifecycleLock) { startupReservations }
+            val stillPending = admissionLifecycle.pendingStartupCount()
             repeat(stillPending) {
                 recordCleanupFailure(CleanupFailure("shutdown-wait", pendingKind))
             }
             if (interrupted) Thread.currentThread().interrupt()
-            fireOnDrainedIfDrained()
-        }
-    }
-
-    /** How a wait for the startup reservations to drain came to its end. */
-    private enum class ReservationDrain {
-        /** Every reservation ended: launched or revoked. */
-        Drained,
-
-        /** The shared budget ran out with reservations still in flight. */
-        DeadlineExceeded,
-
-        /** The thread that waited was interrupted. */
-        Interrupted,
-    }
-
-    /**
-     * Waits until no startup reservation is in flight, until [deadlineMillis]
-     * in the monotonic scale, or until this thread is interrupted.
-     *
-     * One wait for every reservation: giving one back notifies, and the
-     * count is judged again under [lifecycleLock]. A reservation that is
-     * still counted when the budget runs out is not dropped —it revokes
-     * itself at the launch gate when its preparation resumes— it is only
-     * told, by the caller, as the wait that could not drain it.
-     */
-    private fun awaitStartupReservationsDrained(deadlineMillis: Long): ReservationDrain {
-        synchronized(lifecycleLock) {
-            while (startupReservations > 0) {
-                val remaining = shutdownRemainingMillis(deadlineMillis, monotonicMillis())
-                if (remaining <= 0L) return ReservationDrain.DeadlineExceeded
-                try {
-                    (lifecycleLock as Object).wait(remaining)
-                } catch (_: InterruptedException) {
-                    return ReservationDrain.Interrupted
-                }
-            }
-            return ReservationDrain.Drained
+            admissionLifecycle.fireOnDrainedIfDrained()
         }
     }
 

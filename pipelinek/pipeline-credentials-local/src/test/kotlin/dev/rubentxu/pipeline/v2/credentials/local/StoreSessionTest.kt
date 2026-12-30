@@ -1,5 +1,6 @@
 package dev.rubentxu.pipeline.v2.credentials.local
 
+import dev.rubentxu.pipeline.v2.credentials.local.LocalSecretStore.StoreHeader
 import dev.rubentxu.pipeline.v2.credentials.local.LocalSecretStore.SecretStoreClosedException
 import dev.rubentxu.pipeline.v2.credentials.local.LocalSecretStore.SecretStorePassphraseMismatchException
 import dev.rubentxu.pipeline.v2.domain.CredentialsId

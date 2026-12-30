@@ -34,9 +34,11 @@ import java.util.concurrent.atomic.AtomicInteger
  * ## What this class owns, and what it does not
  * This class owns the operations a caller asks of it, and delegates
  * the session — the passphrase, the keys it derives and their wiping
- * — to [StoreSession], and the entry tramo — from an identifier and
+ * — to [StoreSession], the entry tramo — from an identifier and
  * the opened session to the credential, handle or metadata it names
- * — to [EntryAccess]. How the file is read,
+ * — to [EntryAccess], and the rotation tramo — removing or
+ * re-sealing a credential under the lock until it is committed or
+ * the failure is reported — to [RotationCommit]. How the file is read,
  * locked and replaced is the persistence adapter's ([StorePersistence]); what
  * a mutation decides — the header it publishes, the entries it carries and how
  * they are sealed — is the transition's ([StoreTransition]). It does NOT own
@@ -184,6 +186,26 @@ class LocalSecretStore(
                 persistence.read().also { validatePassphrase(it) }
             }
         },
+        deriveKek = { header -> deriveKek(header) },
+        secret = { bytes -> secret(bytes) },
+        parsedEntries = { source, fileBytes -> parsedEntries(source, fileBytes) },
+    )
+
+    /**
+     * The rotation this store delegates its rotation tramo to.
+     *
+     * The store hands it resources already opened by their owners — the
+     * persistence adapter, the session's open check and passphrase
+     * proof, and the session's key derivation and buffering — and
+     * keeps the passphrase, the keys and the lifetime of every buffer
+     * a rotation derives. What the rotation decides is published
+     * through the adapter, so until the publication lands the store
+     * file still holds the readable version that was there.
+     */
+    private val rotationCommit = RotationCommit(
+        persistence = persistence,
+        requireOpen = { requireOpen() },
+        validatePassphrase = { fileBytes -> validatePassphrase(fileBytes) },
         deriveKek = { header -> deriveKek(header) },
         secret = { bytes -> secret(bytes) },
         parsedEntries = { source, fileBytes -> parsedEntries(source, fileBytes) },
@@ -496,24 +518,7 @@ class LocalSecretStore(
      * @throws CredentialsStoreCommitException when the store could not be
      *   replaced. The store keeps the content it had.
 */
-    override fun remove(id: CredentialsId) {
-        requireOpen()
-        persistence.withExclusiveLock {
-            if (!persistence.hasContent()) return
-            val fileBytes = persistence.read()
-            validatePassphrase(fileBytes)
-            val hdr = readHeader(fileBytes)
-
-            // The store keeps the format it has: the entries are read and
-            // written back in the framing of the version its header declares.
-            val format = StoreCodec.of(hdr.version)
-            val entries: MutableMap<String, StoreEntry> = format.read(fileBytes).toMutableMap()
-            entries.remove(id.value) ?: return // Not found, no-op
-
-            // Rewrite without the removed entry
-            persistence.commit(StoreTransition.encode(hdr, entries.values))
-        }
-    }
+    override fun remove(id: CredentialsId) = rotationCommit.remove(id)
 
     /**
      * Re-encrypts a credential with new bytes, preserving the DEK.
@@ -529,63 +534,8 @@ class LocalSecretStore(
      *   replaced, or when the migrated store would not open. The store keeps
      *   the content it had.
 */
-    override fun rotate(id: CredentialsId, credential: Credential) {
-        requireOpen()
-        persistence.withExclusiveLock {
-            if (!persistence.exists()) {
-                throw SecretStoreTamperException("Store file does not exist")
-            }
-            if (!persistence.hasContent()) {
-                throw SecretStoreTamperException("Credential not found: ${id.value}")
-            }
-
-            val fileBytes = persistence.read()
-            val source = readHeader(fileBytes)
-            val kek = deriveKek(source)
-            try {
-                // Get DEK from header (reuse existing DEK)
-                val dek = secret(CredentialCrypto.unwrapDek(kek.bytes(), source.wrappedDek))
-                try {
-                    // The header the store will carry and the entries it will hold
-                    // under it. The upgrade is decided in ONE place, so the rule that
-                    // seals an entry cannot be one thing here and another there.
-                    val upgrade = StoreTransition.upgrade(
-                        dek.bytes(),
-                        source,
-                        parsedEntries(source, fileBytes),
-                    )
-
-                    if (!upgrade.entries.containsKey(id.value)) {
-                        throw SecretStoreTamperException("Credential not found: ${id.value}")
-                    }
-
-                    // Serialize and encrypt the new credential
-                    val credentialBytes = CredentialSerializer.serializeCredential(credential)
-                    val kindId = CredentialKinds.idOf(credential)
-
-                    // Update entries
-                    upgrade.entries[id.value] = StoreTransition.seal(
-                        dek.bytes(),
-                        upgrade.header,
-                        id,
-                        credentialBytes,
-                        kindId,
-                    )
-
-                    // Atomic write - always write header
-                    val bytes = StoreTransition.encode(upgrade.header, upgrade.entries.values)
-
-                    persistence.commit(
-                        StoreTransition.requirePublishable(bytes, upgrade.migrated, dek.bytes()),
-                    )
-                } finally {
-                    dek.wipe()
-                }
-            } finally {
-                kek.wipe()
-            }
-        }
-    }
+    override fun rotate(id: CredentialsId, credential: Credential) =
+        rotationCommit.rotate(id, credential)
 
     /**
      * Replaces the bytes of ONE secret, in the format the store writes.
@@ -608,12 +558,8 @@ class LocalSecretStore(
      * @throws CredentialsStoreCommitException when the store could not be
      *   replaced. The store keeps the content it had.
      */
-    override fun rotateBytes(id: CredentialsId, newBytes: ByteArray) {
-        requireOpen()
-        if (newBytes.isEmpty()) throw CredentialsStoreEmptySecretException()
-
-        rotate(id, SecretText(id, CredentialScope.GLOBAL, newBytes))
-    }
+    override fun rotateBytes(id: CredentialsId, newBytes: ByteArray) =
+        rotationCommit.rotateBytes(id, newBytes)
 
     /**
      * Closes the store, wiping the passphrase and every key it holds.
@@ -651,8 +597,5 @@ class LocalSecretStore(
         } else {
             StoreCodec.of(source.version).read(fileBytes)
         }
-
-    private fun readHeader(bytes: ByteArray): StoreHeader =
-        SecretEnvelope.decode(bytes).headerOrRefuse()
 
 }

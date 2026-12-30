@@ -87,6 +87,66 @@ class StoreSessionTest {
         assertEquals(0, session.liveSecretBuffers, "the second refusal kept a key")
     }
 
+    @Test
+    fun `closing releases the passphrase and every buffer it holds`() {
+        val passphrase = CORRECT.toCharArray()
+        val session = StoreSession(passphrase)
+        val buffer = session.secret(byteArrayOf(9, 9, 9))
+
+        assertEquals(1, session.liveSecretBuffers, "the session did not hold its buffer")
+
+        session.close()
+
+        assertTrue(passphrase.all { it == '\u0000' }, "the passphrase survived the close")
+        assertEquals(0, session.liveSecretBuffers, "the close kept a buffer it owned")
+        assertThrows(IllegalStateException::class.java) { buffer.bytes() }
+        session.close()
+        assertTrue(passphrase.all { it == '\u0000' }, "the second close let the passphrase back")
+        val failure = assertThrows(SecretStoreClosedException::class.java) {
+            session.requireOpen()
+        }
+        assertTrue(
+            failure.message?.contains("closed") == true,
+            "the refusal did not name the state; it said: ${failure.message}",
+        )
+        assertFalse(
+            failure.message?.contains(CORRECT) == true,
+            "the refusal named the passphrase",
+        )
+    }
+
+    @Test
+    fun `a snapshot unwraps and parses once and its close wipes its keys`() {
+        val session = StoreSession(CORRECT.toCharArray())
+        val snapshot = session.snapshot(storeBytes(CORRECT))
+
+        assertEquals(1, session.passphraseValidations.get(), "the snapshot derived more than once")
+        assertEquals(1, session.liveSecretBuffers, "the snapshot held no wrapping key")
+        assertArrayEquals(dekBytes, snapshot.dek())
+        snapshot.dek()
+        assertEquals(1, session.keyUnwraps.get(), "the snapshot unwrapped per call")
+        assertTrue(snapshot.entries().containsKey(id.value), "the entry was not parsed")
+        snapshot.entries()
+        assertEquals(1, session.entryParses.get(), "the snapshot parsed per call")
+
+        snapshot.close()
+
+        assertEquals(0, session.liveSecretBuffers, "the closed snapshot kept a key")
+        snapshot.close()
+        assertThrows(IllegalStateException::class.java) { snapshot.dek() }
+    }
+
+    @Test
+    fun `a snapshot under a wrong passphrase refuses at the unwrap and still wipes`() {
+        val session = StoreSession(WRONG.toCharArray())
+        val snapshot = session.snapshot(storeBytes(CORRECT))
+
+        assertThrows(SecretStorePassphraseMismatchException::class.java) { snapshot.dek() }
+
+        snapshot.close()
+        assertEquals(0, session.liveSecretBuffers, "the refused snapshot kept its wrapping key")
+    }
+
     private companion object {
         const val CORRECT = "a passphrase this test owns"
         const val WRONG = "a passphrase the store does not know"

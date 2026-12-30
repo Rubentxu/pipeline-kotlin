@@ -29,6 +29,7 @@ import kotlinx.serialization.json.put
  * @param port the provider of this run; the broker does NOT close it: the lease that owns the
  *   port closes it when the run is over.
  * @param readDeadlineMillis how long a client has to send its request line.
+ * @param joinMillis how long a close waits for one step to end before naming it still running.
  */
 // Open so a test can fail the close of this broker without opening a socket.
 internal open class RunToolBroker(
@@ -36,12 +37,14 @@ internal open class RunToolBroker(
     sessionToken: String,
     private val port: ToolBrokerPort,
     readDeadlineMillis: Long = DEFAULT_READ_DEADLINE_MILLIS,
+    joinMillis: Long = RunBrokerSkeleton.JOIN_MILLIS,
 ) : RunBrokerSkeleton(
     transport,
     sessionToken,
     "pipelinek-tool-broker-worker",
     "pipelinek-tool-broker-accept",
     readDeadlineMillis,
+    joinMillis,
 ) {
 
     override val maxRequestLineBytes: Int = ToolBrokerWire.MAX_REQUEST_LINE_BYTES

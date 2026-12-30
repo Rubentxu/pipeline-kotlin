@@ -52,6 +52,7 @@ import dev.rubentxu.pipeline.v2.service.CredentialMaterialCodec
  * @param provider the store the credentials come from, or null when there is none.
  *   The broker does NOT close it: the provider belongs to the service.
  * @param readDeadlineMillis how long a client has to send its request line.
+ * @param joinMillis how long a close waits for one step to end before naming it still running.
  */
 // Open so a test can fail the close of this broker without opening a socket.
 internal open class RunCredentialBroker(
@@ -60,12 +61,14 @@ internal open class RunCredentialBroker(
     grants: Set<CredentialGrant>,
     private val provider: CredentialProvider?,
     readDeadlineMillis: Long = DEFAULT_READ_DEADLINE_MILLIS,
+    joinMillis: Long = RunBrokerSkeleton.JOIN_MILLIS,
 ) : RunBrokerSkeleton(
     transport,
     sessionToken,
     "pipelinek-credential-broker-worker",
     "pipelinek-credential-broker-accept",
     readDeadlineMillis,
+    joinMillis,
 ) {
 
     private val grants: Set<CredentialGrant> = grants.toSet()

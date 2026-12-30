@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * @param workerThreadPrefix the name prefix of the answering threads.
  * @param acceptorThreadName the name of the thread that accepts.
  * @param readDeadlineMillis how long a client has to send its request line.
+ * @param joinMillis how long a close waits for one step to end before naming it still running.
  */
 internal abstract class RunBrokerSkeleton(
     private val transport: ServiceTransport,
@@ -39,6 +40,7 @@ internal abstract class RunBrokerSkeleton(
     workerThreadPrefix: String,
     acceptorThreadName: String,
     private val readDeadlineMillis: Long,
+    private val joinMillis: Long = JOIN_MILLIS,
 ) : AutoCloseable {
 
     /** How big a request line this broker reads; above it the line is refused unreadable. */
@@ -165,27 +167,33 @@ internal abstract class RunBrokerSkeleton(
         var acceptorStillRunning = false
         var workersStillRunning = false
         if (Thread.currentThread() !== acceptor) {
-            var acceptorJoined = true
-            try {
-                acceptor.join(JOIN_MILLIS)
-            } catch (failure: InterruptedException) {
-                acceptorJoined = false
-                interrupted = true
-                failures += BrokerCloseFailure(STEP_ACCEPTOR, failure)
+            when (
+                val outcome = brokerJoinOutcome { acceptor.join(joinMillis); !acceptor.isAlive }
+            ) {
+                BrokerJoinOutcome.Ended -> Unit
+                BrokerJoinOutcome.Expired ->
+                    failures += BrokerCloseFailure(STEP_ACCEPTOR, TimeoutException(ACCEPTOR_TIMEOUT_MESSAGE))
+                is BrokerJoinOutcome.Interrupted -> {
+                    interrupted = true
+                    failures += BrokerCloseFailure(STEP_ACCEPTOR, outcome.cause)
+                }
             }
             acceptorStillRunning = acceptor.isAlive
-            if (acceptorJoined && acceptorStillRunning) {
-                failures += BrokerCloseFailure(STEP_ACCEPTOR, TimeoutException(ACCEPTOR_TIMEOUT_MESSAGE))
-            }
-            try {
-                if (!workers.awaitTermination(JOIN_MILLIS, TimeUnit.MILLISECONDS)) {
+            when (
+                val outcome = brokerJoinOutcome {
+                    workers.awaitTermination(joinMillis, TimeUnit.MILLISECONDS)
+                }
+            ) {
+                BrokerJoinOutcome.Ended -> Unit
+                BrokerJoinOutcome.Expired -> {
                     workersStillRunning = true
                     failures += BrokerCloseFailure(STEP_WORKERS, TimeoutException(WORKERS_TIMEOUT_MESSAGE))
                 }
-            } catch (failure: InterruptedException) {
-                interrupted = true
-                workersStillRunning = !workers.isTerminated
-                failures += BrokerCloseFailure(STEP_WORKERS, failure)
+                is BrokerJoinOutcome.Interrupted -> {
+                    interrupted = true
+                    workersStillRunning = !workers.isTerminated
+                    failures += BrokerCloseFailure(STEP_WORKERS, outcome.cause)
+                }
             }
         }
         if (interrupted) Thread.currentThread().interrupt()
@@ -218,8 +226,11 @@ internal abstract class RunBrokerSkeleton(
         /** How many connections may wait for a worker before the next one is refused. */
         private const val WAITING_CONNECTIONS: Int = 8
 
-        /** How long a close waits for the threads to end, in milliseconds. */
-        private const val JOIN_MILLIS: Long = 2_000L
+        /**
+         * How long a close waits for one step to end, in milliseconds: the protective
+         * maximum a closing names a step still running after, in production.
+         */
+        const val JOIN_MILLIS: Long = 2_000L
 
         private fun daemonThreads(prefix: String): ThreadFactory {
             val counter = AtomicInteger(0)
@@ -229,6 +240,37 @@ internal abstract class RunBrokerSkeleton(
         }
     }
 }
+
+/**
+ * What a wait for one closing step came to: the step ended, the wait ran out, or the
+ * waiting thread was interrupted while it waited.
+ */
+internal sealed interface BrokerJoinOutcome {
+
+    /** The step ended inside the wait. */
+    data object Ended : BrokerJoinOutcome
+
+    /** The wait ran out while the step was still going. */
+    data object Expired : BrokerJoinOutcome
+
+    /** The waiting thread was interrupted; [cause] is that interruption. */
+    data class Interrupted(val cause: InterruptedException) : BrokerJoinOutcome
+}
+
+/**
+ * Decides what a closing wait came to, from what the blocking call reports.
+ *
+ * The decision is told apart from the call itself so a caller can drive every outcome with a
+ * wait it controls instead of paying the real timeout: [await] blocks as the real join or
+ * termination wait does and reports whether the step ended, and an interruption of the
+ * waiting thread travels as [BrokerJoinOutcome.Interrupted].
+ */
+internal fun brokerJoinOutcome(await: () -> Boolean): BrokerJoinOutcome =
+    try {
+        if (await()) BrokerJoinOutcome.Ended else BrokerJoinOutcome.Expired
+    } catch (failure: InterruptedException) {
+        BrokerJoinOutcome.Interrupted(failure)
+    }
 
 /**
  * One step of the closing of a broker that failed: its phase and its cause, in one incidence.

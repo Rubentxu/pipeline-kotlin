@@ -67,7 +67,7 @@ class ServiceAssemblyTest {
 
             val health = assertInstanceOf(
                 ServiceResponse.Answered::class.java,
-                composed.operations.answer(ServiceRequest.Health),
+                composed.operations.answer(ServiceRequest.Health()),
             )
             assertTrue(
                 health.result.containsKey("cleanupFailures"),

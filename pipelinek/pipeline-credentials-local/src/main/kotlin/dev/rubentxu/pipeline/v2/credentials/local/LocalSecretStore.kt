@@ -978,7 +978,9 @@ class LocalSecretStore(
  * The walk reads ONE view of the store: the header, the key and the entries
  * it is given come from the same opening of the store, so the chain is
  * answered against the store as it was when the operation started, and the
- * passphrase is validated once and not once per hop.
+ * passphrase is validated once and not once per hop. What each hop is,
+ * [LinkedReference] decides from the facts already read; this walk
+ * performs the effect the decision names.
  */
 private class LinkedSecretResolver(
     private val header: LocalSecretStore.StoreHeader,
@@ -1022,7 +1024,9 @@ private class LinkedSecretResolver(
         val buf = CredentialPartReader.bufferOver(plaintext)
         return when (kindId) {
             CredentialKinds.SECRET_TEXT -> {
-                requirePart(partName == "value", partName, "SecretText")
+                if (!LinkedReference.isSecretTextValuePart(partName)) {
+                    throw envelope { CredentialPartReader.notFound(partName, "SecretText") }
+                }
                 buf.get().toInt() // partCount
                 SecretHandle.secret(CredentialPartReader.readInlinePart(buf, 0))
             }
@@ -1039,10 +1043,10 @@ private class LinkedSecretResolver(
                         CredentialPartReader.skipPart(buf) // skip username part
                         CredentialPartReader.skipPart(buf) // skip privateKey part
                         val refId = CredentialPartReader.readLinkedRefPart(buf, "passphrase")
-                        return resolveLinkedSecretRef(
-                            requireLinkedRef(refId, "Credential has no passphrase part"),
-                            visited,
-                        )
+                        return when (val presence = LinkedReference.presence(refId, "Credential has no passphrase part")) {
+                            is LinkedReferencePresence.Present -> resolveLinkedSecretRef(presence.refId, visited)
+                            is LinkedReferencePresence.Absent -> throw LocalSecretStore.SecretStoreTamperException(presence.message)
+                        }
                     }
                     else -> throw envelope { CredentialPartReader.notFound(partName, "SshPrivateKey") }
                 }
@@ -1060,10 +1064,10 @@ private class LinkedSecretResolver(
                         CredentialPartReader.skipPart(buf) // skip keystore part
                         CredentialPartReader.skipPart(buf) // skip alias part
                         val refId = CredentialPartReader.readLinkedRefPart(buf, "password")
-                        return resolveLinkedSecretRef(
-                            requireLinkedRef(refId, "Credential has no password part"),
-                            visited,
-                        )
+                        return when (val presence = LinkedReference.presence(refId, "Credential has no password part")) {
+                            is LinkedReferencePresence.Present -> resolveLinkedSecretRef(presence.refId, visited)
+                            is LinkedReferencePresence.Absent -> throw LocalSecretStore.SecretStoreTamperException(presence.message)
+                        }
                     }
                     else -> throw envelope { CredentialPartReader.notFound(partName, "Certificate") }
                 }
@@ -1091,18 +1095,6 @@ private class LinkedSecretResolver(
         }
     }
 
-    private fun requirePart(matches: Boolean, partName: String, credential: String) {
-        if (!matches) throw envelope { CredentialPartReader.notFound(partName, credential) }
-    }
-
-    /**
-     * A linked-ref part must carry a reference. [readLinkedRefPart] already
-     * raises for the absent marker, so this is the null-safety net that lets the
-     * caller pass the result straight to [resolveLinkedSecretRef].
-    */
-    private fun requireLinkedRef(refId: CredentialsId?, absentMessage: String): CredentialsId =
-        refId ?: throw LocalSecretStore.SecretStoreTamperException(absentMessage)
-
     /**
      * Resolves a LinkedSecretRef by getting the SecretText part of the referenced credential.
      * Uses a visited set with depth cap ≤16 to detect circular linked secret references.
@@ -1120,67 +1112,72 @@ private class LinkedSecretResolver(
         refId: CredentialsId,
         visited: MutableSet<CredentialsId> = mutableSetOf(),
         ): SecretHandle {
-        // Cycle detection: if refId is already in visited set, we have a circular reference
-        if (refId in visited) {
-            throw LocalSecretStore.SecretStoreTamperException(
-                "Circular linked secret reference detected: " +
-                    "${visited.joinToString(" → ") { it.value }} → ${refId.value}",
-            )
-        }
-        // Depth cap: if visited set is large, we've hit a long chain (potential cycle or deep ref)
-        if (visited.size >= 16) {
-            throw LocalSecretStore.SecretStoreTamperException("Linked secret reference chain exceeds maximum depth of 16")
-        }
-
-        visited.add(refId)
-
-        val hdr = header
-        val dek = dek()
-
+        // The hop's facts are already read: the reference, the kind of the
+        // credential it names and the references already walked. What the
+        // hop is, LinkedReference decides; this walk performs the effect
+        // the decision names — it records the reference as walked, opens
+        // the entry and reads or follows what the decision names.
         val refEntry = entries()[refId.value]
-            ?: throw LinkedSecretReferenceNotFoundException(refId)
+        return when (val decision = LinkedReference.decide(refId, refEntry?.kindId, visited)) {
+            is LinkedReferenceDecision.Circular -> throw LocalSecretStore.SecretStoreTamperException(
+                "Circular linked secret reference detected: " +
+                    "${decision.chain.joinToString(" → ") { it.value }} → ${decision.refId.value}",
+            )
+            LinkedReferenceDecision.TooDeep -> throw LocalSecretStore.SecretStoreTamperException(
+                "Linked secret reference chain exceeds maximum depth of ${LinkedReference.MAX_DEPTH}",
+            )
+            is LinkedReferenceDecision.NotFound ->
+                throw LinkedSecretReferenceNotFoundException(decision.refId)
+            is LinkedReferenceDecision.Mismatch -> throw LinkedSecretReferenceTypeMismatchException(
+                decision.refId,
+                "SecretText",
+                decision.actualKindName,
+            )
+            LinkedReferenceDecision.TerminalValue,
+            LinkedReferenceDecision.FollowSshPassphrase,
+            LinkedReferenceDecision.FollowCertificatePassword -> {
+                visited.add(refId)
+                // A decision that proceeds is taken only for a credential
+                // that exists, so the entry it names is there to open.
+                val entry = requireNotNull(refEntry) { "Linked reference proceeded without an entry" }
+                val hdr = header
+                val dek = dek()
 
-        // The AAD of the referenced entry comes from the format of the store
-        // it lives in, so the seal that opens it is the one that format seals
-        // with.
-        val aad = format.aad(hdr, refId, refEntry.kindId)
-        val plaintext = try {
-            AeadCipher.decrypt(dek, refEntry.sealed, aad)
-        } catch (e: javax.crypto.AEADBadTagException) {
-            throw LocalSecretStore.SecretStoreTamperException("Tamper detected for referenced credential: ${refId.value}", e)
-        }
+                // The AAD of the referenced entry comes from the format of the store
+                // it lives in, so the seal that opens it is the one that format seals
+                // with.
+                val aad = format.aad(hdr, refId, entry.kindId)
+                val plaintext = try {
+                    AeadCipher.decrypt(dek, entry.sealed, aad)
+                } catch (e: javax.crypto.AEADBadTagException) {
+                    throw LocalSecretStore.SecretStoreTamperException(
+                        "Tamper detected for referenced credential: ${refId.value}",
+                        e,
+                    )
+                }
 
-        // For SecretText: directly extract and return the value
-        if (refEntry.kindId == CredentialKinds.SECRET_TEXT) {
-            // Extract the "value" part from SecretText using canonical format
-            val buf = ByteBuffer.wrap(plaintext).order(ByteOrder.BIG_ENDIAN)
-            buf.get().toInt() // partCount
-            val nameLen = buf.get().toInt()
-            if (nameLen > buf.remaining()) {
-                throw LocalSecretStore.SecretStoreTamperException("Malformed envelope: nameLen($nameLen) exceeds remaining bytes(${buf.remaining()})")
+                when (decision) {
+                    LinkedReferenceDecision.TerminalValue -> {
+                        // Extract the "value" part from SecretText using canonical format
+                        val buf = ByteBuffer.wrap(plaintext).order(ByteOrder.BIG_ENDIAN)
+                        buf.get().toInt() // partCount
+                        val nameLen = buf.get().toInt()
+                        if (nameLen > buf.remaining()) {
+                            throw LocalSecretStore.SecretStoreTamperException(
+                                "Malformed envelope: nameLen($nameLen) exceeds remaining bytes(${buf.remaining()})",
+                            )
+                        }
+                        buf.position(buf.position() + nameLen) // skip name "value"
+                        val valueLen = buf.int
+                        val valueBytes = ByteArray(valueLen); buf.get(valueBytes)
+                        SecretHandle.secret(valueBytes)
+                    }
+                    LinkedReferenceDecision.FollowSshPassphrase ->
+                        extractLinkedRefFromSshPrivateKey(plaintext, visited)
+                    else -> extractLinkedRefFromCertificate(plaintext, visited)
+                }
             }
-            buf.position(buf.position() + nameLen) // skip name "value"
-            val valueLen = buf.int
-            val valueBytes = ByteArray(valueLen); buf.get(valueBytes)
-            return SecretHandle.secret(valueBytes)
         }
-
-        // For SshPrivateKey: follow the passphrase LinkedSecretRef chain
-        if (refEntry.kindId == CredentialKinds.SSH_PRIVATE_KEY) {
-            return extractLinkedRefFromSshPrivateKey(plaintext, visited)
-        }
-
-        // For Certificate: follow the password LinkedSecretRef chain
-        if (refEntry.kindId == CredentialKinds.CERTIFICATE) {
-            return extractLinkedRefFromCertificate(plaintext, visited)
-        }
-
-        // Other credential types cannot be the target of a LinkedSecretRef for passphrase/password
-        throw LinkedSecretReferenceTypeMismatchException(
-            refId,
-            "SecretText",
-            CredentialKinds.nameOf(refEntry.kindId) ?: "an unknown kind of credential",
-        )
     }
 
     /**

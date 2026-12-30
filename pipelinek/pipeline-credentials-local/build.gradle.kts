@@ -45,9 +45,9 @@ tasks.test {
     )
 }
 
-// Tests cover the TEN pure primitives in this module: KdfParams, AeadCipher,
+// Tests cover the ELEVEN pure primitives in this module: KdfParams, AeadCipher,
 // PassphraseResolver, CredentialsStorePath, CredentialsStorePosix (assertSupported only),
-// CredentialCrypto, CredentialSerializer, CredentialPartReader, StoreCodec -- the codec
+// CredentialCrypto, CredentialSerializer, CredentialPartReader, LinkedReference, StoreCodec -- the codec
 // that owns the format of the store file -- and SecretBuffer -- the owner of a secret
 // buffer, which is the one holder in this module that is mutable, because a buffer that
 // cannot be wiped is a buffer nobody owns.

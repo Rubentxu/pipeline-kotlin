@@ -1,6 +1,7 @@
 package dev.rubentxu.pipeline.v2.application
 
 import dev.rubentxu.pipeline.v2.events.durable.SqliteEventStore
+import dev.rubentxu.pipeline.v2.service.ServiceProtocol
 import dev.rubentxu.pipeline.v2.service.ServiceRequest
 import dev.rubentxu.pipeline.v2.service.ServiceResponse
 import java.nio.file.Files
@@ -67,7 +68,7 @@ class ServiceAssemblyTest {
 
             val health = assertInstanceOf(
                 ServiceResponse.Answered::class.java,
-                composed.operations.answer(ServiceRequest.Health()),
+                composed.operations.answer(ServiceRequest.Health(ServiceProtocol.SCHEMA)),
             )
             assertTrue(
                 health.result.containsKey("cleanupFailures"),

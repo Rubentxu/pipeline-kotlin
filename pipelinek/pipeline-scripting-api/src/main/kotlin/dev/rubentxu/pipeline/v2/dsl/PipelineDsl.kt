@@ -44,28 +44,20 @@ fun pipeline(inputs: PipelineInputs, block: PipelineScope.() -> Unit): PipelineS
  * supported via a stack; the previous config is restored on `clear()`.
 */
 public object DslRuntimeConfigScope {
-    private val stack: ThreadLocal<ArrayDeque<dev.rubentxu.pipeline.v2.domain.RuntimeConfig>> =
-        ThreadLocal.withInitial { ArrayDeque() }
-
     @JvmStatic
     fun set(config: dev.rubentxu.pipeline.v2.domain.RuntimeConfig) {
-        stack.get().addLast(config)
+        RuntimeBinding.set(config)
     }
 
     @JvmStatic
     fun clear() {
-        val q = stack.get()
-        if (q.isNotEmpty()) q.removeLast()
-        if (q.isEmpty()) stack.remove()
+        RuntimeBinding.clear()
     }
 
     @JvmStatic
     fun current(): dev.rubentxu.pipeline.v2.domain.RuntimeConfig =
-        stack.get().lastOrNull() ?: StubRuntimeConfig
+        RuntimeBinding.current()
 }
-
-internal fun currentRuntimeConfig(): dev.rubentxu.pipeline.v2.domain.RuntimeConfig =
-    DslRuntimeConfigScope.current()
 
 /**
  * Variant of [pipeline] that accepts an explicit `RuntimeConfig` so the DSL

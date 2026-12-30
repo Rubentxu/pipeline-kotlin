@@ -157,7 +157,30 @@ open class GitCheckoutExecutor(
             poll.execute(selection, credentialsApplier, transcript)
         },
         command = GitCommandPort { args, env ->
-            runGit(args, env, GIT_TIMEOUT_SECONDS * 1000)
+            runGit(args, env, GitActions.STANDARD_TIMEOUT_MS)
+        },
+    )
+
+    /**
+     * The actions that carry out the decision the checkout made.
+     *
+     * An internal seam and not a constructor parameter, for the same reason
+     * as [gitProbe]: the public shape of this executor does not change, and
+     * a test inside this module can hand in actions whose git port answers
+     * with the failure it wants to observe. The default wiring lends the
+     * actions this executor's own process — [runGit] with each command's
+     * budget, which keeps the guard, the durable runtime and the
+     * transcript where they already were — and this executor's changelog
+     * writer, which this executor still owns and closes. The actions own
+     * what the answers mean and the order they are asked in; this executor
+     * keeps owning the process, the events and the clocks.
+     */
+    internal var gitActions: GitActions = GitActions(
+        effects = GitEffectPort { args, env, timeoutMs ->
+            runGit(args, env, timeoutMs)
+        },
+        changelog = GitChangelogPort { targetDir, changelogFile, previousSha, endRef, transcript ->
+            changelog.append(targetDir, changelogFile, previousSha, endRef, transcript)
         },
     )
 
@@ -212,8 +235,6 @@ open class GitCheckoutExecutor(
     }
 
     companion object {
-        private const val GIT_TIMEOUT_SECONDS = 30L
-
         /**
          * Guards against forbidden argv patterns.
          * Fail-closed: throws IllegalArgumentException.
@@ -459,7 +480,7 @@ open class GitCheckoutExecutor(
         // needs it next to the state the probe read: a tree that holds the
         // declared commit is left alone, and a tree that carries work this
         // run did not make is NOT moved.
-        val currentSha = if (probed.treeExists) revParse(workspace, "HEAD", env) else null
+        val currentSha = if (probed.treeExists) gitActions.headSha(workspace, env) else null
 
         val decision = GitCheckoutDecision.decide(
             treeExists = probed.treeExists,
@@ -486,22 +507,35 @@ open class GitCheckoutExecutor(
         startedNanos: Long,
         env: Map<String, String>,
         decision: GitCheckoutDecision,
-    ): Result<GitCheckoutResult> = when (decision) {
-        is GitCheckoutDecision.Proceed -> when (decision.outcome) {
-            GitCheckoutOutcome.CLONED -> cloneTree(req, spec, workspace, startedNanos, env)
-            GitCheckoutOutcome.UPDATED ->
-                updateTree(req, spec, workspace, startedNanos, env, decision, currentSha)
-            GitCheckoutOutcome.ALREADY_CURRENT, GitCheckoutOutcome.LOCAL_ONLY -> {
-                val sha = currentSha ?: return Result.failure(
-                    IllegalStateException(
-                        "scm-git.checkout: the checkout decided to publish the tree it found, " +
-                            "but the tree holds no commit to publish"
-                    )
-                )
-                publishExisting(req, spec, sha, startedNanos, decision)
+    ): Result<GitCheckoutResult> {
+        val result = gitActions.perform(
+            decision = decision,
+            workspace = workspace,
+            selection = GitRemoteSelection(spec.url, spec.branch),
+            env = env,
+            currentSha = currentSha,
+            appendChangelog = spec.changelog,
+            changelogFile = req.workspaceRoot.resolve("changelog.txt"),
+            transcript = transcript,
+        )
+        return when (result) {
+            is GitActionsResult.Materialised ->
+                completeCheckout(req, spec, result.sha, result.outcome, result.localState, startedNanos)
+            is GitActionsResult.Failed -> {
+                emitEvent(req, GitCheckoutFailed(
+                    eventId = newEventId(),
+                    runId = req.runId,
+                    sequence = 0L,
+                    occurredAt = Instant.now(clock),
+                    url = spec.url,
+                    branch = spec.branch,
+                    reason = scrubReason(result.reason.take(256)),
+                    exitCode = 128
+                ))
+                Result.failure(result.error)
             }
+            is GitActionsResult.Unpublishable -> Result.failure(result.error)
         }
-        is GitCheckoutDecision.Refuse -> refuseTree(req, spec, decision)
     }
 
     /**
@@ -549,321 +583,6 @@ open class GitCheckoutExecutor(
                 localState = localState,
             )
         )
-    }
-
-    /**
-     * Publishes the tree the checkout found, without moving it.
-     *
-     * The commit it publishes is the one the tree holds, and the state it publishes
-     * is the state the tree is in: a tree that already holds the declared commit
-     * and still carries changes is NOT a clean checkout, and the record says so
-     * instead of letting the reader assume it.
-     */
-    private fun publishExisting(
-        req: GitCheckoutRequest,
-        spec: dev.rubentxu.pipeline.v2.domain.scm.GitScm,
-        sha: String,
-        startedNanos: Long,
-        decision: GitCheckoutDecision.Proceed,
-    ): Result<GitCheckoutResult> =
-        completeCheckout(req, spec, sha, decision.outcome, decision.localState, startedNanos)
-
-    /**
-     * Moves the tree to the commit the run declared.
-     *
-     * The tree reaches this function only when its tracked content IS its commit:
-     * a tree that carries work this run did not make is refused by the decision
-     * before it gets here. The command that moves it cannot overwrite a local
-     * change either, so a state read wrongly cannot turn into a destroyed tree.
-     */
-    private fun updateTree(
-        req: GitCheckoutRequest,
-        spec: dev.rubentxu.pipeline.v2.domain.scm.GitScm,
-        workspace: Path,
-        startedNanos: Long,
-        env: Map<String, String>,
-        decision: GitCheckoutDecision.Proceed,
-        currentSha: String?,
-    ): Result<GitCheckoutResult> {
-        val declaredSha = decision.declaredSha ?: return Result.failure(
-            IllegalStateException(
-                "scm-git.checkout: the checkout decided to move the working tree, but the run " +
-                    "declared no commit to move it to"
-            )
-        )
-        val selection = GitRemoteSelection(spec.url, spec.branch)
-
-        // The remote declared a commit the tree does not hold: download it FROM
-        // THE DECLARED REMOTE and materialise it ON THE DECLARED BRANCH.
-        val fetchResult = gitFetch(workspace, selection, env)
-        if (fetchResult.isFailure) {
-            emitEvent(req, GitCheckoutFailed(
-                eventId = newEventId(),
-                runId = req.runId,
-                sequence = 0L,
-                occurredAt = Instant.now(clock),
-                url = spec.url,
-                branch = spec.branch,
-                reason = scrubReason("Fetch failed: ${fetchResult.exceptionOrNull()?.message}".take(256)),
-                exitCode = 128
-            ))
-            return Result.failure(fetchResult.exceptionOrNull() ?: IllegalStateException("Fetch failed"))
-        }
-
-        val materialiseResult = gitMaterialise(workspace, selection, declaredSha, env)
-        if (materialiseResult.isFailure) {
-            emitEvent(req, GitCheckoutFailed(
-                eventId = newEventId(),
-                runId = req.runId,
-                sequence = 0L,
-                occurredAt = Instant.now(clock),
-                url = spec.url,
-                branch = spec.branch,
-                reason = scrubReason(
-                    "Materialisation failed: ${materialiseResult.exceptionOrNull()?.message}".take(256)
-                ),
-                exitCode = 128
-            ))
-            return Result.failure(
-                materialiseResult.exceptionOrNull() ?: IllegalStateException("Materialisation failed")
-            )
-        }
-
-        // The published SHA is the commit the TREE holds, read back after the
-        // materialisation. The probed SHA is what the remote HAD when it was
-        // asked; the state of the checkout is what the tree has now. A checkout
-        // that published the former without reading the latter would announce a
-        // commit it did not materialise.
-        val materialisedSha = revParse(workspace, "HEAD", env)
-        if (materialisedSha == null) {
-            val message = "scm-git.checkout: the commit the checkout materialised could not " +
-                "be read back from the working tree, so the checkout cannot say what state " +
-                "it left"
-            val failure = IllegalStateException(message)
-            emitEvent(req, GitCheckoutFailed(
-                eventId = newEventId(),
-                runId = req.runId,
-                sequence = 0L,
-                occurredAt = Instant.now(clock),
-                url = spec.url,
-                branch = spec.branch,
-                reason = scrubReason(message.take(256)),
-                exitCode = 128
-            ))
-            return Result.failure(failure)
-        }
-        if (materialisedSha != declaredSha) {
-            val message = "scm-git.checkout: the working tree holds $materialisedSha after the " +
-                "checkout materialised the commit the remote declared ($declaredSha): the " +
-                "checkout did not obtain the objects it announced"
-            val failure = IllegalStateException(message)
-            emitEvent(req, GitCheckoutFailed(
-                eventId = newEventId(),
-                runId = req.runId,
-                sequence = 0L,
-                occurredAt = Instant.now(clock),
-                url = spec.url,
-                branch = spec.branch,
-                reason = scrubReason(message.take(256)),
-                exitCode = 128
-            ))
-            return Result.failure(failure)
-        }
-
-        // Append changelog
-        if (spec.changelog) {
-            // The changelog reads the SAME authorised destination the checkout
-            // wrote to, and it no longer resolves a path of its own: a second
-            // resolver is a second rule about the same directory.
-            changelog.append(workspace, req.workspaceRoot.resolve("changelog.txt"), currentSha, "HEAD", transcript)
-        }
-
-        return completeCheckout(
-            req, spec, materialisedSha, GitCheckoutOutcome.UPDATED, decision.localState, startedNanos,
-        )
-    }
-
-    /**
-     * Refuses to act on the tree the checkout found, and says why.
-     *
-     * The refusal travels as a TYPED failure: the caller reads the reason, not a
-     * sentence. Nothing was destroyed and nothing was moved — the refusal arrives
-     * before the fetch and before the checkout, so the tree the run found is still
-     * the tree the run left.
-     */
-    private fun refuseTree(
-        req: GitCheckoutRequest,
-        spec: dev.rubentxu.pipeline.v2.domain.scm.GitScm,
-        decision: GitCheckoutDecision.Refuse,
-    ): Result<GitCheckoutResult> {
-        val failure = GitCheckoutRefused(
-            reason = decision.reason,
-            declaredSha = decision.declaredSha,
-            localState = decision.localState,
-        )
-        val message = failure.message
-            ?: "scm-git.checkout: the checkout refused to move the working tree"
-        emitEvent(req, GitCheckoutFailed(
-            eventId = newEventId(),
-            runId = req.runId,
-            sequence = 0L,
-            occurredAt = Instant.now(clock),
-            url = spec.url,
-            branch = spec.branch,
-            reason = scrubReason(message.take(256)),
-            exitCode = 128
-        ))
-        return Result.failure(failure)
-    }
-
-    /**
-     * Materialises a checkout that is not there yet.
-     *
-     * The tree a clone leaves behind is clean by construction: nothing was there to
-     * carry over.
-     */
-    private fun cloneTree(
-        req: GitCheckoutRequest,
-        spec: dev.rubentxu.pipeline.v2.domain.scm.GitScm,
-        workspace: Path,
-        startedNanos: Long,
-        env: Map<String, String>,
-    ): Result<GitCheckoutResult> {
-        val selection = GitRemoteSelection(spec.url, spec.branch)
-
-        // No.git - clone
-        Files.createDirectories(workspace)
-        val cloneResult = gitClone(selection, workspace, env)
-        if (cloneResult.isFailure) {
-            emitEvent(req, GitCheckoutFailed(
-                eventId = newEventId(),
-                runId = req.runId,
-                sequence = 0L,
-                occurredAt = Instant.now(clock),
-                url = spec.url,
-                branch = spec.branch,
-                reason = scrubReason("Clone failed: ${cloneResult.exceptionOrNull()?.message}".take(256)),
-                exitCode = 128
-            ))
-            return Result.failure(cloneResult.exceptionOrNull() ?: IllegalStateException("Clone failed"))
-        }
-
-        // The SHA of the clone is the one the TREE holds, read back. The probed
-        // SHA is NOT a fallback: it is the commit the remote had when it was asked,
-        // and publishing it when the tree cannot be read would publish a commit
-        // nobody materialised.
-        val sha = revParse(workspace, "HEAD", env)
-        if (sha == null) {
-            val message = "scm-git.checkout: the commit the clone materialised could not be read " +
-                "back from the working tree, so the checkout cannot say what state it left"
-            val failure = IllegalStateException(message)
-            emitEvent(req, GitCheckoutFailed(
-                eventId = newEventId(),
-                runId = req.runId,
-                sequence = 0L,
-                occurredAt = Instant.now(clock),
-                url = spec.url,
-                branch = spec.branch,
-                reason = scrubReason(message.take(256)),
-                exitCode = 128
-            ))
-            return Result.failure(failure)
-        }
-
-        // Append changelog
-        if (spec.changelog) {
-            changelog.append(workspace, req.workspaceRoot.resolve("changelog.txt"), null, "HEAD", transcript)
-        }
-
-        return completeCheckout(
-            req, spec, sha, GitCheckoutOutcome.CLONED, GitLocalState.CLEAN, startedNanos,
-        )
-    }
-
-
-
-    private fun revParse(workspace: Path, ref: String, env: Map<String, String>): String? {
-        return try {
-            val args = listOf("git", "-C", workspace.toString(), "rev-parse", ref)
-            val captured = runGit(args, env, GIT_TIMEOUT_SECONDS * 1000)
-            // An EMPTY answer is not a commit id: it is the absence of one. Publishing
-            // it as the state of the checkout would announce a commit that does not
-            // exist, and a reader of that state would take it for a fact about a tree.
-            if (captured.succeeded) captured.stdout.trim().ifEmpty { null } else null
-        } catch (refused: GitTranscriptRefused) {
-            // A refusal is not "the command said nothing": the run lost the record of what git
-            // printed, and a null here would read like an absent SHA — a fact the checkout
-            // would then act on. The refusal travels instead.
-            throw refused
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    /**
-     * Downloads the declared branch FROM THE DECLARED REMOTE.
-     *
-     * The remote is named in the argv: a `git fetch` without a remote asks the
-     * repository for its own `origin`, and the checkout would then download from
-     * a remote the run never declared — and reset to a commit that remote may
-     * not have.
-     */
-    private fun gitFetch(
-        workspace: Path,
-        selection: GitRemoteSelection,
-        env: Map<String, String>,
-    ): Result<Unit> {
-        return try {
-            val args = selection.fetchArgv(workspace)
-            val captured = runGit(args, env, GIT_TIMEOUT_SECONDS * 1000)
-            if (captured.succeeded) Result.success(Unit)
-            else Result.failure(IllegalStateException("git fetch failed${captured.stderr.prependIndent()}"))
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    /**
-     * Puts the DECLARED branch at [sha].
-     *
-     * The branch is named in the argv because `git reset --hard <sha>` moves the
-     * branch the checkout HAPPENS to be on: a workspace on `feature` would have
-     * `feature` rewritten to the remote's commit while the declared branch never
-     * materialised (measured with git 2.56.0).
-     */
-    private fun gitMaterialise(
-        workspace: Path,
-        selection: GitRemoteSelection,
-        sha: String,
-        env: Map<String, String>,
-    ): Result<Unit> {
-        return try {
-            val args = selection.materialiseArgv(workspace, sha)
-            val captured = runGit(args, env, GIT_TIMEOUT_SECONDS * 1000)
-            if (captured.succeeded) Result.success(Unit)
-            else Result.failure(IllegalStateException("git checkout failed${captured.stderr.prependIndent()}"))
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    private fun gitClone(
-        selection: GitRemoteSelection,
-        workspace: Path,
-        env: Map<String, String>,
-    ): Result<Unit> {
-        return try {
-            // `--` before the positionals: git stops reading options there, so a remote
-            // or a branch that looks like an option is a VALUE and never an instruction.
-            // The remote is refused earlier (see `execute`), so this is the second line of
-            // the same defence, not the only one.
-            val args = selection.cloneArgv(workspace)
-            val captured = runGit(args, env, GIT_TIMEOUT_SECONDS * 2 * 1000)
-            if (captured.succeeded) Result.success(Unit)
-            else Result.failure(IllegalStateException("git clone failed${captured.stderr.prependIndent()}"))
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
     }
 
     /**

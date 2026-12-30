@@ -6,13 +6,16 @@ import dev.rubentxu.pipeline.v2.runtime.durable.InMemoryRetryControlJournal
 import dev.rubentxu.pipeline.v2.runtime.durable.RetryControlJournal
 import dev.rubentxu.pipeline.v2.runtime.durable.RetryControlJournalDivergenceException
 import dev.rubentxu.pipeline.v2.domain.BlockSegment
+import dev.rubentxu.pipeline.v2.domain.digest.Sha256
 import dev.rubentxu.pipeline.v2.domain.durable.Fingerprint
 import dev.rubentxu.pipeline.v2.domain.durable.OperationStatus
 import dev.rubentxu.pipeline.v2.domain.durable.RetryChildRowSnapshot
 import dev.rubentxu.pipeline.v2.domain.durable.RetryControlIdentity
 import dev.rubentxu.pipeline.v2.domain.durable.RetryReconciliationDecision
+import java.nio.file.Files
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -139,6 +142,26 @@ class RetryPlanningParityTest {
         }
         assertEquals(decisions[0], decisions[1])
         assertTrue(decisions[0] is RetryReconciliationDecision.RejectDivergence)
+    }
+
+    @Test
+    fun planningWritesNothingOnEitherJournal() {
+        for (journal in journals()) {
+            assertEquals(
+                RetryReconciliationDecision.ScheduleAttempt(1),
+                driver(journal).plan(),
+            )
+            assertTrue(state(journal).controlRows.isEmpty())
+        }
+        val controlFile = dir.resolve("retry-control/${Sha256.ofText(OP)}.attempts.json")
+        assertFalse(Files.exists(controlFile), "planning must not create the control file")
+
+        val seeded = FileBasedRetryControlJournal(dir)
+        seeded.beginAttempt(OP, 1, fpA, OperationStatus.RUNNING)
+        seeded.updateStatus(OP, 1, OperationStatus.SUCCEEDED, fpA)
+        val before = Files.readString(controlFile)
+        driver(seeded).plan()
+        assertEquals(before, Files.readString(controlFile))
     }
 
     private companion object {

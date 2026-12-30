@@ -58,6 +58,14 @@ open class StageScopeCore(
      */
     protected val steps: MutableList<StepSpec> get() = sequence.published()
 
+    /**
+     * The host layer of [env] and of the platform reads: [HostEnvironment]
+     * over [runtimeConfig]. Internal on purpose: the published surface of
+     * the scope does not move, and [StageScope.isUnix] reads the platform
+     * through the same owner.
+     */
+    internal val hostEnvironment = HostEnvironment(runtimeConfig)
+
     // ------------------------------------------------------------------
     // Admission-time enforcement
     // ------------------------------------------------------------------
@@ -409,7 +417,7 @@ open class StageScopeCore(
     fun env(name: String): String? =
         visibleEnvironment().values[name]
             ?: parameterReader.environmentValue(name)
-            ?: runtimeConfig.env(name)
+            ?: hostEnvironment.env(name)
 
     /**
      * The variables the STAGE declares.

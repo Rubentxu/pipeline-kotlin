@@ -313,7 +313,7 @@ open class StageScope(
                 encodedInput = encoded,
             ),
         )
-        return UnixPlatformClassifier.classifyUnix(runtimeConfig.osName())
+        return UnixPlatformClassifier.classifyUnix(hostEnvironment.osName())
     }
 
     internal companion object {

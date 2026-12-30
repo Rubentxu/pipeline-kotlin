@@ -188,6 +188,14 @@ class PipelineScope(
     private val inputBinding = InputBinding { parameterSpecs }
 
     /**
+     * The host layer of [env]: what the machine that builds the plan answers
+     * when neither the declared variables nor the delivered parameters have
+     * the name. The decision of defined against missing lives in
+     * [HostEnvironment]; this scope only reads its answer.
+     */
+    private val hostEnvironment = HostEnvironment(runtimeConfig)
+
+    /**
      * The values the run that is building this plan was given.
      *
      * It is the one way the delivered values reach this scope, and the caller is the
@@ -366,7 +374,7 @@ class PipelineScope(
             if (value != null) return value
         }
         inputBinding.environmentValue(name)?.let { return it }
-        return runtimeConfig.env(name)
+        return hostEnvironment.env(name)
     }
 
     /**
@@ -945,29 +953,6 @@ class StagesScope(
 
     fun buildStageBuilders(): List<StageBuilder> = stageBuilders
 }
-
-/**
- * Stub RuntimeConfig used as a default when the DSL is constructed without
- * one. It answers nothing it does not know: no variable, no property, and no
- * platform.
- *
- * The platform it reports is the EMPTY name, and the canonical classification
- * of an empty name is "not a Unix-like platform": a port that has no platform
- * to report cannot answer that the machine is one. So a script built without
- * a port behind it takes the branch that is not the Unix one, and `pwd()`
- * answers the sentinel `<workspace>` as it always does.
- *
- * Production callers must pass an explicit config; see the [pipeline]
- * overload that accepts a [dev.rubentxu.pipeline.v2.domain.RuntimeConfig].
-*/
-internal object StubRuntimeConfig : dev.rubentxu.pipeline.v2.domain.RuntimeConfig {
-    override fun env(name: String): String? = null
-    override fun property(name: String): String? = null
-    override fun property(name: String, default: String): String = default
-    override fun osName(): String = ""
-    override fun userDir(): String = ""
-}
-
 
 /**
  * Environment variables scope: the one a STAGE opens.

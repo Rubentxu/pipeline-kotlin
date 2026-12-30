@@ -21,7 +21,6 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.SecureRandom
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -85,41 +84,17 @@ import java.util.concurrent.atomic.AtomicInteger
 */
 class LocalSecretStore(
     private val file: Path,
-    private val passphrase: CharArray,
+    passphrase: CharArray,
     committer: StoreCommit = AtomicStoreCommit,
     permissions: CredentialStorePermissionGuard = PosixCredentialStorePermissionGuard,
 ) : SecretStore {
     private val secureRandom = SecureRandom()
 
     /**
-     * Whether the passphrase of this store has been accepted.
-     *
-     * The store keeps the FACT and not the key: the key that opens the entries
-     * is derived and unwrapped again by every operation that needs it, and it
-     * dies with that operation. What is worth keeping is that the passphrase
-     * was right, so that a second operation does not pay for the derivation
-     * again.
+     * The session owning the passphrase, its acceptance, its closure
+     * and every buffer it holds; this store only delegates to it.
      */
-    private var passphraseAccepted = false
-
-    /**
-     * Whether this store has been closed.
-     *
-     * A closed store is a state the store does not leave: every operation is
-     * refused from here on, and the refusal names the state instead of
-     * blaming the passphrase of the operator.
-     */
-    @Volatile
-    private var closed = false
-
-    /**
-     * The secret buffers this store holds open right now.
-     *
-     * A buffer is in here while it holds key material, and it leaves when it is
-     * wiped: [SecretBuffer.wipe] is what takes it out, so «the bytes are
-     * wiped» and «the buffer is no longer held» are the same fact.
-     */
-    private val liveSecrets = ConcurrentHashMap.newKeySet<SecretBuffer>()
+    private val session = StoreSession(passphrase)
 
     /**
      * How many secret buffers this store holds open right now.
@@ -129,7 +104,7 @@ class LocalSecretStore(
      * ended with no key left behind, without reaching into the private fields
      * of the store.
      */
-    internal val liveSecretBuffers: Int get() = liveSecrets.size
+    internal val liveSecretBuffers: Int get() = session.liveSecretBuffers
 
     /**
      * How many times this store derived a key from the passphrase.
@@ -143,7 +118,7 @@ class LocalSecretStore(
      * It counts and nothing else. No derivation is skipped, delayed or made
      * cheaper because of it.
      */
-    internal val passphraseValidations = AtomicInteger()
+    internal val passphraseValidations get() = session.passphraseValidations
 
     /**
      * How many times this store's file was read.
@@ -202,11 +177,7 @@ class LocalSecretStore(
      * count. The key comes back in a buffer, because a key that nobody owns is
      * a key nobody wipes.
      */
-    private fun deriveKek(header: StoreHeader): SecretBuffer {
-        passphraseValidations.incrementAndGet()
-        val persisted = KdfParams(header.kdfM, header.kdfT, header.kdfP, header.kdfSalt)
-        return secret(CredentialCrypto.deriveKek(passphrase, persisted))
-    }
+    private fun deriveKek(header: StoreHeader): SecretBuffer = session.deriveKek(header)
 
     /**
      * Takes ownership of a secret buffer.
@@ -215,11 +186,7 @@ class LocalSecretStore(
      * wiped, so that what the store holds and what it has wiped are the same
      * count.
      */
-    private fun secret(bytes: ByteArray): SecretBuffer {
-        val buffer = SecretBuffer.of(bytes) { liveSecrets.remove(it) }
-        liveSecrets.add(buffer)
-        return buffer
-    }
+    private fun secret(bytes: ByteArray): SecretBuffer = session.secret(bytes)
 
     /**
      * Refuses an operation asked of a store that has been closed.
@@ -230,13 +197,7 @@ class LocalSecretStore(
      *
      * @throws SecretStoreClosedException when this store has been closed
      */
-    private fun requireOpen() {
-        if (closed) {
-            throw SecretStoreClosedException(
-                "the credential store is closed: it holds no passphrase and it opens for nothing",
-            )
-        }
-    }
+    private fun requireOpen() = session.requireOpen()
 
     /**
      * Checks that this passphrase is the one that opens this store.
@@ -268,17 +229,7 @@ class LocalSecretStore(
      * @throws SecretStorePassphraseMismatchException when the passphrase does not
      *   match the store
      */
-    private fun validatePassphrase(fileBytes: ByteArray) {
-        if (passphraseAccepted) return
-        val hdr = readHeader(fileBytes)
-        val kek = deriveKek(hdr)
-        try {
-            secret(CredentialCrypto.unwrapDek(kek.bytes(), hdr.wrappedDek)).wipe()
-        } finally {
-            kek.wipe()
-        }
-        passphraseAccepted = true
-    }
+    private fun validatePassphrase(fileBytes: ByteArray) = session.validatePassphrase(fileBytes)
 
     /**
      * The store as ONE operation sees it.
@@ -935,12 +886,7 @@ class LocalSecretStore(
      * array, so the caller can see that it is gone.
     */
     override fun close() {
-        if (closed) return
-        closed = true
-        passphrase.fill('\u0000')
-        for (buffer in liveSecrets.toList()) {
-            buffer.wipe()
-        }
+        session.close()
     }
 
     // === Private helpers ===

@@ -612,6 +612,18 @@ class ServiceClient internal constructor(
 ) {
 
     /**
+     * The exchange every question travels on.
+     *
+     * The client owns the conversation's vocabulary; the exchange owns the
+     * travelling —opening the connection under the deadline, writing the
+     * line, reading the answer and closing — so [ask] and the streets are
+     * delegations and the failures are translated in the one place that
+     * performs the effect.
+     */
+    private val exchange: ServiceExchange =
+        ServiceExchange(endpoint, credential, deadline?.toMillis(), schema, channels)
+
+    /**
      * A client of the service at [endpoint], presenting [credential].
      *
      * The public shape of the client: a socket, the authorization that opens
@@ -1088,61 +1100,12 @@ class ServiceClient internal constructor(
      * One request per connection is the wire's rule, so every question opens
      * its own connection and closes it when it is answered.
      */
-    internal fun ask(request: ServiceRequest): ServiceAnswer<JsonObject> {
-        val channel = open() ?: return ServiceAnswer.Unreachable(endpoint.toString(), "no service at the endpoint")
-        return try {
-            channel.write(ServiceCodec.encode(request, credential))
-            when (val read = channel.readLine()) {
-                is ServiceRead.Line -> when (val decoded = ServiceCodec.decodeLine(read.text)) {
-                    is ServiceLine.Answered -> if (decoded.schema == schema) {
-                        ServiceAnswer.Answered(decoded.result)
-                    } else {
-                        // The answer is of ANOTHER protocol. Reading it as an
-                        // answer would be reporting a success that this
-                        // contract never promised.
-                        ServiceAnswer.Unreadable("the answer speaks schema '${decoded.schema}'")
-                    }
-                    is ServiceLine.Refused -> ServiceAnswer.Refused(decoded.refusal)
-                    else -> ServiceAnswer.Unreadable("the line is not an answer of this protocol")
-                }
-                ServiceRead.Closed -> ServiceAnswer.Unreachable(
-                    endpoint.toString(),
-                    "the service closed the connection without answering",
-                )
-                ServiceRead.TimedOut -> ServiceAnswer.TimedOut
-            }
-        } catch (failure: IOException) {
-            ServiceAnswer.Unreachable(endpoint.toString(), failure.message ?: failure.javaClass.simpleName)
-        } finally {
-            channel.close()
-        }
-    }
+    internal fun ask(request: ServiceRequest): ServiceAnswer<JsonObject> = exchange.ask(request)
 
     /**
      * The street of [request], on a connection of its own.
      */
-    private fun street(request: ServiceSubscriptionRequest): ServiceAnswer<ServiceStreet> {
-        val channel = open() ?: return ServiceAnswer.Unreachable(endpoint.toString(), "no service at the endpoint")
-        return try {
-            channel.write(ServiceCodec.encode(request, credential))
-            ServiceAnswer.Answered(SubscriptionReaderState(channel))
-        } catch (failure: IOException) {
-            channel.close()
-            ServiceAnswer.Unreachable(endpoint.toString(), failure.message ?: failure.javaClass.simpleName)
-        }
-    }
-
-    /**
-     * A connection to the endpoint, or null when there is none.
-     */
-    private fun open(): ServiceChannel? = try {
-        channels.open(endpoint, deadlineMillis())
-    } catch (_: IOException) {
-        null
-    }
-
-    /** The deadline in milliseconds, or null when there is none. */
-    private fun deadlineMillis(): Long? = deadline?.toMillis()
+    private fun street(request: ServiceSubscriptionRequest): ServiceAnswer<ServiceStreet> = exchange.street(request)
 
     /**
      * The answer narrowed to the value the caller asked for.

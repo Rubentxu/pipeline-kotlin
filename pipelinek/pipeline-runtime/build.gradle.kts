@@ -57,9 +57,16 @@ pitest {
     // charging loop to: it counts input bytes against the per-file and remaining-total
     // ceilings and digests exactly what it wrote, so a mutant of a boundary or of the
     // discard would leave the adapter's refusal law unmeasured.
+    // Secure staging is the contributing seam the archive adapter delegates its
+    // per-file entry decision to: it re-resolves the selected source inside the
+    // workspace, charges the budget before retaining, seals only the bytes it
+    // measured at the digest address and releases an occupied address when the
+    // verified copy fails, so a mutant of a refusal boundary would seal a
+    // substituted source unmeasured.
     targetClasses = listOf(
         "dev.rubentxu.pipeline.v2.runtime.ArchiveArtifactsOperationsAdapter*",
         "dev.rubentxu.pipeline.v2.runtime.BoundedCopier*",
+        "dev.rubentxu.pipeline.v2.runtime.SecureStaging*",
         "dev.rubentxu.pipeline.v2.runtime.CaptureReceipt",
         "dev.rubentxu.pipeline.v2.runtime.ArtifactId",
         "dev.rubentxu.pipeline.v2.runtime.ArtifactName",
@@ -75,6 +82,7 @@ pitest {
     targetTests = listOf(
         "dev.rubentxu.pipeline.v2.runtime.ArchiveArtifactsOperationsAdapterTest",
         "dev.rubentxu.pipeline.v2.runtime.BoundedCopierTest",
+        "dev.rubentxu.pipeline.v2.runtime.SecureStagingTest",
         "dev.rubentxu.pipeline.v2.runtime.CaptureReceiptIdentityTest",
         "dev.rubentxu.pipeline.v2.runtime.CorePublishJUnitReportsStepTest",
         "dev.rubentxu.pipeline.v2.runtime.RunConfigurationTest",

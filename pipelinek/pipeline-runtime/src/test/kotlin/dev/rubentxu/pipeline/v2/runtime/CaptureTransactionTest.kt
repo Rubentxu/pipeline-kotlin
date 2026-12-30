@@ -113,8 +113,8 @@ class CaptureTransactionTest {
             when (val outcome = store.commitBatch(blobDir, staged)) {
                 is BatchResult.Withdrawn -> BatchResult.Withdrawn(
                     outcome.cause,
-                    outcome.residue + residuePath,
-                    outcome.conserved + conservedPath,
+                    outcome.residue + listOf(residuePath),
+                    outcome.conserved + listOf(conservedPath),
                 )
                 else -> outcome
             }
@@ -140,9 +140,12 @@ class CaptureTransactionTest {
         assertTrue(Files.notExists(revised.stagedVisible), "the withdrawn staged copy is taken back")
         assertTrue(Files.notExists(added.stagedVisible), "the withdrawn staged copy is taken back")
         val residue = failure.suppressed.filterIsInstance<ArchiveResiduePending>().single()
-        assertTrue(residuePath in residue.residue, "the residue travels after the cause: $failure")
+        assertTrue(residuePath in residue.residue, "the residue travels after the cause: ${residue.residue}")
         val conserved = failure.suppressed.filterIsInstance<ConservedAddresses>().single()
-        assertTrue(conservedPath in conserved.addresses, "the conserved addresses travel after the cause: $failure")
+        assertTrue(
+            conservedPath in conserved.addresses,
+            "the conserved addresses travel after the cause: ${conserved.addresses}",
+        )
     }
 
     @Test

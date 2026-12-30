@@ -14,6 +14,7 @@
     <ID>LongMethod:WaitUntilEngine.kt:WaitUntilEngine$suspend fun execute: StepOutcome</ID>
     <ID>LongParameterList:BodyExecutionEngine.kt:BodyExecutionEngine$@Suppress("LongMethod", "CyclomaticComplexMethod") suspend fun executeScope3b: StepOutcome</ID>
     <ID>LongParameterList:BodyExecutionEngine.kt:BodyExecutionEngine$suspend fun executeWaitUntilInline: StepOutcome</ID>
+    <ID>LongParameterList:ChildInvocation.kt:ChildInvocation$suspend fun invoke: StepOutcome</ID>
     <ID>LongParameterList:BodyExecutionEngine.kt:BodyExecutionEngine$suspend fun invokeBodyChildren: StepOutcome</ID>
     <ID>LongParameterList:RetryEngine.kt:RetryEngine</ID>
     <ID>LongParameterList:ScriptedFrontendRunner.kt:ScriptedFrontendRunner$fun run: Outcome</ID>

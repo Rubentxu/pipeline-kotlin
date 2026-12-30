@@ -250,6 +250,7 @@ internal fun runServeVerb(args: Array<String>, out: PrintStream, err: PrintStrea
         invocation.authorizationPath,
         policy,
         out,
+        err,
         invocation.credentialSessions,
         invocation.toolSessions || invocation.credentialSessions,
     )
@@ -738,12 +739,20 @@ private fun serveUntilStopped(
     authorizationPath: Path,
     policy: ServiceRunDeclaration,
     out: PrintStream,
+    err: PrintStream,
     credentialSessions: Boolean,
     toolSessions: Boolean = false,
 ): CliExit {
     val server = service.server
-    val shutdown = Thread({ service.close() }, "pipelinek-service-shutdown")
+    val shutdown = Thread({
+        try {
+            service.close()
+        } catch (failure: ServeCompositionCloseException) {
+            reportServeCloseFailures(failure, err)
+        }
+    }, "pipelinek-service-shutdown")
     Runtime.getRuntime().addShutdownHook(shutdown)
+    var closeFailure: ServeCompositionCloseException? = null
     try {
         out.println("pipelinek service listening on ${substrate.socketPath}")
         describeBoundary(out, profile, authorizationPath, service.authorizationCount, credentialSessions, toolSessions)
@@ -757,9 +766,24 @@ private fun serveUntilStopped(
             // The JVM is already shutting down, and the hook is running or
             // has run. Removing it is a courtesy, not a requirement.
         }
-        service.close()
+        try {
+            service.close()
+        } catch (failure: ServeCompositionCloseException) {
+            closeFailure = failure
+        }
     }
-    return CliExit.Success("the service stopped")
+    val told = closeFailure
+    return if (told == null) {
+        CliExit.Success("the service stopped")
+    } else {
+        reportServeCloseFailures(told, err)
+        CliExit.RuntimeNotAvailable("the service could not be closed cleanly")
+    }
+}
+
+/** Tells the steps of a failed closing by step and kind: no failure message travels. */
+private fun reportServeCloseFailures(failure: ServeCompositionCloseException, err: PrintStream) {
+    failure.failures.forEach { step -> err.println("service close failed at ${step.step}: ${step.kind}") }
 }
 
 /**

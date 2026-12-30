@@ -8,6 +8,7 @@ import dev.rubentxu.pipeline.v2.runtime.durable.FileBasedRetryControlJournal
 import dev.rubentxu.pipeline.v2.runtime.durable.InMemoryRetryControlJournal
 import dev.rubentxu.pipeline.v2.runtime.durable.RetryControlJournal
 import dev.rubentxu.pipeline.v2.runtime.durable.RetryControlJournalDivergenceException
+import dev.rubentxu.pipeline.v2.runtime.durable.RetryControlState
 import dev.rubentxu.pipeline.v2.domain.BlockSegment
 import dev.rubentxu.pipeline.v2.domain.FailureKind
 import dev.rubentxu.pipeline.v2.domain.PluginStepId
@@ -207,6 +208,19 @@ class RetryPlanningParityTest {
         }
     }
 
+    @Test
+    fun bodyEffectRunsOnlyAfterPersistenceReturns() {
+        val body = CountingBody()
+
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking {
+                engine(RefusingJournal(), body)
+                    .execute(BodyRef("body:0:core.retry"), LiveSpanParent.Root)
+            }
+        }
+        assertEquals(0, body.invocations, "no attempt ran without a confirmed control row")
+    }
+
     // --- fixtures ----------------------------------------------------------
 
     private fun engine(
@@ -240,6 +254,41 @@ class RetryPlanningParityTest {
             invocations += 1
             return BodyOutcome.Completed(StepOutcome.Success)
         }
+    }
+
+    /** A journal whose persistence always refuses: the effect must never follow. */
+    private class RefusingJournal : RetryControlJournal {
+        private val delegate = InMemoryRetryControlJournal()
+
+        override fun beginAttempt(
+            controlOpId: String,
+            attempt: Int,
+            fingerprint: Fingerprint,
+            status: OperationStatus,
+        ) {
+            throw IllegalStateException("persistence refused")
+        }
+
+        override fun updateStatus(
+            controlOpId: String,
+            attempt: Int,
+            status: OperationStatus,
+            fingerprint: Fingerprint,
+        ) {
+            throw IllegalStateException("persistence refused")
+        }
+
+        override fun readState(
+            controlOpId: String,
+            runId: String,
+            stageIndex: Int,
+            stepIndex: Int,
+            parentBodyPath: List<BlockSegment>,
+            maxAttempts: Int,
+            currentFingerprint: Fingerprint,
+        ): RetryControlState = delegate.readState(
+            controlOpId, runId, stageIndex, stepIndex, parentBodyPath, maxAttempts, currentFingerprint,
+        )
     }
 
     private object FixedClock : Clock {

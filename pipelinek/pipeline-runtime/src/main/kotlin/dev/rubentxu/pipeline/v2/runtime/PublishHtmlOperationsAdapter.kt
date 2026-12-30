@@ -5,12 +5,10 @@ import dev.rubentxu.pipeline.v2.artefacts.local.AntStyleGlob
 import dev.rubentxu.pipeline.v2.artefacts.local.GlobSelectionLimitExceeded
 import dev.rubentxu.pipeline.v2.domain.FailureKind
 import dev.rubentxu.pipeline.v2.events.EventSink
-import dev.rubentxu.pipeline.v2.events.HtmlReportEntry
 import dev.rubentxu.pipeline.v2.events.HtmlReportFailed as HtmlReportFailedEvent
 import dev.rubentxu.pipeline.v2.events.HtmlReportPublished
 import dev.rubentxu.pipeline.v2.events.HtmlReportSkipped
 import dev.rubentxu.pipeline.v2.events.NullEventSink
-import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
@@ -342,51 +340,23 @@ open class PublishHtmlOperationsAdapter(
                 allowSecureDirectoryStream = allowSecureDirectoryStream,
                 openSource = openSource,
             )
-            // The batch committed when this returns: the receipts resolve, and any
-            // backup the commitment could not remove stays on disk as a stashed
-            // dotfile inside the single-use zone — the captures stay valid either
-            // way, and the zone is never reused. The declared residue travels with
-            // the publication instead of being dropped: the caller announces what
-            // stayed behind.
-            val captured = captureAdapter.captureAll(snapshot, staged)
-            val receipts = captured.receipts
-            val pendingCleanup = captured.pendingCleanup.toList()
-            var total = 0L
-            for (receipt in receipts) {
-                if (receipt.size > limits.maxFileBytes || receipt.size > limits.maxTotalBytes - total) {
-                    throw ArchiveCaptureRefusal("captured receipt exceeds the publication byte limit")
-                }
-                total += receipt.size
-            }
-            if (receipts.size > limits.maxFiles) {
-                throw ArchiveCaptureRefusal("captured receipts exceed the publication file limit")
-            }
-            val entries = receipts.map {
-                HtmlReportEntry(
-                    relPath = it.name.value.replace(File.separatorChar, '/'),
-                    sha256 = it.blobId.value,
-                    sizeBytes = it.size,
-                    captureId = it.captureId.value,
-                )
-            }.sortedBy { it.relPath }
-            // The viewer's door is the `index.html` the author wrote; none is written for
-            // them, so a bundle without one has no entry point and is listed from `entries`.
-            val entryPoints = entries.filter { it.relPath == INDEX_ENTRY }.map { it.relPath }
             val targetPath = WorkspaceResolver(controlDirRoot, workspaceBase)
                 .resolveArchiveDir(runIdString, zone).toString()
-            try {
-                cleanup(snapshot)
-            } catch (e: Exception) {
-                throw HtmlCleanupFailure(e)
+            // The staging snapshot changes owner here: the capture removes it on
+            // the receipt path and attempts the removal on the failure path, so
+            // a failure returned from it already carries its cleaned staging —
+            // only the zone discard and the refusal event remain to announce.
+            when (val outcome = HtmlCapture.capture(captureAdapter, snapshot, staged, limits, cleanup)) {
+                is HtmlCapture.Outcome.Receipt -> PublishHtmlPublished(
+                    entries = outcome.entries,
+                    targetPath = targetPath,
+                    publicationId = publicationId,
+                    entryPoints = outcome.entryPoints,
+                    pendingCleanup = outcome.pendingCleanup,
+                )
+                is HtmlCapture.Outcome.Failure ->
+                    return handleCaptureFailure(input, outcome.cause, outcome.kind, null, zone, cleanup)
             }
-            staging = null
-            PublishHtmlPublished(
-                entries = entries,
-                targetPath = targetPath,
-                publicationId = publicationId,
-                entryPoints = entryPoints,
-                pendingCleanup = pendingCleanup,
-            )
         } catch (e: ArchiveCaptureRefusal) {
             return handleCaptureFailure(input, e, FailureKind.SCRIPT, staging, zone, cleanup)
         } catch (e: Exception) {
@@ -572,7 +542,6 @@ open class PublishHtmlOperationsAdapter(
 
     private companion object {
         const val BUNDLE_FORMAT = "html-bundle/1"
-        const val INDEX_ENTRY = "index.html"
         const val MAX_ZONE_LABEL = 64
     }
 }

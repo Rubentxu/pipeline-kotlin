@@ -94,4 +94,67 @@ class SecretEnvelopeTest {
         assertTrue(verdict is DecodedHeader.Valid, "the admissible maximum is admissible; it said: $verdict")
         assertSameHeader(written, (verdict as DecodedHeader.Valid).header)
     }
+
+    // --- The refusal ----------------------------------------------------------
+
+    @Test
+    fun `one byte short of a header is invalid`() {
+        val bytes = encoded(header(StoreCodec.VERSION_CURRENT)).copyOf(StoreCodec.HEADER_SIZE - 1)
+
+        assertEquals(
+            DecodedHeader.Invalid("Store file is shorter than its header"),
+            SecretEnvelope.decode(bytes),
+            "a file shorter than its header is not a header",
+        )
+    }
+
+    @Test
+    fun `empty bytes are a refusal, never an absence`() {
+        assertEquals(
+            DecodedHeader.Invalid("Store file is shorter than its header"),
+            SecretEnvelope.decode(ByteArray(0)),
+        )
+    }
+
+    @Test
+    fun `a magic that is not the store's is invalid`() {
+        val bytes = encoded(header(StoreCodec.VERSION_CURRENT))
+        bytes[0] = 0x00
+
+        assertEquals(DecodedHeader.Invalid("Invalid store magic"), SecretEnvelope.decode(bytes))
+    }
+
+    @Test
+    fun `a version the store does not know is invalid`() {
+        val bytes = encoded(header(StoreCodec.VERSION_CURRENT))
+        bytes[4] = 0x09
+
+        assertEquals(DecodedHeader.Invalid("Unsupported store version: 9"), SecretEnvelope.decode(bytes))
+    }
+
+    @Test
+    fun `parameters one step below the floor are invalid`() {
+        val bytes = encoded(header(StoreCodec.VERSION_CURRENT, m = 19_455))
+
+        assertEquals(
+            DecodedHeader.Invalid(
+                "the persisted KDF parameters are below the minimum: " +
+                    "m=19455 KiB, t=2, p=1 asks for less work than the floor allows; the store is refused",
+            ),
+            SecretEnvelope.decode(bytes),
+        )
+    }
+
+    @Test
+    fun `parameters one step above the admissible maximum are invalid`() {
+        val bytes = encoded(header(StoreCodec.VERSION_CURRENT, m = KdfParams.MAX_M + 1))
+
+        assertEquals(
+            DecodedHeader.Invalid(
+                "the persisted KDF parameters exceed the admissible maximum: " +
+                    "m=${KdfParams.MAX_M + 1} KiB, t=2, p=1 asks for more work than a header may demand; the store is refused",
+            ),
+            SecretEnvelope.decode(bytes),
+        )
+    }
 }

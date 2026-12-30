@@ -108,13 +108,7 @@ internal fun buildPipeline(
     val scope = PipelineScope(runtimeConfig)
     scope.bindInputs(inputs)
     scope.block()
-    return PipelineSpec(
-        stages = scope.buildStages(),
-        parameters = scope.buildParameters(),
-        environment = scope.buildEnvironment(),
-        post = scope.buildPost(),
-        form = scope.buildForm(),
-    )
+    return scope.assemble()
 }
 
 /**
@@ -431,12 +425,8 @@ class PipelineScope(
      * rule the READ inside a stage follows, so the two views cannot disagree
      * about which declaration wins.
      */
-    fun buildStages(): List<StageSpec> = stageBuilders.map { builder ->
-        val stage = builder.build()
-        stage.copy(
-            environment = DeclaredVariables.merged(pipelineEnvironment?.values, stage.environment),
-        )
-    }
+    fun buildStages(): List<StageSpec> =
+        PipelineAssembly.stages(stageBuilders, pipelineEnvironment)
 
     fun buildParameters(): List<dev.rubentxu.pipeline.v2.domain.ParameterSpec> =
         parameterSpecs.toList()
@@ -453,13 +443,7 @@ class PipelineScope(
      */
     internal fun buildForm(): dev.rubentxu.pipeline.v2.domain.FormDescriptor? {
         val scope = formScope ?: return null
-        val descriptor = scope.build()
-        FormRules.refusal(buildParameters(), descriptor)?.let { refusal ->
-            throw IllegalArgumentException(
-                "the form cannot be honoured (" + refusal.reason + "): " + refusal.detail,
-            )
-        }
-        return descriptor
+        return PipelineAssembly.validatedForm(buildParameters(), scope.build())
     }
 
     /**
@@ -477,6 +461,28 @@ class PipelineScope(
      * express, so the distinction is kept.
      */
     fun buildEnvironment(): Map<String, String>? = pipelineEnvironment?.values
+
+    /**
+     * The plan this scope collected, assembled by [PipelineAssembly].
+     *
+     * The facts are the ones the block wrote, read as they stand: the stage
+     * builders in written order, the parameters in declaration order, the
+     * variables and the `post` the pipeline declared, and the presentation it
+     * declared. What they become — the order of the stages, the variables each
+     * stage runs with, and whether the presentation can be honoured — is
+     * [PipelineAssembly]'s decision, so the plan a script receives is built in
+     * exactly one place.
+     *
+     * @throws IllegalArgumentException when the declared form cannot be honoured
+     */
+    internal fun assemble(): PipelineSpec =
+        PipelineAssembly.assemble(
+            stageBuilders = stageBuilders,
+            parameters = buildParameters(),
+            environment = pipelineEnvironment,
+            post = pipelinePost,
+            form = formScope?.build(),
+        )
 }
 
 /**

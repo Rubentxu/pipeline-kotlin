@@ -41,8 +41,10 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * ## What this does not freeze
  *
- * The words themselves, which each broker's own rows pin, and how long the join waits beyond
- * being bounded and short.
+ * The words themselves, which each broker's own rows pin, and the production length of the
+ * closing join, which stays the protective maximum per closing step: the rows about waiting
+ * drive the wait decision with a controlled wait instead of paying it, and one row keeps
+ * real threads under a short protective join.
  */
 @Timeout(value = 60, unit = TimeUnit.SECONDS)
 class RunBrokerContractTest {
@@ -222,6 +224,7 @@ class RunBrokerContractTest {
         val credentialBroker = credentialBroker(
             QueueTransportProvider(release = credentialRelease, entered = credentialEntered),
             transport = credentialTransport,
+            joinMillis = CONTROLLED_JOIN_MILLIS,
         ).start()
 
         val toolRelease = CountDownLatch(1)
@@ -230,6 +233,7 @@ class RunBrokerContractTest {
         val toolBroker = toolBroker(
             toolTransport,
             CountingToolPort(release = toolRelease, entered = toolEntered),
+            joinMillis = CONTROLLED_JOIN_MILLIS,
         ).start()
         try {
             val credentialConnection = ConnectionDouble(
@@ -252,12 +256,12 @@ class RunBrokerContractTest {
             val toolElapsed = (System.nanoTime() - toolStarted) / 1_000_000L
 
             assertTrue(
-                credentialElapsed in 1_500L..10_000L,
-                "the credential close waited out its join and no longer: ${credentialElapsed}ms",
+                credentialElapsed in 50L..10_000L,
+                "the credential close waited out its controlled join and no longer: ${credentialElapsed}ms",
             )
             assertTrue(
-                toolElapsed in 1_500L..10_000L,
-                "the tool close waited out its join and no longer: ${toolElapsed}ms",
+                toolElapsed in 50L..10_000L,
+                "the tool close waited out its controlled join and no longer: ${toolElapsed}ms",
             )
             assertEquals(
                 listOf(RunBrokerSkeleton.STEP_WORKERS), credentialThrown.failures.map { it.step },
@@ -288,6 +292,7 @@ class RunBrokerContractTest {
         val credentialBroker = credentialBroker(
             QueueTransportProvider(release = credentialRelease, entered = credentialEntered),
             transport = credentialTransport,
+            joinMillis = CONTROLLED_JOIN_MILLIS,
         ).start()
 
         val toolRelease = CountDownLatch(1)
@@ -296,6 +301,7 @@ class RunBrokerContractTest {
         val toolBroker = toolBroker(
             toolTransport,
             CountingToolPort(release = toolRelease, entered = toolEntered),
+            joinMillis = CONTROLLED_JOIN_MILLIS,
         ).start()
         try {
             credentialTransport.offer(
@@ -330,22 +336,46 @@ class RunBrokerContractTest {
         }
     }
 
+    @Test
+    fun `the closing wait decision tells a normal end, an expiry and an interruption apart without waiting`() {
+        assertEquals(BrokerJoinOutcome.Ended, brokerJoinOutcome { true }, "a step that ended is a normal end")
+        assertEquals(BrokerJoinOutcome.Expired, brokerJoinOutcome { false }, "a wait that ran out is an expiry")
+        val interruption = InterruptedException("held by the test")
+        assertEquals(
+            BrokerJoinOutcome.Interrupted(interruption),
+            brokerJoinOutcome { throw interruption },
+            "an interruption while waiting is its own outcome, carrying the interruption",
+        )
+        assertEquals(
+            2_000L,
+            RunBrokerSkeleton.JOIN_MILLIS,
+            "production keeps its protective maximum per closing step",
+        )
+    }
+
     private fun credentialBroker(
         provider: CredentialProvider,
         transport: ServiceTransport = QueueTransport(),
+        joinMillis: Long = RunBrokerSkeleton.JOIN_MILLIS,
     ): RunCredentialBroker = RunCredentialBroker(
         transport = transport,
         sessionToken = TOKEN,
         grants = setOf(CredentialGrant("deploy-key", BrokeredCredentialKind.STRING)),
         provider = provider,
         readDeadlineMillis = 1_000L,
+        joinMillis = joinMillis,
     )
 
-    private fun toolBroker(transport: ServiceTransport, port: ToolBrokerPort): RunToolBroker = RunToolBroker(
+    private fun toolBroker(
+        transport: ServiceTransport,
+        port: ToolBrokerPort,
+        joinMillis: Long = RunBrokerSkeleton.JOIN_MILLIS,
+    ): RunToolBroker = RunToolBroker(
         transport = transport,
         sessionToken = TOKEN,
         port = port,
         readDeadlineMillis = 1_000L,
+        joinMillis = joinMillis,
     )
 
     private fun releasedLatch(): CountDownLatch = CountDownLatch(1).apply { countDown() }
@@ -473,6 +503,9 @@ class RunBrokerContractTest {
     private companion object {
         private const val TOKEN: String = "dG9rZW4tZGUtcHJ1ZWJhLTAxMjM0NTY3ODlhYmNkZWY"
         private const val SECRET_WORD: String = "s3cr3t-in-message"
+
+        /** How long the rows about waiting let a closing step run before naming it still running. */
+        private const val CONTROLLED_JOIN_MILLIS: Long = 100L
 
         /** Waits for [latch] without hearing an interruption, as a held request does. */
         private fun awaitHeld(latch: CountDownLatch) {

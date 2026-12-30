@@ -7,6 +7,10 @@ import dev.rubentxu.pipeline.v2.service.CredentialProviderWire.putAnswer
 import dev.rubentxu.pipeline.v2.service.CredentialProviderWire.putClose
 import dev.rubentxu.pipeline.v2.service.CredentialProviderWire.putPoll
 import dev.rubentxu.pipeline.v2.service.CredentialProviderWire.putRegister
+import dev.rubentxu.pipeline.v2.service.ProviderSessionCodec.putAnswer as putProviderAnswer
+import dev.rubentxu.pipeline.v2.service.ProviderSessionCodec.putClose as putProviderClose
+import dev.rubentxu.pipeline.v2.service.ProviderSessionCodec.putPoll as putProviderPoll
+import dev.rubentxu.pipeline.v2.service.ProviderSessionCodec.putRegister as putProviderRegister
 import dev.rubentxu.pipeline.v2.service.ToolProviderWire.putAnswer as putToolAnswer
 import dev.rubentxu.pipeline.v2.service.ToolProviderWire.putClose as putToolClose
 import dev.rubentxu.pipeline.v2.service.ToolProviderWire.putPoll as putToolPoll
@@ -1985,7 +1989,11 @@ object ServiceCodec {
             }
             "input.answer" -> decodeAnswerInput(request, schema, credential)
             "describe.parameters" -> decodeDescribeParameters(request, schema, credential)
-            else -> ProviderWire.decode(op, request, schema, credential)
+            "run.configuration" -> {
+                val runId = request.runId() ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
+                ServiceDecoding.Decoded(ServiceRequest.RunConfigurationQuery(schema, runId), credential)
+            }
+            else -> ProviderSessionCodec.decode(op, request, schema, credential)
         }
     }
 
@@ -2134,16 +2142,9 @@ object ServiceCodec {
                     put("script", JsonPrimitive(request.script))
                 }
                 is ServiceRequest.ProviderRegister -> putProviderRegister(request)
-                is ServiceRequest.ProviderPoll -> {
-                    put("op", JsonPrimitive("config.provider.poll"))
-                    put("sessionId", JsonPrimitive(request.sessionId))
-                    put("waitMillis", JsonPrimitive(request.waitMillis))
-                }
+                is ServiceRequest.ProviderPoll -> putProviderPoll(request)
                 is ServiceRequest.ProviderAnswer -> putProviderAnswer(request)
-                is ServiceRequest.ProviderClose -> {
-                    put("op", JsonPrimitive("config.provider.close"))
-                    put("sessionId", JsonPrimitive(request.sessionId))
-                }
+                is ServiceRequest.ProviderClose -> putProviderClose(request)
                 is ServiceRequest.RunConfigurationQuery -> {
                     put("op", JsonPrimitive("run.configuration"))
                     put("runId", JsonPrimitive(request.runId))
@@ -2303,7 +2304,7 @@ private fun decodeStartRun(request: JsonObject, schema: String, credential: Stri
     val configurationProvider = if (providerElement == null) {
         null
     } else {
-        ProviderWire.reference(providerElement)
+        ProviderSessionCodec.reference(providerElement)
             ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
     }
     val credentialProvider = when (val named = CredentialProviderWire.startProvider(request)) {
@@ -2405,192 +2406,6 @@ private fun JsonObjectBuilder.putStartRun(request: ServiceRequest.StartRun) {
     }
     if (request.parameterContract.isNotEmpty()) {
         put("parameterContract", ServiceCodec.encodeParameterContract(request.parameterContract))
-    }
-}
-
-/** Writes the `config.provider.register` fields of [request] into this document. */
-private fun JsonObjectBuilder.putProviderRegister(request: ServiceRequest.ProviderRegister) {
-    put("op", JsonPrimitive("config.provider.register"))
-    put("provider", JsonPrimitive(request.provider))
-    put(
-        "keys",
-        JsonArray(
-            request.keys.map { key ->
-                buildJsonObject {
-                    put("name", JsonPrimitive(key.name))
-                    put("type", JsonPrimitive(key.type))
-                    put("sensitivity", JsonPrimitive(key.sensitivity))
-                }
-            },
-        ),
-    )
-}
-
-/** Writes the `config.provider.answer` fields of [request] into this document. */
-private fun JsonObjectBuilder.putProviderAnswer(request: ServiceRequest.ProviderAnswer) {
-    put("op", JsonPrimitive("config.provider.answer"))
-    put("sessionId", JsonPrimitive(request.sessionId))
-    put("requestId", JsonPrimitive(request.requestId))
-    put("revision", JsonPrimitive(request.revision))
-    put(
-        "values",
-        buildJsonObject {
-            request.values.forEach { (name, value) -> put(name, JsonPrimitive(value)) }
-        },
-    )
-}
-
-/**
- * The decoding of the operations of a provider session and of the question about the
- * configuration of a run.
- *
- * They are kept together because they share one rule: only the SHAPE of a line is decided here,
- * and what a legal name, type or label is belongs to the service.
- */
-private object ProviderWire {
-
-    /**
-     * Decodes the operations that belong to the controller-supplied
-     * configuration, or refuses [op] as unknown when it is none of them.
-     */
-    fun decode(
-        op: String,
-        request: JsonObject,
-        schema: String,
-        credential: String?,
-    ): ServiceDecoding = when (op) {
-        "config.provider.register" -> decodeProviderRegister(request, schema, credential)
-        "config.provider.poll" -> decodeProviderPoll(request, schema, credential)
-        "config.provider.answer" -> decodeProviderAnswer(request, schema, credential)
-        "config.provider.close" -> {
-            val sessionId = request.providerField("sessionId")
-            if (sessionId == null) {
-                ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
-            } else {
-                ServiceDecoding.Decoded(ServiceRequest.ProviderClose(schema, sessionId), credential)
-            }
-        }
-        "run.configuration" -> {
-            val runId = request.runId()
-            if (runId == null) {
-                ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
-            } else {
-                ServiceDecoding.Decoded(ServiceRequest.RunConfigurationQuery(schema, runId), credential)
-            }
-        }
-        else -> ToolProviderWire.decode(op, request, schema, credential)
-    }
-
-    /**
-     * The label [key] holds, or null when it holds none, is empty or is longer than the bound.
-     *
-     * Used for the names, the ids and the revision of the provider requests: they are keys of the
-     * registry and never paths, and what a legal one looks like is the service's decision.
-     */
-    private fun JsonObject.providerField(key: String): String? {
-        val value = text(key) ?: return null
-        if (value.isEmpty() || value.length > ServiceProtocol.MAX_PROVIDER_FIELD_LENGTH) return null
-        return value
-    }
-
-    /**
-     * The registration this line asks for.
-     *
-     * Only the SHAPE is decided here: a provider name, and an array of objects each one with a
-     * name, a type and a sensitivity read as texts. Whether the name is legal, whether the types
-     * are known and whether a key is labelled as a secret are rules, and the service refuses them
-     * by name.
-     */
-    private fun decodeProviderRegister(
-        request: JsonObject,
-        schema: String,
-        credential: String?,
-    ): ServiceDecoding {
-        val provider = request.providerField("provider")
-            ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
-        val entries = request["keys"] as? JsonArray
-            ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
-        val keys = mutableListOf<ServiceProviderKey>()
-        for (entry in entries) {
-            val declaration = entry as? JsonObject
-                ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
-            keys.add(
-                ServiceProviderKey(
-                    name = declaration.text("name")
-                        ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest),
-                    type = declaration.text("type")
-                        ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest),
-                    sensitivity = declaration.text("sensitivity")
-                        ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest),
-                ),
-            )
-        }
-        return ServiceDecoding.Decoded(ServiceRequest.ProviderRegister(schema, provider, keys), credential)
-    }
-
-    /**
-     * The poll this line asks for.
-     *
-     * The wait is a non-negative number of milliseconds no bigger than the protocol's bound; an
-     * absent wait is a poll that does not wait. The service caps it again with its own limit.
-     */
-    private fun decodeProviderPoll(request: JsonObject, schema: String, credential: String?): ServiceDecoding {
-        val sessionId = request.providerField("sessionId")
-            ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
-        val waitMillis = if (request["waitMillis"] == null) {
-            0L
-        } else {
-            (request["waitMillis"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
-                ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
-        }
-        if (waitMillis < 0L || waitMillis > ServiceProtocol.MAX_PROVIDER_POLL_WAIT_MILLIS) {
-            return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
-        }
-        return ServiceDecoding.Decoded(ServiceRequest.ProviderPoll(schema, sessionId, waitMillis), credential)
-    }
-
-    /**
-     * The answer this line carries.
-     *
-     * The values have the shape of the configuration's: an OBJECT whose entries are all PRIMITIVES,
-     * each read as its text. The type of each value is checked by the service against the type the
-     * provider declared.
-     */
-    private fun decodeProviderAnswer(request: JsonObject, schema: String, credential: String?): ServiceDecoding {
-        val sessionId = request.providerField("sessionId")
-            ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
-        val requestId = request.providerField("requestId")
-            ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
-        val revision = request.providerField("revision")
-            ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
-        val entries = request["values"] as? JsonObject
-            ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
-        val values = LinkedHashMap<String, String>()
-        for ((name, value) in entries) {
-            values[name] = (value as? JsonPrimitive)?.contentOrNull
-                ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
-        }
-        return ServiceDecoding.Decoded(
-            ServiceRequest.ProviderAnswer(schema, sessionId, requestId, revision, values),
-            credential,
-        )
-    }
-
-    /**
-     * The provider reference [element] carries, or null when it is not one.
-     *
-     * The shape is an object with the provider's name and an ARRAY of key names. The keys are read
-     * as texts; which names are legal and how many there may be are the service's decision.
-     */
-    fun reference(element: JsonElement): ServiceProviderReference? {
-        val entry = element as? JsonObject ?: return null
-        val provider = entry.providerField("provider") ?: return null
-        val names = entry["keys"] as? JsonArray ?: return null
-        val keys = mutableListOf<String>()
-        for (name in names) {
-            keys.add((name as? JsonPrimitive)?.contentOrNull ?: return null)
-        }
-        return ServiceProviderReference(provider, keys)
     }
 }
 

@@ -137,6 +137,28 @@ class ServiceConfigurationProviderProtocolTest {
     }
 
     @Test
+    fun `a poll without a session is refused with the same code as a poll that waits too long`() {
+        val withoutSession = ServiceCodec.decode(
+            """{"schema":"pipelinek.service/2","op":"config.provider.poll","waitMillis":10}""",
+        )
+        val excessiveWait = ServiceCodec.decode(
+            """{"schema":"pipelinek.service/2","op":"config.provider.poll",""" +
+                """"sessionId":"session-1","waitMillis":${ServiceProtocol.MAX_PROVIDER_POLL_WAIT_MILLIS + 1}}""",
+        )
+
+        assertEquals(
+            ServiceDecoding.Refused(ServiceRefusal.MalformedRequest),
+            withoutSession,
+            "a poll that names no session asks nobody, and is refused as malformed",
+        )
+        assertEquals(
+            withoutSession,
+            excessiveWait,
+            "an absent session and an excessive wait are the same refusal, so a caller does not guess which",
+        )
+    }
+
+    @Test
     fun `an answer decodes with the values it carries as text`() {
         val request = decoded(
             """{"schema":"pipelinek.service/2","op":"config.provider.answer","sessionId":"session-1",""" +

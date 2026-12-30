@@ -169,7 +169,7 @@ class BranchScope : StepEmitter<BranchScope> {
         val inner = BranchScope()
         inner.block()
         sequence.declare(
-            StepSpec.WithTools(requirements = requirements, steps = inner.capture()),
+            StepArguments.withTools(requirements = requirements, steps = inner.capture()),
         )
     }
 
@@ -195,7 +195,7 @@ class BranchScope : StepEmitter<BranchScope> {
         val inner = BranchScope()
         inner.block()
         sequence.declare(
-            StepSpec.WithEnvironment(reference = reference, steps = inner.capture()),
+            StepArguments.withEnvironment(reference = reference, steps = inner.capture()),
         )
     }
 }

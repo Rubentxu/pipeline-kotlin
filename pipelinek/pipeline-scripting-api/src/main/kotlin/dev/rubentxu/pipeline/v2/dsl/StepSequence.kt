@@ -105,7 +105,7 @@ internal class StepSequence {
      * @param body the steps the block governs
      */
     fun dir(path: String, body: List<StepSpec>) {
-        declared.add(StepSpec.Dir(path = path, steps = body))
+        declared.add(StepArguments.dir(path = path, steps = body))
     }
 
     /**

@@ -34,7 +34,7 @@ open class StageScopeTopSteps(
     )
 
     fun writeFile(file: String, text: String, encoding: String = "UTF-8") {
-        sequence.declare(StepSpec.WriteFile(file = file, text = text, encoding = encoding))
+        sequence.declare(StepArguments.writeFile(file = file, text = text, encoding = encoding))
     }
 
     /**
@@ -118,7 +118,7 @@ open class StageScopeTopSteps(
      * @param encoding the encoding the file is read with
      */
     fun readFile(file: String, encoding: String = "UTF-8") {
-        sequence.declare(StepSpec.ReadFile(file = file, encoding = encoding))
+        sequence.declare(StepArguments.readFile(file = file, encoding = encoding))
     }
 
     /**
@@ -134,7 +134,7 @@ open class StageScopeTopSteps(
      * @param file the file, relative to the workspace of the stage
      */
     fun fileExists(file: String) {
-        sequence.declare(StepSpec.FileExists(file = file))
+        sequence.declare(StepArguments.fileExists(file = file))
     }
 
     /**
@@ -172,7 +172,7 @@ open class StageScopeTopSteps(
             inner.inheritedEnvironment?.values.orEmpty() + declaredOverrides(overrides),
         )
         inner.block()
-        sequence.declare(StepSpec.WithEnv(overrides = overrides, steps = inner.steps()))
+        sequence.declare(StepArguments.withEnv(overrides = overrides, steps = inner.steps()))
     }
 
     fun withEnv(overrides: Array<String>, block: StepBodyScope.() -> Unit) {
@@ -209,7 +209,7 @@ open class StageScopeTopSteps(
     ) {
         val inner = blockScope("withTools")
         inner.block()
-        sequence.declare(StepSpec.WithTools(requirements = requirements, steps = inner.steps()))
+        sequence.declare(StepArguments.withTools(requirements = requirements, steps = inner.steps()))
     }
 
     fun withTools(
@@ -247,7 +247,7 @@ open class StageScopeTopSteps(
     ) {
         val inner = blockScope("withEnvironment")
         inner.block()
-        sequence.declare(StepSpec.WithEnvironment(reference = reference, steps = inner.steps()))
+        sequence.declare(StepArguments.withEnvironment(reference = reference, steps = inner.steps()))
     }
 
     /**
@@ -279,7 +279,7 @@ open class StageScopeTopSteps(
         name: String? = null,
     ) {
         sequence.declare(
-            StepSpec.ArchiveArtifacts(
+            StepArguments.archiveArtifacts(
                 artifacts = artifacts,
                 allowEmptyArchive = allowEmptyArchive,
                 excludes = excludes,

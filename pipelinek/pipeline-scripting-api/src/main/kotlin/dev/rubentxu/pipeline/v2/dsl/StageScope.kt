@@ -41,7 +41,7 @@ open class StageScope(
     }
 
     fun deleteDir(path: String = ".") {
-        sequence.declare(StepSpec.DeleteDir(path = path))
+        sequence.declare(StepArguments.deleteDir(path = path))
     }
 
     /**

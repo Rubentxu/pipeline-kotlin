@@ -19,7 +19,7 @@ internal object ScmStepBuilders {
 
     /** Declares the checkout of [scm] in [sequence]. */
     fun checkout(sequence: StepSequence, scm: Scm) {
-        sequence.declare(StepSpec.Checkout(scm))
+        sequence.declare(StepArguments.checkout(scm))
     }
 
     /**

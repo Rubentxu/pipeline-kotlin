@@ -397,9 +397,7 @@ sealed interface StepSpec : dev.rubentxu.pipeline.v2.domain.durable.StepSpec {
         val steps: List<StepSpec>,
     ) : StepSpec {
         init {
-            require(requirements.isNotEmpty()) {
-                "withTools declares at least one tool requirement"
-            }
+            StepArguments.requireToolRequirements(requirements)
         }
 
         override val name: String get() = "withTools"

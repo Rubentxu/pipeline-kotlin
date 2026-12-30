@@ -278,11 +278,12 @@ internal object StoreCodec {
     /**
      * The header the file carries.
      *
-     * The persisted KDF parameters are validated here, against the floor
-     * and against the admissible maximum, before the header is handed to
-     * anyone: a header that asks for less work than the floor allows, or
-     * for more work than a header may demand, is refused as tampered and
-     * never reaches a derivation.
+     * [SecretEnvelope] decodes the encoded bytes into the header or into
+     * the refusal, and this reader raises that refusal: the persisted KDF
+     * parameters are validated against the floor and against the admissible
+     * maximum before the header is handed to anyone, so a header that asks
+     * for less work than the floor allows, or for more work than a header
+     * may demand, is refused as tampered and never reaches a derivation.
      *
      * @param bytes the bytes of the store file
      * @return the header
@@ -290,42 +291,8 @@ internal object StoreCodec {
      *   version is one the store does not know, or the persisted KDF
      *   parameters are outside the admissible range
      */
-    fun readHeader(bytes: ByteArray): StoreHeader {
-        if (bytes.size < HEADER_SIZE) {
-            throw SecretStoreTamperException("Store file is shorter than its header")
-        }
-        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        val magic = ByteArray(4)
-        buf.get(magic)
-        if (!magic.contentEquals(MAGIC)) {
-            throw SecretStoreTamperException("Invalid store magic")
-        }
-        val version = buf.short
-        if (version != VERSION_LEGACY && version != VERSION_CURRENT) {
-            throw SecretStoreTamperException("Unsupported store version: $version")
-        }
-        val m = buf.int
-        val t = buf.int
-        val p = buf.int
-        val salt = ByteArray(SALT_SIZE)
-        buf.get(salt)
-        val wrappedDek = ByteArray(WRAPPED_DEK_SIZE)
-        buf.get(wrappedDek)
-        val persisted = KdfParams(m, t, p, salt)
-        if (persisted.isBelowCurrentFloor()) {
-            throw SecretStoreTamperException(
-                "the persisted KDF parameters are below the minimum: " +
-                    "m=$m KiB, t=$t, p=$p asks for less work than the floor allows; the store is refused",
-            )
-        }
-        if (persisted.isAboveAdmissibleMaximum()) {
-            throw SecretStoreTamperException(
-                "the persisted KDF parameters exceed the admissible maximum: " +
-                    "m=$m KiB, t=$t, p=$p asks for more work than a header may demand; the store is refused",
-            )
-        }
-        return StoreHeader(magic, version, m, t, p, salt, wrappedDek)
-    }
+    fun readHeader(bytes: ByteArray): StoreHeader =
+        SecretEnvelope.decode(bytes).headerOrRefuse()
 
     /**
      * Writes the header of the store file.

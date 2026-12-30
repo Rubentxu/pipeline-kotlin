@@ -46,7 +46,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * they are sealed — is the transition's ([StoreTransition]). It does NOT own
  * the format: which version the file is in, how an entry is framed, with what
  * AAD it is sealed and what its bytes mean once they are open are properties
- * of the VERSION, and [StoreCodec] is where the version lives.
+ * of the VERSION, and [StoreCodec] is where the version lives. How the
+ * encoded bytes become a header — or a refusal — is [SecretEnvelope]'s
+ * verdict, which this class only raises.
  * ## The session
  * A session of credentials has an end, and the end is visible.
  * - The store keeps NO decrypted key between operations. The key that opens
@@ -403,7 +405,7 @@ class LocalSecretStore(
 */
         fun readHeader(file: Path): StoreHeader {
             val bytes = Files.readAllBytes(file)
-            return StoreCodec.readHeader(bytes)
+            return SecretEnvelope.decode(bytes).headerOrRefuse()
         }
     }
 
@@ -964,7 +966,7 @@ class LocalSecretStore(
         }
 
     private fun readHeader(bytes: ByteArray): StoreHeader =
-        StoreCodec.readHeader(bytes)
+        SecretEnvelope.decode(bytes).headerOrRefuse()
 
 }
 /**

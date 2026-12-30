@@ -292,7 +292,7 @@ class ProducerOutputRedactionIntegrationTest {
                 deadlineMillis = CHILD_DEADLINE_MILLIS,
                 allowNetwork = false,
             ),
-            command = ServiceRunCommand(
+            command = ServiceCommand(
                 javaBinary = javaBinary(),
                 classpath = System.getProperty("java.class.path"),
                 mainClass = MAIN_CLASS,

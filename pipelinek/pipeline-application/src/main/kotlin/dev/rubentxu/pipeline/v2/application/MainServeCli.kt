@@ -807,7 +807,7 @@ private fun composeSupervisor(
             deadlineMillis = policy.deadlineMillis,
             allowNetwork = policy.allowNetwork,
         ),
-        command = ServiceRunCommand(
+        command = ServiceCommand(
             javaBinary = Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             classpath = System.getProperty("java.class.path"),
             mainClass = SERVICE_MAIN_CLASS,
@@ -815,7 +815,7 @@ private fun composeSupervisor(
             // the children map it and read the Kotlin compiler from it instead
             // of from the jar, which is worth more than a second before the
             // run starts.
-            sharedArchive = ServiceRunCommand.sharedArchiveOf(),
+            sharedArchive = ServiceCommand.sharedArchiveOf(),
         ),
         port = ProcessDurableTaskRuntime(supervisionRoot, clock),
         registry = policy.registry,

@@ -90,7 +90,7 @@ internal class ServiceStartPreparation(
     private val admission: ServiceStartAdmission,
     private val registry: ServiceStartRegistry,
     private val collaborators: ServiceCollaborators,
-    private val command: ServiceRunCommand,
+    private val command: ServiceCommand,
     private val runPolicy: ServiceRunPolicy,
     private val limits: ServiceStartLimits,
     private val supervisionRoot: Path,
@@ -455,21 +455,23 @@ internal class ServiceStartPreparation(
         // the archive only knows the compiler when something compiled with it.
         val training = trainingArchiveFor(supervisionId)
         val argv = command.argvFor(
-            prepared.paths.script,
-            prepared.paths.workspace,
-            prepared.correlationId,
-            runPolicy,
-            // The snapshot is written for EVERY run, and the child is given it
-            // only when it carries values: the argv of a plain run is the argv
-            // it always was.
-            snapshots.configuration.takeIf { !prepared.effective.configuration.isEmpty },
-            snapshots.parameters,
-            lease?.directory?.takeIf { lease.servesCredentials },
-            training,
-            prepared.paths.stashes,
-            lease?.directory?.takeIf { lease.servesTools },
-            // The configured catalogue crosses into the child absolute, so it means the same file there.
-            EnvironmentConfiguration.cataloguePath()?.toAbsolutePath(),
+            ServiceCommandInputs(
+                script = prepared.paths.script,
+                placement = Placement.of(prepared.paths.workspace),
+                correlationId = prepared.correlationId,
+                policy = runPolicy,
+                archiveRole = command.archiveRoleFor(training),
+                // The snapshot is written for EVERY run, and the child is given it
+                // only when it carries values: the argv of a plain run is the argv
+                // it always was.
+                runConfig = snapshots.configuration.takeIf { !prepared.effective.configuration.isEmpty },
+                runInputs = snapshots.parameters,
+                credentialBroker = lease?.directory?.takeIf { lease.servesCredentials },
+                stashImports = prepared.paths.stashes,
+                toolBroker = lease?.directory?.takeIf { lease.servesTools },
+                // The configured catalogue crosses into the child absolute, so it means the same file there.
+                environmentCatalogue = EnvironmentConfiguration.cataloguePath()?.toAbsolutePath(),
+            ),
         )
         val watcher = LaunchWatcher(supervisionDir.resolve(ServiceRunSupervisor.CHILD_LOG_NAME))
         val taskRequest = taskRequestOf(supervisionId, argv, prepared.paths.script)

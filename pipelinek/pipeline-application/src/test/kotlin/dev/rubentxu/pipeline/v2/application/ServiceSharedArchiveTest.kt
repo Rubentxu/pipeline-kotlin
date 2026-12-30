@@ -176,15 +176,15 @@ class ServiceSharedArchiveTest {
         val written = Files.writeString(root.resolve("written.jsa"), "archive")
 
         assertNull(
-            ServiceRunCommand.sharedArchiveOf(
-                mapOf(ServiceRunCommand.SHARED_ARCHIVE_ENV_VAR to empty.toString()),
+            ServiceCommand.sharedArchiveOf(
+                mapOf(ServiceCommand.SHARED_ARCHIVE_ENV_VAR to empty.toString()),
             ),
             "the launcher creates the file before the JVM fills it: an empty one is not an archive",
         )
         assertEquals(
             written.toAbsolutePath().toString(),
-            ServiceRunCommand.sharedArchiveOf(
-                mapOf(ServiceRunCommand.SHARED_ARCHIVE_ENV_VAR to written.toString()),
+            ServiceCommand.sharedArchiveOf(
+                mapOf(ServiceCommand.SHARED_ARCHIVE_ENV_VAR to written.toString()),
             ),
             "the archive the launcher published is the one the children map",
         )
@@ -244,7 +244,7 @@ class ServiceSharedArchiveTest {
                 deadlineMillis = 60_000L,
                 allowNetwork = false,
             ),
-            command = ServiceRunCommand(
+            command = ServiceCommand(
                 javaBinary = "/usr/bin/java",
                 classpath = "/tmp/classpath",
                 mainClass = "dev.rubentxu.pipeline.v2.application.MainKt",

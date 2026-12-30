@@ -294,7 +294,7 @@ class LeaseClosePropagationTest {
         return ServiceStartPreparation(
             admission = ServiceStartAdmission(null, null), registry = registry,
             collaborators = ServiceCollaborators(),
-            command = ServiceRunCommand("/usr/bin/java", "/tmp/classpath", "MainKt"),
+            command = ServiceCommand("/usr/bin/java", "/tmp/classpath", "MainKt"),
             runPolicy = ServiceRunPolicy("/tmp/store.db", "/tmp/control", 60_000L, false),
             limits = ServiceStartLimits(), supervisionRoot = root,
             trainingArchiveFor = { null },

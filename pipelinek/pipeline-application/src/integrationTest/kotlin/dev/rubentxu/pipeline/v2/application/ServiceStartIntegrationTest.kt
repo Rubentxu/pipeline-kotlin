@@ -266,7 +266,7 @@ class ServiceStartIntegrationTest {
                 deadlineMillis = 240_000L,
                 allowNetwork = false,
             ),
-            command = ServiceRunCommand(
+            command = ServiceCommand(
                 javaBinary = Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 classpath = System.getProperty("java.class.path"),
                 mainClass = "dev.rubentxu.pipeline.v2.application.MainKt",

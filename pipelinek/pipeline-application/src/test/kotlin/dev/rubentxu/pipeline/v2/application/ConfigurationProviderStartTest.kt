@@ -752,7 +752,7 @@ class ConfigurationProviderStartTest {
                 deadlineMillis = 60_000L,
                 allowNetwork = false,
             ),
-            command = ServiceRunCommand(
+            command = ServiceCommand(
                 javaBinary = "/usr/bin/java",
                 classpath = "/tmp/classpath",
                 mainClass = "dev.rubentxu.pipeline.v2.application.MainKt",

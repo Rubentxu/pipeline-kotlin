@@ -232,7 +232,7 @@ class SupervisedRunFailureIntegrationTest {
                 deadlineMillis = RUN_BUDGET_MILLIS,
                 allowNetwork = false,
             ),
-            command = ServiceRunCommand(
+            command = ServiceCommand(
                 javaBinary = Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 classpath = System.getProperty("java.class.path"),
                 mainClass = "dev.rubentxu.pipeline.v2.application.MainKt",

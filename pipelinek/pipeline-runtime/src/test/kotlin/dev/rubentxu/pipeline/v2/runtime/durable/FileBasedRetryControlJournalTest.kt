@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 
 /**
  * The per-attempt fingerprint is the contract an attempt ran under.
@@ -361,6 +362,48 @@ class FileBasedRetryControlJournalTest {
         assertEquals(OperationStatus.RUNNING, state(journal).controlRows.single().status)
     }
 
+
+    @Test
+    fun repeatedBeginWithSameStatusDoesNotRewriteTheFile() {
+        val journal = journal()
+        journal.beginAttempt(OP, 1, fpA, OperationStatus.RUNNING)
+        journal.beginAttempt(OP, 2, fpA, OperationStatus.RUNNING)
+        val file = controlFile()
+        val sentinel = FileTime.fromMillis(1_000_000L)
+        Files.setLastModifiedTime(file, sentinel)
+        val before = Files.readString(file)
+
+        journal.beginAttempt(OP, 1, fpA, OperationStatus.RUNNING)
+
+        assertEquals(sentinel, Files.getLastModifiedTime(file))
+        assertEquals(before, Files.readString(file))
+        assertEquals(listOf(1, 2), state(journal).controlRows.map { it.attempt })
+    }
+
+    @Test
+    fun reBeginWithNewStatusAppendsTheRowAtTheEnd() {
+        val journal = journal()
+        journal.beginAttempt(OP, 1, fpA, OperationStatus.RUNNING)
+        journal.beginAttempt(OP, 2, fpA, OperationStatus.RUNNING)
+        journal.beginAttempt(OP, 3, fpA, OperationStatus.RUNNING)
+
+        journal.beginAttempt(OP, 1, fpA, OperationStatus.FAILED)
+
+        val text = Files.readString(controlFile())
+        val failedAt = text.indexOf("\"attempt\":1")
+        val secondAt = text.indexOf("\"attempt\":2")
+        val thirdAt = text.indexOf("\"attempt\":3")
+        assertTrue(
+            secondAt >= 0 && thirdAt > secondAt && failedAt > thirdAt,
+            "replaced row must move to the end: $text",
+        )
+        val read = state(journal).controlRows
+        assertEquals(listOf(1, 2, 3), read.map { it.attempt })
+        assertEquals(
+            listOf(OperationStatus.FAILED, OperationStatus.RUNNING, OperationStatus.RUNNING),
+            read.map { it.status },
+        )
+    }
 
     private companion object {
         const val OP = "op-1"

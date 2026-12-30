@@ -354,9 +354,10 @@ class FileBasedRetryControlJournal(
         }
     }
 
-    /** Replace-then-add helper: replaces an existing attempt OR appends a new one. */
+    /** Append helper: the caller already removed the new attempt's row, so
+     * this appends at the end, keeping the surviving rows in order. */
     private fun List<PersistedAttempt>.plusOne(new: PersistedAttempt): List<PersistedAttempt> =
-        filter { it.attempt != new.attempt } + new
+        this + new
 
     private companion object {
         private const val SCHEMA_VERSION = 1

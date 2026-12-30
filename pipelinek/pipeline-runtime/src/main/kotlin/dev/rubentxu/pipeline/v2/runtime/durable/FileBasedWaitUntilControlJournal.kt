@@ -291,8 +291,10 @@ class FileBasedWaitUntilControlJournal(
         }
     }
 
+    /** Append helper: the caller already removed the new attempt's row, so
+     * this appends at the end, keeping the surviving rows in order. */
     private fun List<PersistedWaitUntilAttempt>.plusOne(new: PersistedWaitUntilAttempt): List<PersistedWaitUntilAttempt> =
-        filter { it.attempt != new.attempt } + new
+        this + new
 
     private companion object {
         private val JSON = Json {

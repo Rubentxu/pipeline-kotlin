@@ -3,6 +3,7 @@ package dev.rubentxu.pipeline.v2.service
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
+import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
@@ -45,8 +46,9 @@ class ServiceExchangeTest {
 
         val answer = exchange(channel).ask(ServiceRequest.Version(ServiceProtocol.SCHEMA))
 
-        val answered = assertInstanceOf(ServiceAnswer.Answered::class.java, answer)
-        assertEquals("1.2.3", answered.value["productVersion"].toString().trim('"'))
+        val answered =
+            assertInstanceOf(ServiceAnswer.Answered::class.java, answer) as ServiceAnswer.Answered<JsonObject>
+        assertEquals("1.2.3", answered.value.text("productVersion"))
         assertEquals(
             """{"schema":"pipelinek.service/2","auth":"token-1","op":"version"}""",
             channel.written.single(),

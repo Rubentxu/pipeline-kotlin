@@ -285,16 +285,10 @@ class SegmentOutputStore(
         if (authority.requiresReconciliationForReads) {
             return OutputReadResult.Refused(OutputRefusal.RecoveryNotCompleted)
         }
-        if (maxBytes <= 0) {
-            return OutputReadResult.Refused(
-                OutputRefusal.InvalidRange(cursor.committedOffset, cursor.committedOffset),
-            )
-        }
-        // A cursor names its own stream. Addressing a read to a different one is refused rather
-        // than clamped: clamping would hand back the *other* stream's bytes at the same offset,
-        // which is a silent wrong answer rather than an error.
-        if (cursor.stream != stream) {
-            return OutputReadResult.Refused(OutputRefusal.ForeignStream(expected = stream, actual = cursor.stream))
+        // The request's own shape is translated at the edge by OutputRange; what stays here is
+        // absence, ownership and the lock that pins the segment set while the window is served.
+        OutputRange.cursorRequestRefusal(stream, cursor, maxBytes)?.let {
+            return OutputReadResult.Refused(it)
         }
         val layout = layout(stream)
         if (!Files.isDirectory(layout.streamDir)) {
@@ -302,13 +296,11 @@ class SegmentOutputStore(
         }
         ownership.foreignRefusal(layout, stream)?.let { return OutputReadResult.Refused(it) }
         return withStreamLock(stream) {
-            val extent = committedLocked(layout)
-            if (cursor.committedOffset > extent) {
-                return@withStreamLock OutputReadResult.Refused(
-                    OutputRefusal.OffsetBeyondCommitted(cursor.committedOffset, extent),
-                )
+            val extent = extentLocked(layout)
+            when (val resolution = OutputRange.resolveCursor(cursor, maxBytes, extent)) {
+                is RangeResolution.Refused -> OutputReadResult.Refused(resolution.reason)
+                is RangeResolution.Window -> OutputRange.serve(stream, layout, resolution.window, extent)
             }
-            readRangeLocked(layout, stream, cursor.committedOffset, minOf(cursor.committedOffset + maxBytes, extent))
         }
     }
 
@@ -321,17 +313,15 @@ class SegmentOutputStore(
             return OutputReadResult.Refused(OutputRefusal.UnknownStream(stream))
         }
         ownership.foreignRefusal(layout, stream)?.let { return OutputReadResult.Refused(it) }
-        if (from < 0 || to <= from) {
-            return OutputReadResult.Refused(OutputRefusal.InvalidRange(from, to))
+        OutputRange.explicitRequestRefusal(from, to)?.let {
+            return OutputReadResult.Refused(it)
         }
         return withStreamLock(stream) {
-            val extent = committedLocked(layout)
-            if (to > extent) {
-                return@withStreamLock OutputReadResult.Refused(
-                    OutputRefusal.OffsetBeyondCommitted(to, extent),
-                )
+            val extent = extentLocked(layout)
+            when (val resolution = OutputRange.resolveExplicit(from, to, extent)) {
+                is RangeResolution.Refused -> OutputReadResult.Refused(resolution.reason)
+                is RangeResolution.Window -> OutputRange.serve(stream, layout, resolution.window, extent)
             }
-            readRangeLocked(layout, stream, from, to)
         }
     }
 
@@ -339,7 +329,7 @@ class SegmentOutputStore(
      * Single-pass digest read. Same refusal shape as [readRange];
      * the default `OutputReadPort.readRangeDigested` does the same in two
      * passes (one for the page, one for the hash). The override collapses
-     * both into one I/O round via [SegmentReader.readRangeDigested].
+     * both into one I/O round via [OutputRange.serveDigested].
 */
     override fun readRangeDigested(
         stream: OutputStreamId,
@@ -354,17 +344,16 @@ class SegmentOutputStore(
             return OutputReadDigestedResult.Refused(OutputRefusal.UnknownStream(stream))
         }
         ownership.foreignRefusal(layout, stream)?.let { return OutputReadDigestedResult.Refused(it) }
-        if (from < 0 || to <= from) {
-            return OutputReadDigestedResult.Refused(OutputRefusal.InvalidRange(from, to))
+        OutputRange.explicitRequestRefusal(from, to)?.let {
+            return OutputReadDigestedResult.Refused(it)
         }
         return withStreamLockDigested(stream) {
-            val extent = committedLocked(layout)
-            if (to > extent) {
-                return@withStreamLockDigested OutputReadDigestedResult.Refused(
-                    OutputRefusal.OffsetBeyondCommitted(to, extent),
-                )
+            val extent = extentLocked(layout)
+            when (val resolution = OutputRange.resolveExplicit(from, to, extent)) {
+                is RangeResolution.Refused -> OutputReadDigestedResult.Refused(resolution.reason)
+                is RangeResolution.Window ->
+                    OutputRange.serveDigested(stream, layout, resolution.window, extent)
             }
-            readRangeDigestedLocked(layout, stream, from, to)
         }
     }
 
@@ -646,44 +635,13 @@ class SegmentOutputStore(
     private fun currentBaseLocked(layout: StreamLayout): Long = recovery.currentBase(layout)
 
     /**
-     * Serves `[from, to)` out of the merged segment set.
-     * The committed extent and the current base are read **here**, by the owner, and passed down. The
-     * reader must never form a second opinion about how far a stream is committed, so it is given the
-     * number rather than left to re-read it.
+     * The extent snapshot a read under the stream lock is resolved and served against.
+     * Both numbers are read **here**, by the owner, and passed down to [OutputRange]: the
+     * reader must never form a second opinion about how far a stream is committed, so it is
+     * given the numbers rather than left to re-read them.
 */
-    private fun readRangeLocked(
-        layout: StreamLayout,
-        stream: OutputStreamId,
-        from: Long,
-        to: Long,
-    ): OutputReadResult = SegmentReader.readRange(
-        stream = stream,
-        sealedDir = layout.sealedDir,
-        segmentFile = layout.segmentFile,
-        committedEnd = committedLocked(layout),
-        currentBase = currentBaseLocked(layout),
-        from = from,
-        to = to,
-    )
-
-    /**
-     * Single-pass digested read; same calling convention as
-     * [readRangeLocked] but returns the page + SHA-256 in one I/O round.
-*/
-    private fun readRangeDigestedLocked(
-        layout: StreamLayout,
-        stream: OutputStreamId,
-        from: Long,
-        to: Long,
-    ): OutputReadDigestedResult = SegmentReader.readRangeDigested(
-        stream = stream,
-        sealedDir = layout.sealedDir,
-        segmentFile = layout.segmentFile,
-        committedEnd = committedLocked(layout),
-        currentBase = currentBaseLocked(layout),
-        from = from,
-        to = to,
-    )
+    private fun extentLocked(layout: StreamLayout): RangeExtent =
+        RangeExtent(committedEnd = committedLocked(layout), currentBase = currentBaseLocked(layout))
 
     /**
      * Runs [block] holding this stream's ownership, or answers `false` when a live writer holds it.

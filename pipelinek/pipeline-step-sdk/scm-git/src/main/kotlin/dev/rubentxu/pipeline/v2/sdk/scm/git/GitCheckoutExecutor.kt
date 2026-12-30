@@ -143,6 +143,29 @@ open class GitCheckoutExecutor(
     internal var monotonicNanos: () -> Long = System::nanoTime
 
     /**
+     * The probe that reads the facts a checkout is decided with: the
+     * worktree that is already there and the origin the run declared.
+     *
+     * An internal seam and not a constructor parameter, for the same reason
+     * as [monotonicNanos]: the public shape of this executor does not
+     * change, and a test inside this module can hand in a probe whose
+     * remote port answers with the failure it wants to observe. The
+     * default wiring lends the probe this executor's own process: the poll
+     * that runs `git ls-remote` with the credentials this checkout applied,
+     * and [runGit], which keeps the guard, the durable runtime and the
+     * transcript where they already were. The probe owns what the answers
+     * mean; this executor keeps owning the process that produces them.
+     */
+    internal var gitProbe: GitProbe = GitProbe(
+        remoteHead = GitRemoteHeadPort { selection ->
+            poll.execute(selection, credentialsApplier, transcript)
+        },
+        command = GitCommandPort { args, env ->
+            runGit(args, env, GIT_TIMEOUT_SECONDS * 1000)
+        },
+    )
+
+    /**
      * The runtime used to execute git subcommands. Lazily built per instance
      * (avoids forcing callers/tests to wire it; deterministic default root).
 */
@@ -373,23 +396,68 @@ open class GitCheckoutExecutor(
     ): Result<GitCheckoutResult> {
         val selection = GitRemoteSelection(spec.url, spec.branch)
 
-        // THE PROBE, and only when the run asked for it.
-        val probed = probeRemote(req, spec, selection, previousRemoteSha)
-        val remoteSha = probed.getOrElse { return Result.failure(it) }
+        // THE PROBE: the facts the decision is taken with, read by the probe
+        // — the remote when the run asked for it, the tree that is already
+        // there. What the probe read is published here, next to the effects
+        // that belong to this executor: a remote that did not answer ends
+        // the checkout with its failure, before any decision, and a remote
+        // head that moved since the last checkout is announced.
+        val probed = gitProbe.probe(
+            workspace = workspace,
+            gitDir = gitDir,
+            env = env,
+            pollRequested = spec.poll,
+            selection = selection,
+        )
+        val remoteSha = when (val remote = probed.remote) {
+            GitRemoteFact.NotConsulted -> null
+            is GitRemoteFact.Declared -> {
+                if (previousRemoteSha != null && previousRemoteSha != remote.sha) {
+                    emitEvent(req, GitPollChanged(
+                        eventId = newEventId(),
+                        runId = req.runId,
+                        sequence = 0L,
+                        occurredAt = Instant.now(clock),
+                        url = spec.url,
+                        branch = spec.branch,
+                        previousSha = previousRemoteSha,
+                        newSha = remote.sha
+                    ))
+                }
+                remote.sha
+            }
+            is GitRemoteFact.Failed -> {
+                // The remote was asked and did not answer with a commit. The
+                // checkout says so and stops: a checkout that carried on
+                // would publish a state it never established, and a failure
+                // like this one is not a branch that does not exist.
+                val reason = remote.error.message
+                    ?: "git ls-remote did not answer the question it was asked"
+                emitEvent(req, GitCheckoutFailed(
+                    eventId = newEventId(),
+                    runId = req.runId,
+                    sequence = 0L,
+                    occurredAt = Instant.now(clock),
+                    url = spec.url,
+                    branch = spec.branch,
+                    reason = scrubReason(reason.take(256)),
+                    exitCode = 128
+                ))
+                return Result.failure(remote.error)
+            }
+        }
 
-        // Two facts about the tree that is already there: the commit it holds, and
-        // the state of its tracked content. The decision needs both: a tree that
-        // holds the declared commit is left alone, and a tree that carries work
-        // this run did not make is NOT moved.
-        val treeExists = Files.exists(gitDir)
-        val currentSha = if (treeExists) revParse(workspace, "HEAD", env) else null
-        val localState = if (treeExists) readLocalState(workspace, env) else GitLocalState.CLEAN
+        // The commit the tree that is already there holds. The decision
+        // needs it next to the state the probe read: a tree that holds the
+        // declared commit is left alone, and a tree that carries work this
+        // run did not make is NOT moved.
+        val currentSha = if (probed.treeExists) revParse(workspace, "HEAD", env) else null
 
         val decision = GitCheckoutDecision.decide(
-            treeExists = treeExists,
+            treeExists = probed.treeExists,
             headSha = currentSha,
             declaredSha = remoteSha,
-            localState = localState,
+            localState = probed.localState,
         )
         return actOnDecision(req, spec, workspace, currentSha, startedNanos, env, decision)
     }
@@ -702,97 +770,6 @@ open class GitCheckoutExecutor(
         return completeCheckout(
             req, spec, sha, GitCheckoutOutcome.CLONED, GitLocalState.CLEAN, startedNanos,
         )
-    }
-
-    /**
-     * The state of the tracked content of the tree the checkout found.
-     *
-     * The tree is asked, and the answer is a fact the decision needs: a tree that
-     * carries changes this run did not make is not moved. A status the checkout
-     * could NOT read is [GitLocalState.UNKNOWN] and not a clean tree: the checkout
-     * does not read an unreadable tree as a clean one, and a tree it could not
-     * inspect is not moved either.
-     */
-    private fun readLocalState(workspace: Path, env: Map<String, String>): GitLocalState {
-        return try {
-            val args = GitLocalState.statusArgv(workspace)
-            val captured = runGit(args, env, GIT_TIMEOUT_SECONDS * 1000)
-            if (!captured.succeeded) {
-                GitLocalState.UNKNOWN
-            } else {
-                GitLocalState.stateOf(captured.stdout)
-            }
-        } catch (refused: GitTranscriptRefused) {
-            // A refusal is not "the tree is clean": the run lost the record of what
-            // git printed, and a clean tree here would be a fact nobody established.
-            // The refusal travels instead.
-            throw refused
-        } catch (e: Exception) {
-            GitLocalState.UNKNOWN
-        }
-    }
-
-    /**
-     * The commit the remote declares for the declared branch, or null when the
-     * run said not to ask.
-     *
-     * **Why the flag is read HERE.** `poll=false` means "do not ask the remote
-     * what the head of the declared branch is". The flag travelled from the step
-     * input all the way here and was never read: the checkout probed the remote
-     * anyway, and published the remote's answer as if it were the state of the
-     * checkout. It is read before any process is spawned, so a checkout that was
-     * told not to ask does not ask.
-     *
-     * A NULL here means "the remote was not consulted", and it is a different
-     * fact from "the remote was consulted and declared nothing": the first is a
-     * checkout that honoured the flag, the second is a checkout that failed.
-     * The two never share a value.
-     */
-    private fun probeRemote(
-        req: GitCheckoutRequest,
-        spec: dev.rubentxu.pipeline.v2.domain.scm.GitScm,
-        selection: GitRemoteSelection,
-        previousRemoteSha: String?,
-    ): Result<String?> {
-        if (!spec.poll) {
-            return Result.success(null)
-        }
-        val probe = poll.execute(selection, credentialsApplier, transcript)
-        val remoteSha = probe.getOrNull()
-        if (remoteSha == null) {
-            // The remote did not answer with a commit. The checkout says so and
-            // stops: a checkout that carried on would publish a state it never
-            // established.
-            val error = probe.exceptionOrNull()
-                ?: IllegalStateException("git ls-remote did not answer the question it was asked")
-            val reason = error.message ?: "git ls-remote did not answer the question it was asked"
-            emitEvent(req, GitCheckoutFailed(
-                eventId = newEventId(),
-                runId = req.runId,
-                sequence = 0L,
-                occurredAt = Instant.now(clock),
-                url = spec.url,
-                branch = spec.branch,
-                reason = scrubReason(reason.take(256)),
-                exitCode = 128
-            ))
-            return Result.failure(error)
-        }
-
-        // Check for poll changed
-        if (previousRemoteSha != null && previousRemoteSha != remoteSha) {
-            emitEvent(req, GitPollChanged(
-                eventId = newEventId(),
-                runId = req.runId,
-                sequence = 0L,
-                occurredAt = Instant.now(clock),
-                url = spec.url,
-                branch = spec.branch,
-                previousSha = previousRemoteSha,
-                newSha = remoteSha
-            ))
-        }
-        return Result.success(remoteSha)
     }
 
     /**

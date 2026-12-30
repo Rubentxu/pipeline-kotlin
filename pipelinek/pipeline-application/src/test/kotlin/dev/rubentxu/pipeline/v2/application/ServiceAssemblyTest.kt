@@ -33,8 +33,8 @@ import org.junit.jupiter.api.io.TempDir
  *
  * The cheapest instrument that can fail is the assembly itself over a
  * temporary directory: the real store and the real supervisor port are
- * composed for the happy row, and the error row points the control root
- * at a regular file, which no durable opening can use as a directory.
+ * composed for the happy row, and the error row hands the assembly a
+ * store already given back, so the durable opening fails at composition.
  */
 class ServiceAssemblyTest {
 
@@ -86,14 +86,15 @@ class ServiceAssemblyTest {
 
     @Test
     fun `a port the assembly cannot open is a refusal value and not an exception`(@TempDir root: Path) {
-        // The control root is a regular file: no opening below it can use
-        // it as the directory the durable material lives in.
-        val controlAsFile = Files.writeString(root.resolve("control"), "not a directory")
+        // The store arrives already given back: its connections are closed,
+        // so the durable opening the assembly composes over it fails.
+        val control = Files.createDirectories(root.resolve("control"))
         val store = SqliteEventStore(root.resolve("events.db").toString())
+        store.close()
         val supervisor = ServiceAssembly.supervisor(
             policy = policy(root),
             dbAbsolute = root.resolve("events.db"),
-            controlAbsolute = controlAsFile,
+            controlAbsolute = control,
             supervisionRoot = root.resolve("supervisions"),
             clock = SystemClock(),
             collaborators = ServiceCollaborators(),
@@ -103,7 +104,7 @@ class ServiceAssemblyTest {
                 ServiceComposition.Refused::class.java,
                 ServiceAssembly.service(
                     store = store,
-                    substrate = substrate(root, controlAsFile),
+                    substrate = substrate(root, control),
                     clock = SystemClock(),
                     supervisor = supervisor,
                     cancellations = null,
@@ -114,7 +115,6 @@ class ServiceAssemblyTest {
             assertTrue(refused.detail.isNotBlank(), "the refusal says what could not be composed")
         } finally {
             supervisor.close()
-            store.close()
         }
     }
 

@@ -1,6 +1,6 @@
 package dev.rubentxu.pipeline.v2.service
 
-import dev.rubentxu.pipeline.v2.domain.ParameterSpec
+import dev.rubentxu.pipeline.v2.service.ContractFields.putStartField
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -61,7 +61,7 @@ internal object StartRequestReader {
             ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
         val parameters = request.parameters()
             ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
-        val parameterContract = request.parameterContract()
+        val parameterContract = ContractFields.decodeStartField(request)
             ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
         val providerElement = request["configurationProvider"]
         val configurationProvider = if (providerElement == null) {
@@ -167,9 +167,7 @@ internal object StartRequestReader {
         if (request.sensitiveParameters.isNotEmpty()) {
             put("sensitiveParameters", JsonArray(request.sensitiveParameters.map { JsonPrimitive(it) }))
         }
-        if (request.parameterContract.isNotEmpty()) {
-            put("parameterContract", ServiceCodec.encodeParameterContract(request.parameterContract))
-        }
+        putStartField(request.parameterContract)
     }
 
     /**
@@ -241,29 +239,6 @@ internal object StartRequestReader {
                 name
             }
         }
-    }
-
-    /**
-     * The declaration this line carries, or null when it carries a shape the protocol does not
-     * admit.
-     *
-     * ## What the shape is
-     *
-     * An ARRAY of objects, each one a parameter: a name, a type, an optional default, an optional
-     * set of choices, and the obligation and description this build adds. The reading is the
-     * ADAPTER [ParameterContractCodec.decodeParameterContract] documents: the first version of the wire is
-     * read as the declaration it names, and a field the shape does not name is a shape the
-     * protocol does not admit.
-     *
-     * ## What is NOT decided here
-     *
-     * Whether the declaration is one the product can check a value against. That is a RULE, and
-     * the rules are the service's decision: it refuses them by name — `parameters-refused` —
-     * and not here.
-     */
-    private fun JsonObject.parameterContract(): List<ParameterSpec>? {
-        val element = this["parameterContract"] ?: return emptyList()
-        return ParameterContractCodec.decodeParameterContract(element)
     }
 
     /**

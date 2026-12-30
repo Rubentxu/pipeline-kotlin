@@ -2000,13 +2000,13 @@ object ServiceCodec {
      * The shape [contract] travels as: an ARRAY of objects, one per parameter, in the order the
      * contract declares them.
      *
-     * The shape, its adapter for the first version of the wire and the digest of the
-     * declaration live in [ParameterContractCodec], because they are one topic: how a
-     * declaration travels. This object owns the shape of the LINE, and the declaration is what
-     * the line carries.
+     * The declaration as a field of a line — its key, its absence and its writing — lives in
+     * [ContractFields], and the shape of one declaration with its adapter for the first
+     * version of the wire lives in [ParameterContractCodec]. This object owns the shape of
+     * the LINE, and the declaration is what the line carries.
      */
     fun encodeParameterContract(contract: List<ParameterSpec>): JsonArray =
-        ParameterContractCodec.encode(contract)
+        ContractFields.encode(contract)
 
     /**
      * The identity of [contract]: the SHA-256, in lowercase hexadecimal, of its declaration in
@@ -2014,10 +2014,10 @@ object ServiceCodec {
      *
      * The text that is hashed, its injectivity and the compatibility of the digest with the
      * first version of the wire are documented where the encoding lives:
-     * `ParameterContractCodec.digest`.
+     * `ParameterContractCodec.digest`, reached through [ContractFields].
      */
     fun parameterContractDigest(contract: List<ParameterSpec>): String =
-        ParameterContractCodec.digest(contract)
+        ContractFields.digest(contract)
 
     /**
      * The line a record travels as.

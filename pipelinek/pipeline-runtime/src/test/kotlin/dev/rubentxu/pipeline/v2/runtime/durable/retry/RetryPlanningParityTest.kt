@@ -1,14 +1,20 @@
 package dev.rubentxu.pipeline.v2.runtime.durable.retry
 
+import dev.rubentxu.pipeline.v2.runtime.durable.ChildRowReader
 import dev.rubentxu.pipeline.v2.runtime.durable.FileBasedRetryControlJournal
 import dev.rubentxu.pipeline.v2.runtime.durable.InMemoryRetryControlJournal
 import dev.rubentxu.pipeline.v2.runtime.durable.RetryControlJournal
+import dev.rubentxu.pipeline.v2.runtime.durable.RetryControlJournalDivergenceException
+import dev.rubentxu.pipeline.v2.domain.BlockSegment
 import dev.rubentxu.pipeline.v2.domain.durable.Fingerprint
 import dev.rubentxu.pipeline.v2.domain.durable.OperationStatus
+import dev.rubentxu.pipeline.v2.domain.durable.RetryChildRowSnapshot
 import dev.rubentxu.pipeline.v2.domain.durable.RetryControlIdentity
 import dev.rubentxu.pipeline.v2.domain.durable.RetryReconciliationDecision
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
@@ -80,6 +86,59 @@ class RetryPlanningParityTest {
                 driver(journal, maxAttempts = 1).plan(),
             )
         }
+    }
+
+    @Test
+    fun childProvenSuccessResumesIdenticallyByMemoryAndFile() {
+        val child = RetryChildRowSnapshot(
+            attempt = 1,
+            childIndex = 0,
+            status = OperationStatus.SUCCEEDED,
+            fingerprint = fpA,
+        )
+        val reader = object : ChildRowReader {
+            override fun childrenForControlOpId(
+                controlOpId: String,
+                runId: String,
+                stageIndex: Int,
+                stepIndex: Int,
+                parentBodyPath: List<BlockSegment>,
+                maxAttempts: Int,
+            ): List<RetryChildRowSnapshot> = listOf(child)
+        }
+        val withChildren = listOf(
+            InMemoryRetryControlJournal(reader),
+            FileBasedRetryControlJournal(dir, reader),
+        )
+        for (journal in withChildren) {
+            journal.beginAttempt(OP, 1, fpA, OperationStatus.RUNNING)
+
+            assertEquals(
+                RetryReconciliationDecision.CloseSuccessFromChild(1),
+                driver(journal).plan(),
+            )
+        }
+    }
+
+    @Test
+    fun divergentFingerprintIsRejectedIdenticallyByMemoryAndFile() {
+        val decisions = mutableListOf<RetryReconciliationDecision>()
+        for (journal in journals()) {
+            journal.beginAttempt(OP, 1, fpA, OperationStatus.RUNNING)
+
+            decisions += driver(journal, fingerprint = fpB).plan()
+            assertThrows(RetryControlJournalDivergenceException::class.java) {
+                journal.beginAttempt(OP, 2, fpB, OperationStatus.RUNNING)
+            }
+            assertThrows(RetryControlJournalDivergenceException::class.java) {
+                journal.updateStatus(OP, 1, OperationStatus.SUCCEEDED, fpB)
+            }
+            val rows = state(journal).controlRows
+            assertEquals(listOf(OperationStatus.RUNNING), rows.map { it.status })
+            assertEquals(listOf(fpA), rows.map { it.fingerprint })
+        }
+        assertEquals(decisions[0], decisions[1])
+        assertTrue(decisions[0] is RetryReconciliationDecision.RejectDivergence)
     }
 
     private companion object {

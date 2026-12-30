@@ -78,7 +78,7 @@ internal class RetryEngine(
     private val journal: RetryControlJournal,
     private val eventSink: EventSink,
     private val bodyInvoker: BodyInvoker,
-    private val identity: RetryControlIdentity,
+    identity: RetryControlIdentity,
     private val controlOpId: String,
     private val parentBodyPath: List<BlockSegment>,
     private val fingerprint: Fingerprint,

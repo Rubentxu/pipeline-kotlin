@@ -57,9 +57,7 @@ class InMemoryRetryControlJournal(
         synchronized(lock) {
             val rows = rowsByControlOpId[controlOpId]
             val prior = rows?.get(attempt)
-                ?: throw IllegalStateException(
-                    "updateStatus: no control row for $controlOpId@$attempt; call beginAttempt first",
-                )
+                ?: error("updateStatus: no control row for $controlOpId@$attempt; call beginAttempt first")
             if (prior.fingerprint != fingerprint) {
                 throw RetryControlJournalDivergenceException(
                     "updateStatus fingerprint mismatch for $controlOpId@$attempt",
@@ -80,8 +78,8 @@ class InMemoryRetryControlJournal(
         currentFingerprint: Fingerprint,
     ): RetryControlState {
         val rows = synchronized(lock) {
-            rowsByControlOpId[controlOpId]?.values?.sortedBy { it.attempt } ?: emptyList()
-        }
+            rowsByControlOpId[controlOpId]?.values?.sortedBy { it.attempt }
+        }.orEmpty()
         val childRows = childRowReader.childrenForControlOpId(
             controlOpId = controlOpId,
             runId = runId,

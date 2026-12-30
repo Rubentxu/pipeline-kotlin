@@ -91,7 +91,7 @@ class GitActionsTest {
     }
 
     @Test
-    fun `a failed fetch stops the update: nothing is materialised or read back`() {
+    fun `a failed fetch stops the update and nothing is materialised or read back`() {
         val effects = RecordingEffects { args ->
             when (commandOf(args)) {
                 "fetch" -> captured(stdout = "", exitCode = 128, stderr = "no route to host")

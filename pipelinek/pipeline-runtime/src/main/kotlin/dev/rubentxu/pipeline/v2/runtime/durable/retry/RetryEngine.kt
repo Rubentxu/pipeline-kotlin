@@ -25,8 +25,6 @@ import dev.rubentxu.pipeline.v2.domain.durable.Fingerprint
 import dev.rubentxu.pipeline.v2.domain.durable.OperationStatus
 import dev.rubentxu.pipeline.v2.domain.durable.RetryControlIdentity
 import dev.rubentxu.pipeline.v2.domain.durable.RetryReconciliationDecision
-import dev.rubentxu.pipeline.v2.domain.durable.RetryReconciliationInput
-import dev.rubentxu.pipeline.v2.domain.durable.RetryReconciler
 import dev.rubentxu.pipeline.v2.domain.step.AttemptSegment
 import dev.rubentxu.pipeline.v2.domain.step.BodyInvocationContext
 import dev.rubentxu.pipeline.v2.domain.step.BodyInvoker
@@ -56,9 +54,9 @@ import dev.rubentxu.pipeline.v2.events.RetryAttemptStarted
  *   coordinator keeps its inline legacy loop bit-equivalent for callers that
  *   have not yet opted into the durable retry aggregate.
  * ## Plan-only invariant
- * `plan()` is the pure read path and is unchanged in semantics from
- * [RetryReconciliationDriver]: read the journal, build the input, delegate to
- * [RetryReconciler]. The engine mutates ONLY through `journal.beginAttempt`
+ * `plan()` is the pure read path and delegates to the one planner,
+ * [RetryReconciliationDriver]: read the journal, build the input, reconcile.
+ * The engine mutates ONLY through `journal.beginAttempt`
  * and `journal.updateStatus`, and only after a plan emits a mutation
  * Decision. The single-writer law is preserved: this engine is
  * the only place that mutates [RetryControlJournal] for the retry
@@ -99,6 +97,24 @@ internal class RetryEngine(
         require(maxAttempts >= 1) { "maxAttempts must be >= 1, got $maxAttempts" }
         require(runId.value.isNotBlank()) { "runId must not be blank" }
     }
+
+    /**
+     * The one planner. [plan] delegates here so the engine and any other
+     * caller of the driver reach the decision through the same code path;
+     * a second copy of the read-and-reconcile sequence would be a second
+     * place for the planning law to drift.
+     */
+    private val planner = RetryReconciliationDriver(
+        journal = journal,
+        identity = identity,
+        controlOpId = controlOpId,
+        parentBodyPath = parentBodyPath,
+        fingerprint = fingerprint,
+        maxAttempts = maxAttempts,
+        runId = runId.value,
+        stageIndex = stageIndex,
+        stepIndex = stepIndex,
+    )
 
     /**
      * Project a retry attempt's terminal durable transition.
@@ -154,31 +170,12 @@ internal class RetryEngine(
     }
 
     /**
-     * Pure plan-only read of durable state. Equivalent to
-     * [RetryReconciliationDriver.plan]. Kept on the engine so the dispatch
-     * loop below is one collaborator; the planner remains pure.
+     * Pure plan-only read of durable state, delegated to the one planner.
+     * Kept on the engine so the dispatch loop below is one collaborator;
+     * planning writes nothing, and only a decision returned from here may
+     * be followed by a journal mutation or a body effect.
 */
-    fun plan(): RetryReconciliationDecision {
-        val state = journal.readState(
-            controlOpId = controlOpId,
-            runId = runId.value,
-            stageIndex = stageIndex,
-            stepIndex = stepIndex,
-            parentBodyPath = parentBodyPath,
-            maxAttempts = maxAttempts,
-            currentFingerprint = fingerprint,
-        )
-        return RetryReconciler.reconcile(
-            RetryReconciliationInput(
-                controlIdentity = identity,
-                maxAttempts = maxAttempts,
-                currentFingerprint = fingerprint,
-                controlRows = state.controlRows,
-                childrenByAttempt = state.childrenByAttempt,
-                preControlChildren = state.preControlChildren,
-            ),
-        )
-    }
+    fun plan(): RetryReconciliationDecision = planner.plan()
 
     /**
      * Execute the retry aggregate against [bodyRef].

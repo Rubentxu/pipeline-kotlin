@@ -243,17 +243,21 @@ internal fun runServeVerb(args: Array<String>, out: PrintStream, err: PrintStrea
     // Lifecycle: serve until stopped. The boundary says what the service
     // SERVES, and the sealed composition serves the tool sessions with the
     // credential ones: the printed word follows the composition, not the flag.
-    return serveUntilStopped(
-        service,
-        substrate,
-        invocation.profile,
-        invocation.authorizationPath,
-        policy,
-        out,
-        err,
-        invocation.credentialSessions,
-        invocation.toolSessions || invocation.credentialSessions,
-    )
+    return try {
+        serveUntilStopped(
+            service,
+            substrate,
+            invocation.profile,
+            invocation.authorizationPath,
+            policy,
+            out,
+            invocation.credentialSessions,
+            invocation.toolSessions || invocation.credentialSessions,
+        )
+    } catch (failure: ServeCompositionCloseException) {
+        reportServeCloseFailures(failure, err)
+        CliExit.RuntimeNotAvailable("the service could not be closed cleanly")
+    }
 }
 
 /**
@@ -739,7 +743,6 @@ private fun serveUntilStopped(
     authorizationPath: Path,
     policy: ServiceRunDeclaration,
     out: PrintStream,
-    err: PrintStream,
     credentialSessions: Boolean,
     toolSessions: Boolean = false,
 ): CliExit {
@@ -748,11 +751,10 @@ private fun serveUntilStopped(
         try {
             service.close()
         } catch (failure: ServeCompositionCloseException) {
-            reportServeCloseFailures(failure, err)
+            reportServeCloseFailures(failure, System.err)
         }
     }, "pipelinek-service-shutdown")
     Runtime.getRuntime().addShutdownHook(shutdown)
-    var closeFailure: ServeCompositionCloseException? = null
     try {
         out.println("pipelinek service listening on ${substrate.socketPath}")
         describeBoundary(out, profile, authorizationPath, service.authorizationCount, credentialSessions, toolSessions)
@@ -766,19 +768,9 @@ private fun serveUntilStopped(
             // The JVM is already shutting down, and the hook is running or
             // has run. Removing it is a courtesy, not a requirement.
         }
-        try {
-            service.close()
-        } catch (failure: ServeCompositionCloseException) {
-            closeFailure = failure
-        }
+        service.close()
     }
-    val told = closeFailure
-    return if (told == null) {
-        CliExit.Success("the service stopped")
-    } else {
-        reportServeCloseFailures(told, err)
-        CliExit.RuntimeNotAvailable("the service could not be closed cleanly")
-    }
+    return CliExit.Success("the service stopped")
 }
 
 /** Tells the steps of a failed closing by step and kind: no failure message travels. */

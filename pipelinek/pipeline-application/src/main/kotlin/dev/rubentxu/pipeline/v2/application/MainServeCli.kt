@@ -203,13 +203,9 @@ internal fun runServeVerb(args: Array<String>, out: PrintStream, err: PrintStrea
     // the invocation names. Both are refused before anything is composed,
     // because a policy that is not a policy has to be refused before anything
     // is opened.
-    val authorizations = when (val loaded = loadServeAuthorizations(invocation)) {
-        is ServeAuthorizationsReading.Read -> loaded.authorizations
-        is ServeAuthorizationsReading.Refused -> return refuseServeRequest(loaded.error, err)
-    }
-    val policy = when (val loaded = loadRunDeclaration(invocation, err)) {
-        is RunPolicyReading.Read -> loaded.declaration
-        is RunPolicyReading.Refused -> return refuseServeRequest(loaded.error, err)
+    val (authorizations, policy) = when (val loaded = ServePolicy.load(invocation, err)) {
+        is ServePolicyReading.Read -> loaded.authorizations to loaded.declaration
+        is ServePolicyReading.Refused -> return refuseServeRequest(loaded.error, err)
     }
 
     // Compose: the substrate, the doors and the socket, over what was read.
@@ -778,132 +774,6 @@ private fun reportServeCloseFailures(failure: ServeCompositionCloseException, er
     failure.failures.forEach { step -> err.println("service close failed at ${step.step}: ${step.kind}") }
 }
 
-/**
- * What the loading of the authorizations produced.
- */
-internal sealed interface ServeAuthorizationsReading {
-
-    /** The authorizations were read. */
-    data class Read(val authorizations: ServiceAuthorizations) : ServeAuthorizationsReading
-
-    /** The authorizations could not be read, and the service does not start. */
-    data class Refused(val error: CliError) : ServeAuthorizationsReading
-}
-
-/**
- * The authorizations, read from the place the invocation names.
- *
- * The profile decides the source, and the two profiles do not mix: a profile
- * that keeps the authorization off the disk cannot read it from the disk, so
- * the parser has already refused that combination before anything is read.
- * A private-auth service with no authorization on its standard input has no
- * boundary at all, and is refused by name.
- */
-private fun loadServeAuthorizations(invocation: ServeInvocation): ServeAuthorizationsReading {
-    val reading = when (invocation.profile) {
-        ServiceTrustProfile.TrustedLocal ->
-            ServiceAuthorizationStore.ofFile(
-                invocation.authorizationPath,
-                owned = !invocation.authorizationFileNamed,
-            )
-
-        ServiceTrustProfile.PrivateAuth ->
-            ServiceAuthorizationStore.readStandardInput(System.`in`)
-    }
-    return when (reading) {
-        is ServiceAuthorizationsReading.Read ->
-            if (reading.authorizations.isEmpty() && invocation.profile == ServiceTrustProfile.PrivateAuth) {
-                ServeAuthorizationsReading.Refused(
-                    CliError.ServiceUnavailable(
-                        ServiceStartupRefusal.NoAuthorizationOnStandardInput.reason,
-                        "the private-auth profile needs at least one authorization on the standard input",
-                    ),
-                )
-            } else {
-                ServeAuthorizationsReading.Read(ServiceAuthorizations.of(reading.authorizations))
-            }
-
-        is ServiceAuthorizationsReading.Refused ->
-            ServeAuthorizationsReading.Refused(
-                CliError.ServiceUnavailable(
-                    ServiceStartupRefusal.AuthorizationsRefused.reason,
-                    reading.detail,
-                ),
-            )
-    }
-}
-
-/**
- * What this service may start, and the record that backs the promise a key
- * makes.
- */
-internal data class ServiceRunDeclaration(
-    val scriptsRoot: Path?,
-    val workspacesRoot: Path?,
-    val deadlineMillis: Long,
-    val startDeadlineMillis: Long,
-    val maxSupervisedRuns: Int,
-    val allowNetwork: Boolean,
-    val registry: ServiceStartRegistry,
-)
-
-/**
- * What the reading of the declaration produced.
- */
-internal sealed interface RunPolicyReading {
-
-    /** The declaration was read. */
-    data class Read(val declaration: ServiceRunDeclaration) : RunPolicyReading
-
-    /** The declaration is not one the service can honour, and the service does not start. */
-    data class Refused(val error: CliError) : RunPolicyReading
-}
-
-/**
- * The record of the starts, read next to the socket the invocation names.
- *
- * The declaration itself —directories, deadlines, budget, network— was
- * decided by the parser; what is loaded here is the one piece of it that
- * lives on disk, because a record of the starts that cannot be read is a
- * promise that cannot be kept: a service that forgot its promises would
- * start a second run for a key it already answered.
- */
-private fun loadRunDeclaration(invocation: ServeInvocation, err: PrintStream): RunPolicyReading {
-    val directory = invocation.socketAbsolute.parent
-        ?: return RunPolicyReading.Refused(
-            CliError.ServiceUnavailable(
-                ServiceStartupRefusal.SocketPathUnavailable.reason,
-                "the socket has no directory: ${invocation.socketAbsolute}",
-            ),
-        )
-    val registry = when (
-        val read = ServiceStartRegistry.read(
-            directory.resolve(ServiceStartRegistry.FILE_NAME),
-            // The degradation of the promise a key makes is said to the
-            // OPERATOR, in the channel the operator already reads: the log
-            // of the service. A record that degraded in silence would leave a
-            // broken promise with nobody looking after it.
-            ServiceStartDiagnostics { degradation -> err.println(degradation.describe()) },
-        )
-    ) {
-        is ServiceStartRegistryReading.Read -> read.registry
-        is ServiceStartRegistryReading.Refused -> return RunPolicyReading.Refused(
-            CliError.ServiceUnavailable(ServiceStartupRefusal.StartsRecordRefused.reason, read.detail),
-        )
-    }
-
-    return RunPolicyReading.Read(
-        ServiceRunDeclaration(
-            scriptsRoot = invocation.scriptsRoot,
-            workspacesRoot = invocation.workspacesRoot,
-            deadlineMillis = invocation.deadlineMillis,
-            startDeadlineMillis = invocation.startDeadlineMillis,
-            maxSupervisedRuns = invocation.maxSupervisedRuns,
-            allowNetwork = invocation.allowNetwork,
-            registry = registry,
-        ),
-    )
-}
 
 /**
  * The supervisor of the runs this service starts.

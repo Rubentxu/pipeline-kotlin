@@ -1,12 +1,7 @@
 package dev.rubentxu.pipeline.v2.service
 
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-
 /**
- * The operations that describe the service itself: its version, its health and the parameters a
- * script declares.
+ * The operations that describe the service itself: its version and its health.
  *
  * These are the implementation behind the facade of [ServiceClient]: the client keeps the public
  * signatures and their documentation, and the reading of each answer lives here, narrowed exactly
@@ -42,20 +37,4 @@ internal object ServiceInfoOperations {
             )
         }
 
-    /** The description of the parameters of [script], as [ServiceClient.describeParameters] documents it. */
-    fun describeParameters(client: ServiceClient, script: String): ServiceAnswer<ServiceParameterDescription> =
-        client.narrowAnswer(client.ask(ServiceRequest.DescribeParameters(client.schema, script))) { result ->
-            val description = result["description"] as? JsonObject
-                ?: return@narrowAnswer ServiceAnswer.Unreadable("no description")
-            val contract = result["contract"]?.let { ParameterContractCodec.decodeParameterContract(it) }
-                ?: return@narrowAnswer ServiceAnswer.Unreadable("no contract")
-            val contractSha256 = (result["contractSha256"] as? JsonPrimitive)?.contentOrNull
-                ?: return@narrowAnswer ServiceAnswer.Unreadable("no contract digest")
-            if (contractSha256 != ServiceCodec.parameterContractDigest(contract)) {
-                return@narrowAnswer ServiceAnswer.Unreadable(
-                    "the contract the answer carries is not the one its digest names",
-                )
-            }
-            ServiceAnswer.Answered(ServiceParameterDescription(client.schema, description, contract, contractSha256))
-        }
 }

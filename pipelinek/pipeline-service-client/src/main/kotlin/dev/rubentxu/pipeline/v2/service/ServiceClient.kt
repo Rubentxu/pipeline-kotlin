@@ -626,6 +626,14 @@ class ServiceClient internal constructor(
         ServiceExchange(endpoint, credential, deadline?.toMillis(), schema, channels)
 
     /**
+     * The operations about a run.
+     *
+     * The client owns the vocabulary; the run operations own reading each run answer, on the
+     * exchange alone, so the run tramo has one owner and no operation reaches the whole client.
+     */
+    private val runOperations: RunOperations = RunOperations(exchange, schema)
+
+    /**
      * A client of the service at [endpoint], presenting [credential].
      *
      * The public shape of the client: a socket, the authorization that opens
@@ -666,7 +674,7 @@ class ServiceClient internal constructor(
      * published type: a client that received a copy of it would be able to
      * disagree with the command line about what a run looks like.
      */
-    fun runState(runId: String): ServiceAnswer<RuntimeObservation> = ServiceRunOperations.runState(this, runId)
+    fun runState(runId: String): ServiceAnswer<RuntimeObservation> = runOperations.runState(runId)
 
     /**
      * Starts a run and returns its identity.
@@ -758,8 +766,7 @@ class ServiceClient internal constructor(
         stashes: List<String> = emptyList(),
         toolProvider: String? = null,
     ): ServiceAnswer<ServiceRunStart> =
-        ServiceRunOperations.startRun(
-            this,
+        runOperations.startRun(
             script,
             workspace,
             idempotencyKey,
@@ -823,8 +830,7 @@ class ServiceClient internal constructor(
         toolProvider: String? = null,
         sensitiveParameters: List<String>,
     ): ServiceAnswer<ServiceRunStart> =
-        ServiceRunOperations.startRun(
-            this,
+        runOperations.startRun(
             script,
             workspace,
             idempotencyKey,
@@ -864,7 +870,7 @@ class ServiceClient internal constructor(
      * nobody approved.
      */
     fun describeParameters(script: String): ServiceAnswer<ServiceParameterDescription> =
-        ServiceInfoOperations.describeParameters(this, script)
+        runOperations.describeParameters(script)
 
     /**
      * Registers a configuration provider session named [provider] that can supply [keys].
@@ -1005,7 +1011,7 @@ class ServiceClient internal constructor(
      * the provider and its revision, and the digests of the snapshot. It never carries a value.
      */
     fun runConfiguration(runId: String): ServiceAnswer<ServiceRunConfiguration> =
-        ServiceRunOperations.runConfiguration(this, runId)
+        runOperations.runConfiguration(runId)
 
     /**
      * Cancels the run [runId] and returns its terminal.
@@ -1032,7 +1038,7 @@ class ServiceClient internal constructor(
     fun cancelRun(
         runId: String,
         reason: String? = null,
-    ): ServiceAnswer<ServiceRunCancel> = ServiceRunOperations.cancelRun(this, runId, reason)
+    ): ServiceAnswer<ServiceRunCancel> = runOperations.cancelRun(runId, reason)
 
     /**
      * The questions of [runId] that are waiting for an answer.
@@ -1050,7 +1056,7 @@ class ServiceClient internal constructor(
      * hold what only that person should read.
      */
     fun pendingInputs(runId: String): ServiceAnswer<List<ServiceInputQuestion>> =
-        ServiceInputOperations.pendingInputs(this, runId)
+        runOperations.pendingInputs(runId)
 
     /**
      * Answers the question [opId] of the run [runId] with [decision].
@@ -1077,7 +1083,7 @@ class ServiceClient internal constructor(
         decision: ServiceInputDecision,
         message: String? = null,
     ): ServiceAnswer<ServiceInputAnswer> =
-        ServiceInputOperations.answerInput(this, runId, opId, decision, message)
+        runOperations.answerInput(runId, opId, decision, message)
 
     /**
      * The events of [runId], from [after] onwards.

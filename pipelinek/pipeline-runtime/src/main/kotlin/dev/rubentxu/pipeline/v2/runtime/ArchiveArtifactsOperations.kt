@@ -224,32 +224,6 @@ internal class ConservedAddresses(val addresses: List<Path>) : Exception(
 )
 
 /**
- * Names what a failed capture left behind, after the cause that stopped it.
- *
- * The primary message stays first and untouched: a cleanup that failed never replaces
- * the failure it followed. Each entry the discard attached names one leftover — retained
- * paths the store could not take back, or a cleanup step that failed — so the event and
- * the typed message carry the residue instead of dropping it where only a debugger
- * would find it.
- */
-internal fun cleanupAppendix(failure: Throwable): String {
-    if (failure.suppressed.isEmpty()) return ""
-    val notes = failure.suppressed.map { suppressed ->
-        val pending = suppressed as? ArchiveResiduePending
-        val conserved = suppressed as? ConservedAddresses
-        if (pending != null) {
-            "could not take back ${pending.residue.size} retained path(s): " +
-                pending.residue.joinToString()
-        } else if (conserved != null) {
-            requireNotNull(conserved.message)
-        } else {
-            "cleanup failed: ${suppressed.message ?: suppressed.javaClass.simpleName}"
-        }
-    }
-    return " (${notes.joinToString("; ")})"
-}
-
-/**
  * The budget a publication hands to the operation that copies its files.
  *
  * The copy is the owner of the budget: it decides what it selects and what it retains,
@@ -452,34 +426,18 @@ open class ArchiveArtifactsOperationsAdapter(
                 )
             }
         } catch (e: GlobSelectionLimitExceeded) {
-            val reason = "The selection for '${input.artifacts}' holds more than the ceiling of " +
-                "${e.maxFiles} files per capture; refusing to retain it"
-            eventSink.append(archiveFailedEvent(reason))
-            return ArchiveArtifactsFailed(
-                failureKind = FailureKind.USER,
-                message = "archiveArtifacts: $reason",
-            )
+            return publishRefusal(ArchiveResults.selectionExceeded(input.artifacts, e.maxFiles))
         } catch (e: Exception) {
-            val reason = "Glob pattern '${input.artifacts}' failed: ${e.message}"
-            eventSink.append(archiveFailedEvent(reason))
-            return ArchiveArtifactsFailed(
-                failureKind = FailureKind.SCRIPT,
-                message = "archiveArtifacts glob failed: ${e.message}",
-            )
+            return publishRefusal(ArchiveResults.globFailed(input.artifacts, e))
         }
 
         if (matched.isEmpty() && !input.allowEmptyArchive) {
-            val reason = "No files matched glob pattern '${input.artifacts}' and allowEmptyArchive is false"
-            eventSink.append(archiveFailedEvent(reason))
-            return ArchiveArtifactsFailed(
-                failureKind = FailureKind.SCRIPT,
-                message = "archiveArtifacts: no files matched '${input.artifacts}'",
-            )
+            return publishRefusal(ArchiveResults.nothingMatched(input.artifacts))
         }
 
         return try {
-            val captured = captureAll(workspace, matched, resolver, limits)
-            val entries = captured.receipts
+            val decision = ArchiveResults.captured(captureAll(workspace, matched, resolver, limits))
+            val entries = decision.receipts
             val publicationId = java.util.UUID.randomUUID().toString()
             eventSink.append(
                 dev.rubentxu.pipeline.v2.events.ArtifactArchived(
@@ -506,28 +464,18 @@ open class ArchiveArtifactsOperationsAdapter(
                     ),
                 ),
             )
+            val cleanup = decision.cleanup
             ArchiveArtifactsSuccess(
                 files = entries.toList(),
-                pendingCleanup = captured.pendingCleanup.toList(),
-                cleanupCause = captured.cleanupCause,
-            )
-        } catch (e: ArchiveBudgetRefusal) {
-            // The publication's own ceiling: the set does not fit, so it is not retained
-            // and the refusal keeps the reason the copy refused it for. What the failed
-            // capture could not take back travels after the cause, never instead of it.
-            val reason = "Failed to archive: ${e.message}${cleanupAppendix(e)}"
-            eventSink.append(archiveFailedEvent(reason))
-            ArchiveArtifactsFailed(
-                failureKind = FailureKind.USER,
-                message = "archiveArtifacts: ${e.message}${cleanupAppendix(e)}",
+                pendingCleanup = if (cleanup is ArchiveResult.Cleanup.Pending) {
+                    cleanup.residue.toList()
+                } else {
+                    emptyList()
+                },
+                cleanupCause = (cleanup as? ArchiveResult.Cleanup.Pending)?.cause,
             )
         } catch (e: Exception) {
-            val reason = "Failed to archive: ${e.message}${cleanupAppendix(e)}"
-            eventSink.append(archiveFailedEvent(reason))
-            ArchiveArtifactsFailed(
-                failureKind = FailureKind.SCRIPT,
-                message = "archiveArtifacts: failed to archive: ${e.message}",
-            )
+            publishRefusal(ArchiveResults.captureFailed(e))
         }
     }
 
@@ -618,6 +566,21 @@ open class ArchiveArtifactsOperationsAdapter(
         blobDir: Path,
         staged: List<PreparedCapture>,
     ): BatchResult = store.commitBatch(blobDir, staged)
+
+    /**
+     * Appends the refusal's durable event and returns its typed result.
+     *
+     * The decision was made without infra; this is the whole effect it
+     * owes: one failed-archive event carrying the reason, and the
+     * failure the handler re-classifies.
+     */
+    private fun publishRefusal(refused: ArchiveResult.Refused): ArchiveArtifactsResult {
+        eventSink.append(archiveFailedEvent(refused.reason))
+        return ArchiveArtifactsFailed(
+            failureKind = refused.failureKind,
+            message = refused.message,
+        )
+    }
 
     private fun archiveFailedEvent(reason: String): dev.rubentxu.pipeline.v2.events.ArtifactArchiveFailed =
         dev.rubentxu.pipeline.v2.events.ArtifactArchiveFailed(

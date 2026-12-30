@@ -73,12 +73,20 @@ pitest {
     // whole, mints the receipts of the committed entries and attaches what a
     // take-back left behind after the cause, so a mutant of that mapping would
     // publish half a batch or drop its residue unmeasured.
+    // The archive result is the contributing seam the archive adapter delegates
+    // its decision to: it turns a finished capture — committed receipts or a
+    // refusal with its cleanup residue after the cause — into the event and
+    // the result the caller performs, so a mutant of that mapping would
+    // misclassify a refusal or let a cleanup failure replace the cause that
+    // stopped the capture, unmeasured.
     targetClasses = listOf(
         "dev.rubentxu.pipeline.v2.runtime.ArchiveArtifactsOperationsAdapter*",
         "dev.rubentxu.pipeline.v2.runtime.BoundedCopier*",
         "dev.rubentxu.pipeline.v2.runtime.SecureStaging*",
         "dev.rubentxu.pipeline.v2.runtime.ReceiptReader*",
         "dev.rubentxu.pipeline.v2.runtime.CaptureTransaction*",
+        "dev.rubentxu.pipeline.v2.runtime.ArchiveResult*",
+        "dev.rubentxu.pipeline.v2.runtime.ArchiveResults*",
         "dev.rubentxu.pipeline.v2.runtime.CaptureReceipt",
         "dev.rubentxu.pipeline.v2.runtime.ArtifactId",
         "dev.rubentxu.pipeline.v2.runtime.ArtifactName",
@@ -97,6 +105,7 @@ pitest {
         "dev.rubentxu.pipeline.v2.runtime.SecureStagingTest",
         "dev.rubentxu.pipeline.v2.runtime.ReceiptReaderTest",
         "dev.rubentxu.pipeline.v2.runtime.CaptureTransactionTest",
+        "dev.rubentxu.pipeline.v2.runtime.ArchiveResultTest",
         "dev.rubentxu.pipeline.v2.runtime.CaptureReceiptIdentityTest",
         "dev.rubentxu.pipeline.v2.runtime.CorePublishJUnitReportsStepTest",
         "dev.rubentxu.pipeline.v2.runtime.RunConfigurationTest",

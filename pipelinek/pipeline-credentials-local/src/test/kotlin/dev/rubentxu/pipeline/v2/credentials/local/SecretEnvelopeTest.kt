@@ -1,0 +1,97 @@
+package dev.rubentxu.pipeline.v2.credentials.local
+
+import dev.rubentxu.pipeline.v2.credentials.local.LocalSecretStore.SecretStoreTamperException
+import dev.rubentxu.pipeline.v2.credentials.local.LocalSecretStore.StoreHeader
+import java.io.ByteArrayOutputStream
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+
+/**
+ * [SecretEnvelope] is the verdict over the encoded header of a store file:
+ * the internal header or the refusal out, and no throw in between.
+ *
+ * The verdict and the published header reader agree case by case, and a
+ * refusal never carries a private byte. Absence is never a verdict:
+ * whether a store file exists stays the caller's separate fact. Every
+ * case is bytes made in memory, and nothing is faked.
+ */
+class SecretEnvelopeTest {
+
+    private val salt = ByteArray(StoreCodec.SALT_SIZE) { 'S'.code.toByte() }
+    private val wrappedDek = ByteArray(CredentialCrypto.WRAPPED_DEK_SIZE) { 'W'.code.toByte() }
+
+    /** The header of [version] with the sentinel salt and wrapped key. */
+    private fun header(
+        version: Short,
+        m: Int = 19_456,
+        t: Int = 2,
+        p: Int = 1,
+    ): StoreHeader = StoreHeader(StoreCodec.magic(), version, m, t, p, salt, wrappedDek)
+
+    /** The encoded bytes of [header], written as a store file carries them. */
+    private fun encoded(header: StoreHeader): ByteArray {
+        val out = ByteArrayOutputStream()
+        StoreCodec.writeHeader(out, header)
+        return out.toByteArray()
+    }
+
+    private fun assertSameHeader(expected: StoreHeader, actual: StoreHeader) {
+        assertArrayEquals(expected.magic, actual.magic, "the magic is the store's")
+        assertEquals(expected.version, actual.version, "the version is as written")
+        assertEquals(expected.kdfM, actual.kdfM, "the persisted memory is as written")
+        assertEquals(expected.kdfT, actual.kdfT, "the persisted iterations are as written")
+        assertEquals(expected.kdfP, actual.kdfP, "the persisted parallelism is as written")
+        assertArrayEquals(expected.kdfSalt, actual.kdfSalt, "the salt is as written")
+        assertArrayEquals(expected.wrappedDek, actual.wrappedDek, "the wrapped key is as written")
+    }
+
+    @Test
+    fun `a legacy header decodes valid with every field as written`() {
+        val written = header(StoreCodec.VERSION_LEGACY)
+
+        val verdict = SecretEnvelope.decode(encoded(written))
+
+        assertTrue(verdict is DecodedHeader.Valid, "a legacy header is a header this store opens; it said: $verdict")
+        assertSameHeader(written, (verdict as DecodedHeader.Valid).header)
+    }
+
+    @Test
+    fun `a current header decodes valid, and the body under it does not change the verdict`() {
+        val written = header(StoreCodec.VERSION_CURRENT)
+        val bytes = encoded(written) + byteArrayOf(9, 9, 9)
+
+        val verdict = SecretEnvelope.decode(bytes)
+
+        assertTrue(verdict is DecodedHeader.Valid, "the current header is valid whatever body follows it; it said: $verdict")
+        assertSameHeader(written, (verdict as DecodedHeader.Valid).header)
+    }
+
+    @Test
+    fun `exactly one header of bytes is enough`() {
+        val bytes = encoded(header(StoreCodec.VERSION_CURRENT))
+        assertEquals(StoreCodec.HEADER_SIZE, bytes.size)
+
+        val verdict = SecretEnvelope.decode(bytes)
+
+        assertTrue(verdict is DecodedHeader.Valid, "a header with nothing under it is still a header; it said: $verdict")
+    }
+
+    @Test
+    fun `the strongest admissible parameters decode valid`() {
+        val written = header(
+            StoreCodec.VERSION_CURRENT,
+            m = KdfParams.MAX_M,
+            t = KdfParams.MAX_T,
+            p = KdfParams.MAX_P,
+        )
+
+        val verdict = SecretEnvelope.decode(encoded(written))
+
+        assertTrue(verdict is DecodedHeader.Valid, "the admissible maximum is admissible; it said: $verdict")
+        assertSameHeader(written, (verdict as DecodedHeader.Valid).header)
+    }
+}

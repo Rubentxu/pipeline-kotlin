@@ -480,7 +480,9 @@ open class StageScopeCore(
     fun parallel(block: ParallelScope.() -> Unit) {
         val scope = ParallelScope()
         scope.block()
-        sequence.declare(StepSpec.Parallel(scope.build().map { StepSpec.BranchSpec(it.name, it.steps) }))
+        sequence.declare(
+            StepRegistryLookup.parallel(scope.build().map { StepRegistryLookup.branch(it.name, it.steps) }),
+        )
     }
 
     fun withCredentials(binding: StepSpec.CredentialsBinding, block: StepBodyScope.() -> Unit) {

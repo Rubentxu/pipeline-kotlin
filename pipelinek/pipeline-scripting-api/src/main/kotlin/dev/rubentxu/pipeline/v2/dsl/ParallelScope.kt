@@ -12,7 +12,7 @@ class ParallelScope {
     fun branch(name: String, block: BranchScope.() -> Unit) {
         val scope = BranchScope()
         scope.block()
-        branches.add(StepSpec.BranchSpec(name, scope.capture()))
+        branches.add(StepRegistryLookup.branch(name, scope.capture()))
     }
 
     fun build(): List<StepSpec.BranchSpec> = branches.toList()
@@ -102,7 +102,7 @@ class BranchScope : StepEmitter<BranchScope> {
         encodedInput: dev.rubentxu.pipeline.v2.domain.step.EncodedStepValue,
     ) {
         sequence.declare(
-            StepSpec.RegistryStepSpec(stepKey, "dsl-v1", encodedInput),
+            StepRegistryLookup.registryStep(stepKey, encodedInput),
         )
     }
 
@@ -125,7 +125,7 @@ class BranchScope : StepEmitter<BranchScope> {
         val inner = BranchScope()
         inner.block()
         sequence.declare(
-            StepSpec.RegistryBlockSpec(stepKey, "dsl-v1", encodedInput, inner.capture()),
+            StepRegistryLookup.registryBlock(stepKey, encodedInput, inner.capture()),
         )
     }
 

@@ -67,7 +67,7 @@ internal class StepSequence {
 
     /** Declares the step that writes one line to the run log. */
     fun echo(text: String) {
-        declared.add(StepSpec.Echo(text))
+        declared.add(StepRegistryLookup.echo(text))
     }
 
     /**
@@ -80,7 +80,7 @@ internal class StepSequence {
      */
     fun shell(command: String, isScriptBlock: Boolean = false, returnStdout: Boolean = false) {
         declared.add(
-            StepSpec.Shell(
+            StepRegistryLookup.shell(
                 command = command,
                 isScriptBlock = isScriptBlock,
                 returnStdout = returnStdout,
@@ -90,12 +90,12 @@ internal class StepSequence {
 
     /** Declares the step that fails the stage. */
     fun error(message: String, failureKind: FailureKind) {
-        declared.add(StepSpec.Error(message, failureKind))
+        declared.add(StepRegistryLookup.error(message, failureKind))
     }
 
     /** Declares the step that waits. */
     fun sleep(seconds: Long) {
-        declared.add(StepSpec.Sleep(seconds))
+        declared.add(StepRegistryLookup.sleep(seconds))
     }
 
     /**

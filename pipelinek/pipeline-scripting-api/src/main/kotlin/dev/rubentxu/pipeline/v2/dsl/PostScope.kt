@@ -160,9 +160,8 @@ class PostStepsScope : StepEmitter<PostStepsScope> {
         failOnFailure: Boolean = false,
     ) {
         sequence.declare(
-            StepSpec.RegistryStepSpec(
+            StepRegistryLookup.registryStep(
                 stepKey = JUnitPublicationPayload.STEP_KEY,
-                schemaVersion = "dsl-v1",
                 encodedInput = JUnitPublicationPayload.encode(
                     artifacts, reportFormat, formatVersion, mediaType,
                     required, expectedCount, expectedGroup, archiveName, maxReportBytes, failOnFailure,

@@ -53,7 +53,7 @@ open class StageScopeTopSteps(
         encodedInput: dev.rubentxu.pipeline.v2.domain.step.EncodedStepValue,
         schemaVersion: String = "dsl-v1",
     ) {
-        sequence.declare(StepSpec.RegistryStepSpec(stepKey, schemaVersion, encodedInput))
+        sequence.declare(StepRegistryLookup.registryStep(stepKey, encodedInput, schemaVersion))
     }
 
     /**
@@ -86,7 +86,7 @@ open class StageScopeTopSteps(
     ) {
         val inner = blockScope("registryBlock")
         inner.block()
-        sequence.declare(StepSpec.RegistryBlockSpec(stepKey, schemaVersion, encodedInput, inner.steps()))
+        sequence.declare(StepRegistryLookup.registryBlock(stepKey, encodedInput, inner.steps(), schemaVersion))
     }
 
     /**

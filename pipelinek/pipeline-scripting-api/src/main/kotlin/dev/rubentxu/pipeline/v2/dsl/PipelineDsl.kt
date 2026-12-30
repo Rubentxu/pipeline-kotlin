@@ -830,8 +830,8 @@ class ParametersScope {
      * @throws IllegalArgumentException when the declaration does not declare [name]
      */
     fun activeIf(name: String, condition: ParameterConditionScope.() -> ParameterCondition) {
-        val index = indexOf(name)
-        specs[index] = specs[index].copy(activeIf = condition(ParameterConditionScope()))
+        val index = FormConditions.indexOf(specs, name)
+        specs[index] = FormConditions.withActiveIf(specs[index], condition(ParameterConditionScope()))
     }
 
     /**
@@ -856,8 +856,8 @@ class ParametersScope {
      * @see activeIf
      */
     fun requiredIf(name: String, condition: ParameterConditionScope.() -> ParameterCondition) {
-        val index = indexOf(name)
-        specs[index] = specs[index].copy(requiredIf = condition(ParameterConditionScope()))
+        val index = FormConditions.indexOf(specs, name)
+        specs[index] = FormConditions.withRequiredIf(specs[index], condition(ParameterConditionScope()))
     }
 
     /**
@@ -874,26 +874,12 @@ class ParametersScope {
      *   it already declares a default
      */
     fun defaultWhen(name: String, block: ParameterConditionalDefaultScope.() -> Unit) {
-        val index = indexOf(name)
+        val index = FormConditions.indexOf(specs, name)
         val spec = specs[index]
-        require(spec.defaultValue == dev.rubentxu.pipeline.v2.domain.ParameterDefault.Absent) {
-            "the parameter '$name' already declares a default and cannot declare a conditional one"
-        }
+        FormConditions.requireAbsentDefault(spec)
         val scope = ParameterConditionalDefaultScope()
         scope.block()
-        specs[index] = spec.copy(defaultValue = scope.build(name))
-    }
-
-    /**
-     * The position of the parameter [name] in the declaration, or the refusal that it is not
-     * declared.
-     */
-    private fun indexOf(name: String): Int {
-        val index = specs.indexOfFirst { it.name == name }
-        require(index >= 0) {
-            "the parameter '$name' is not declared by this pipeline"
-        }
-        return index
+        specs[index] = FormConditions.withConditionalDefault(spec, scope.build(name))
     }
 
     /**
@@ -906,51 +892,8 @@ class ParametersScope {
      * @throws IllegalArgumentException when a dependency names a parameter the declaration
      *   does not declare.
      */
-    fun build(): List<dev.rubentxu.pipeline.v2.domain.ParameterSpec> {
-        if (optionDependencies.isEmpty()) return specs.toList()
-        val declared = specs.associateBy { it.name }
-        return specs.map { spec ->
-            val names = optionDependencies[spec.name] ?: return@map spec
-            val source = spec.options ?: return@map spec
-            spec.copy(
-                options = source.copy(
-                    dependencies = names.map { name ->
-                        val type = declared[name]?.type
-                            ?: throw IllegalArgumentException(
-                                "the options of the parameter '${spec.name}' depend on the " +
-                                    "parameter '$name', which the declaration does not " +
-                                    "declare",
-                            )
-                        dev.rubentxu.pipeline.v2.domain.OptionDependency(name, type)
-                    },
-                ),
-            )
-        }
-    }
-}
-
-/**
- * Receiver scope for the dependencies of an option source.
- *
- * The scope collects the parameters the question depends on. The TYPE of each dependency is
- * not written here: it is the type the declaration gives that parameter, and a dependency
- * that named a type of its own would be a second spelling of the same fact.
- */
-@ParametersDslMarker
-class OptionDependenciesScope {
-    private val names = mutableListOf<String>()
-
-    /**
-     * The question depends on the parameter [parameter].
-     *
-     * @param parameter the name of the parameter, as the declaration spells it
-     */
-    fun dependsOn(parameter: String) {
-        names += parameter
-    }
-
-    /** The names of the parameters the question depends on, in the order they were written. */
-    fun build(): List<String> = names.toList()
+    fun build(): List<dev.rubentxu.pipeline.v2.domain.ParameterSpec> =
+        FormConditions.resolveDependencies(specs, optionDependencies)
 }
 
 /**

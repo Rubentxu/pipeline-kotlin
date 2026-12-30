@@ -1125,7 +1125,7 @@ class ServiceClient internal constructor(
         val channel = open() ?: return ServiceAnswer.Unreachable(endpoint.toString(), "no service at the endpoint")
         return try {
             channel.write(ServiceCodec.encode(request, credential))
-            ServiceAnswer.Answered(SocketServiceStreet(channel))
+            ServiceAnswer.Answered(SubscriptionReaderState(channel))
         } catch (failure: IOException) {
             channel.close()
             ServiceAnswer.Unreachable(endpoint.toString(), failure.message ?: failure.javaClass.simpleName)
@@ -1169,60 +1169,6 @@ class ServiceClient internal constructor(
         answer: ServiceAnswer<JsonObject>,
         read: (JsonObject) -> ServiceAnswer<T>,
     ): ServiceAnswer<T> = answer.narrow(read)
-}
-
-/**
- * The street read on a connection of its own.
- *
- * The connection is closed when the street ends and when the street is
- * closed, and closing it twice is not an error: the client's "I am done" and
- * the service's "the street is over" are the same event seen from two sides.
- */
-private class SocketServiceStreet(
-    private val channel: ServiceChannel,
-) : ServiceStreet {
-
-    private var ended = false
-
-    override fun next(): ServiceStreetItem? {
-        if (ended) return null
-        return when (val read = channel.readLine()) {
-            is ServiceRead.Line -> {
-                when (val decoded = ServiceCodec.decodeLine(read.text)) {
-                    is ServiceLine.Record -> ServiceStreetItem.Record(decoded.cursor, decoded.record, decoded.hasMore)
-                    is ServiceLine.End -> {
-                        ended = true
-                        ServiceStreetItem.End(decoded.reason, decoded.cursor)
-                    }
-                    is ServiceLine.Refused -> {
-                        ended = true
-                        ServiceStreetItem.Refused(decoded.refusal)
-                    }
-                    is ServiceLine.Answered -> {
-                        ended = true
-                        null
-                    }
-                    null -> {
-                        ended = true
-                        null
-                    }
-                }
-            }
-            ServiceRead.Closed -> {
-                ended = true
-                null
-            }
-            ServiceRead.TimedOut -> {
-                ended = true
-                null
-            }
-        }
-    }
-
-    override fun close() {
-        ended = true
-        channel.close()
-    }
 }
 
 /**

@@ -580,8 +580,8 @@ class ServiceCancelIntegrationTest {
             "the client of this lane presents a token the service knows"
         }
         val claim = registry.claim(
-            key = ServiceRunSupervisor.registryKeyOf(credentialDigest, key),
-            digest = ServiceRunSupervisor.digestOf(SLEEPER, null),
+            key = LaunchKey.registryKeyOf(credentialDigest, key),
+            digest = LaunchKey.digestOf(SLEEPER, null),
             correlationId = LOST_CORRELATION,
         )
         assertInstanceOf(

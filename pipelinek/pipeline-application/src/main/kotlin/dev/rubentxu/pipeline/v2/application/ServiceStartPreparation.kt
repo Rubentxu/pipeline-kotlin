@@ -243,7 +243,7 @@ internal class ServiceStartPreparation(
         providerChecks.checkProviders(request)?.let { refusal ->
             return PreparationOutcome.Answered(ServiceStartOutcome.Refused(refusal))
         }
-        val digest = ServiceRunSupervisor.digestOf(
+        val digest = LaunchKey.digestOf(
             request.script,
             request.workspace,
             configuration,
@@ -258,7 +258,7 @@ internal class ServiceStartPreparation(
             request.sensitiveParameters,
         )
         val key = request.idempotencyKey?.let {
-            ServiceRunSupervisor.registryKeyOf(request.credentialDigest, it)
+            LaunchKey.registryKeyOf(request.credentialDigest, it)
         }
         // The correlation is chosen BEFORE the claim, because the claim is
         // written to the file: a claim that does not say which run it may

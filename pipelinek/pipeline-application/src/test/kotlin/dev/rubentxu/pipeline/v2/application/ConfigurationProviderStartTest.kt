@@ -372,11 +372,11 @@ class ConfigurationProviderStartTest {
 
     @Test
     fun `a request without a provider has the fingerprint it always had`() {
-        val plain = ServiceRunSupervisor.digestOf("build.kts", null, RunConfiguration.EMPTY)
-        val withNone = ServiceRunSupervisor.digestOf(
+        val plain = LaunchKey.digestOf("build.kts", null, RunConfiguration.EMPTY)
+        val withNone = LaunchKey.digestOf(
             "build.kts", null, RunConfiguration.EMPTY, providers = ProviderBindings(),
         )
-        val withProvider = ServiceRunSupervisor.digestOf(
+        val withProvider = LaunchKey.digestOf(
             "build.kts",
             null,
             RunConfiguration.EMPTY,

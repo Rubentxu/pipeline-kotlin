@@ -600,15 +600,15 @@ internal fun interface ServiceChannelFactory {
  */
 class ServiceClient internal constructor(
     /** The socket of the service. */
-    private val endpoint: Path,
+    endpoint: Path,
     /** The authorization this client presents; the service refuses a question without one. */
-    private val credential: String,
+    credential: String,
     /** How long the client waits for an answer; `null` waits as long as it takes. */
-    private val deadline: Duration?,
+    deadline: Duration?,
     /** The schema this client speaks. */
     internal val schema: String,
     /** The seam the connection comes from. */
-    private val channels: ServiceChannelFactory,
+    channels: ServiceChannelFactory,
 ) {
 
     /**
@@ -618,7 +618,9 @@ class ServiceClient internal constructor(
      * travelling —opening the connection under the deadline, writing the
      * line, reading the answer and closing — so [ask] and the streets are
      * delegations and the failures are translated in the one place that
-     * performs the effect.
+     * performs the effect. The constructor's socket, authorization,
+     * deadline and seam are handed over here and kept nowhere else: a
+     * second copy in the client would be a second owner of the travelling.
      */
     private val exchange: ServiceExchange =
         ServiceExchange(endpoint, credential, deadline?.toMillis(), schema, channels)

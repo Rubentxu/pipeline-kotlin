@@ -44,7 +44,7 @@ class CleanupFailureDiagnosisTest {
     @Test
     fun `repeated failures fill the retention, displace the oldest and are counted`() {
         val told = mutableListOf<CleanupFailure>()
-        val log = CleanupFailureLog(capacity = 4) { failure -> told += failure }
+        val log = CleanupDiagnosisLog(capacity = 4) { failure -> told += failure }
 
         repeat(10) { index ->
             log.record(CleanupFailure(operation = "op-$index", kind = "IllegalStateException"))
@@ -67,7 +67,7 @@ class CleanupFailureDiagnosisTest {
 
     @Test
     fun `nothing is discarded until the retention is full`() {
-        val log = CleanupFailureLog(capacity = 4) {}
+        val log = CleanupDiagnosisLog(capacity = 4) {}
 
         repeat(4) { index ->
             log.record(CleanupFailure(operation = "op-$index", kind = "IllegalStateException"))
@@ -80,7 +80,7 @@ class CleanupFailureDiagnosisTest {
 
     @Test
     fun `a sink that fails is absorbed and the diagnosis is still retained`() {
-        val log = CleanupFailureLog(capacity = 4) {
+        val log = CleanupDiagnosisLog(capacity = 4) {
             throw IllegalStateException("the observer is down")
         }
 
@@ -98,7 +98,7 @@ class CleanupFailureDiagnosisTest {
         val capacity = 16
         val writers = 4
         val recordingsPerWriter = 200
-        val log = CleanupFailureLog(capacity = capacity) {
+        val log = CleanupDiagnosisLog(capacity = capacity) {
             throw IllegalStateException("the observer is down")
         }
         val pool = Executors.newFixedThreadPool(writers + 2)
@@ -159,7 +159,7 @@ class CleanupFailureDiagnosisTest {
     @Test
     fun `a retention that holds nothing is refused`() {
         assertThrows(IllegalArgumentException::class.java) {
-            CleanupFailureLog(capacity = 0) {}
+            CleanupDiagnosisLog(capacity = 0) {}
         }
     }
 }

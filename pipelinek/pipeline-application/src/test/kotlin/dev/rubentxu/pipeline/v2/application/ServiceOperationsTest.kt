@@ -114,7 +114,7 @@ class ServiceOperationsTest {
         } catch (failure: IllegalStateException) {
             failure.javaClass.simpleName
         }
-        val log = CleanupFailureLog(capacity = 2) {}
+        val log = CleanupDiagnosisLog(capacity = 2) {}
         log.record(CleanupFailure(operation = "close-lease", kind = kind))
         log.record(CleanupFailure(operation = "release-slot", kind = "IllegalStateException"))
         log.record(CleanupFailure(operation = "fail-claim", kind = "IllegalStateException"))

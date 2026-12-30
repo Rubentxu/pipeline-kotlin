@@ -219,7 +219,7 @@ class LeaseClosePropagationTest {
 
     @Test
     fun `the distinguished steps land in the bounded retention the health reads`(@TempDir root: Path) {
-        val log = CleanupFailureLog(capacity = 8, sink = {})
+        val log = CleanupDiagnosisLog(capacity = 8, sink = {})
         val directory = Files.createDirectory(root.resolve("lease-dir"))
         val lease = RunBrokerLease(
             directory = directory,

@@ -123,7 +123,7 @@ class DurableRunCoordinator(
     credentialScopePort: CredentialScopePort,
     divergenceDetector: DivergenceDetector,
     gateContext: (EnvironmentSpec) -> GateContext,
-    retryControlJournal: FileBasedRetryControlJournal?,
+    retryControlJournal: RetryControlJournal?,
     waitUntilControlJournal: WaitUntilControlJournal?,
     private val scriptedStageExecution: ScriptedStageExecution?,
     private val telemetry: PipelineTelemetry,

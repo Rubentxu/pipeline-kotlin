@@ -64,7 +64,7 @@ class BodyExecutionEngine(
     private val clock: Clock,
     private val idGenerator: IdGenerator,
     private val telemetry: PipelineTelemetry,
-    private val retryControlJournal: FileBasedRetryControlJournal? = null,
+    private val retryControlJournal: RetryControlJournal? = null,
     private val waitUntilControlJournal: WaitUntilControlJournal? = null,
 ) {
 

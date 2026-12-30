@@ -8,11 +8,11 @@ import dev.rubentxu.pipeline.v2.domain.ParameterSpec
  *
  * [PipelineScope] collects the declaration while the script runs and performs the
  * effects — it opens each block and stores what the block answered. This object
- * decides what those collected facts become: in which order the stages enter the
- * plan, which variables each stage runs with, and whether the presentation the
- * pipeline declares can be honoured against the parameters it declares. The
- * caller performs the effect, so a second copy of the assembly cannot grow
- * beside this one.
+ * decides what those collected facts become at the pipeline level: whether the
+ * presentation the pipeline declares can be honoured against the parameters it
+ * declares. What each stage becomes is [StageAssembly]'s decision. The caller
+ * performs the effect, so a second copy of either assembly cannot grow beside
+ * this one.
  *
  * ## Why the order is the written order
  *
@@ -73,24 +73,17 @@ internal object PipelineAssembly {
         )
 
     /**
-     * The stages of the plan, in the order their builders arrive.
+     * The stages of the plan, assembled by [StageAssembly].
      *
-     * Each stage carries the variables the pipeline declares under the ones it
-     * declares itself, name by name: a stage that declares none runs with the
-     * pipeline's, and a stage that declares a name keeps its own value for it.
+     * The builders enter in the order they arrive, each with the variables
+     * the pipeline declares under the ones it declares itself.
      *
      * @param environment the variables the pipeline declares, or null when it declares none
      */
     fun stages(
         stageBuilders: List<StageBuilder>,
         environment: EnvironmentSpec?,
-    ): List<StageSpec> =
-        stageBuilders.map { builder ->
-            val stage = builder.build()
-            stage.copy(
-                environment = DeclaredVariables.merged(environment?.values, stage.environment),
-            )
-        }
+    ): List<StageSpec> = StageAssembly.specs(stageBuilders, environment)
 
     /**
      * The form [parameters] can honour, or null when the declaration carries none.

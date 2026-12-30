@@ -937,18 +937,15 @@ class StagesScope(
     fun paramValue(name: String): ParameterValue = parameterReader.value(name)
 
     fun stage(name: String, block: StageScope.() -> Unit) {
-        val scope = StageScope(name, runtimeConfig)
-        scope.pipelineEnvironment = pipelineEnvironment
-        scope.parameterReader = parameterReader
-        scope.block()
-        // Fail closed HERE, while the
-        // pipeline is still being built, so an unconsumed MUST_CONSUME carrier
-        // can never reach step admission, event emission or a process. This is
-        // the earliest point at which the whole block is known and therefore
-        // the last point at which a discard is still recoverable without
-        // partial effect.
-        scope.rejectUnconsumedCarriers()
-        stageBuilders.add(scope.toStageBuilder())
+        stageBuilders.add(
+            StageAssembly.declare(
+                runtimeConfig = runtimeConfig,
+                pipelineEnvironment = pipelineEnvironment,
+                parameterReader = parameterReader,
+                name = name,
+                block = block,
+            ),
+        )
     }
 
     fun buildStageBuilders(): List<StageBuilder> = stageBuilders
@@ -1079,21 +1076,6 @@ class OptionsScope {
     }
 
     fun build(): OptionsSpec = OptionsSpec(timeout)
-}
-
-/**
- * Builder for a stage, capturing its name, steps, options, environment, and
- * declared directives.
-*/
-class StageBuilder(
-    private val name: String,
-    private val steps: List<StepSpec>,
-    private val options: OptionsSpec? = null,
-    private val environment: Map<String, String>? = null,
-    private val directives: List<dev.rubentxu.pipeline.v2.domain.StageDirective> = emptyList(),
-    private val post: PostConditionSpec = PostConditionSpec(),
-) {
-    fun build(): StageSpec = StageSpec(name, steps, options, environment, directives, post)
 }
 
 /**

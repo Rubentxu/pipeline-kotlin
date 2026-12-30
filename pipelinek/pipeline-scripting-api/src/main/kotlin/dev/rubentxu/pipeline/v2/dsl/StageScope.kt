@@ -756,20 +756,17 @@ open class StageScope(
         )
     }
 
-    fun toStageBuilder(): StageBuilder {
-        // `post { }` is now REAL. It was previously accepted surface whose
-        // semantics were not implemented, so it threw here rather than silently
-        // Never running. The block is carried as typed
-        // data and the coordinator decides which finalizer fires from the pure
-        // PostPlanner; the DSL still decides NOTHING about execution.
-        //
-        // The builder carries what THIS STAGE declares, and nothing else. The
-        // declarations of the PIPELINE are applied once, at the end of the
-        // pipeline's block, by `PipelineScope.buildStages()`. Applying them in
-        // the two places would make the plan the result of two merges, and a
-        // merge that is broken in one of them would leave the plan untouched
-        // — the mistake would be invisible to every row that measures it.
-        return StageBuilder(
+    /**
+     * The facts this stage collected, as [StageAssembly] reads them.
+     *
+     * The steps enter as a copy the caller cannot change afterwards, the
+     * variables enter as the values the stage declared or `null` when it
+     * declared none, and a stage that declared no `post` enters with the
+     * empty declaration. Nothing of the pipeline enters here: those
+     * declarations are applied once, at assembly.
+     */
+    internal fun declaration(): DeclaredStage =
+        DeclaredStage(
             stageName,
             steps.toList(),
             stageOptions,
@@ -777,5 +774,6 @@ open class StageScope(
             stageDirectives,
             stagePost ?: PostConditionSpec(),
         )
-    }
+
+    fun toStageBuilder(): StageBuilder = StageAssembly.capture(this)
 }

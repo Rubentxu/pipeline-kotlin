@@ -23,7 +23,6 @@ import dev.rubentxu.pipeline.v2.output.OutputRefusal
 import dev.rubentxu.pipeline.v2.output.OutputRetentionPort
 import dev.rubentxu.pipeline.v2.output.OutputStreamId
 import dev.rubentxu.pipeline.v2.output.PruneAuthorisation
-import dev.rubentxu.pipeline.v2.output.PruneRefusal
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
@@ -537,7 +536,7 @@ class SegmentOutputStore(
             streamLocks.withLock(dir.fileName.toString()) {
                 // The consult happens INSIDE the lock, so a directory cannot be pinned between the
                 // question and the deletion.
-                val decision = decideDirectoryRetention(consultPins(dir.fileName.toString()))
+                val decision = SegmentPruning.directoryDecision(consultPins(dir.fileName.toString()))
                 if (decision is DirectoryRetention.Deletable) {
                     val committed = committedLocked(layoutFor(dir))
                     if (deleteRecursively(dir)) {
@@ -580,36 +579,10 @@ class SegmentOutputStore(
     override fun canPrune(intent: OutputPruneIntent): PruneAuthorisation {
         requireRecoveredForWriting()
         val streamDirs = runStreamDirs(intent.runId)
-        if (streamDirs.isEmpty()) {
-            // An earlier design specified a `Refused(UnknownStream)` case for
-            // this branch. That document no longer exists in the tree, but the
-            // reasoning it stood for does, and it is preserved here: the
-            // intent names a runId, not a stream. The pragmatic translation:
-            // unknown run = no output to protect, refused with a Storage
-            // cause so the caller can route rather than re-freeze on an
-            // arbitrary unknown-stream shape.
-            return PruneAuthorisation.Refused(
-                PruneRefusal.StorageError("unknown run ${intent.runId}"),
-            )
-        }
-        for (dir in streamDirs) {
-            val decision = decideDirectoryRetention(consultPins(dir.fileName.toString()))
-            if (decision is DirectoryRetention.Retained) {
-                when (val hold = decision.hold) {
-                    is RetentionHold.Pinned -> {
-                        val first = hold.pins.first()
-                        return PruneAuthorisation.Consulted(
-                            stream = first.stream,
-                            range = first.range,
-                            pinsAtConsult = hold.pins,
-                        )
-                    }
-                    is RetentionHold.SubstrateUnavailable ->
-                        return PruneAuthorisation.Refused(PruneRefusal.SubstrateUnavailable)
-                }
-            }
-        }
-        return PruneAuthorisation.Granted
+        return SegmentPruning.runDecision(
+            runId = intent.runId,
+            answers = streamDirs.asSequence().map { dir -> consultPins(dir.fileName.toString()) },
+        )
     }
 
     /**

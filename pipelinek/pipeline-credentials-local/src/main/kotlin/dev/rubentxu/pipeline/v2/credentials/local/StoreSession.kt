@@ -96,4 +96,58 @@ internal class StoreSession(private val passphrase: CharArray) {
             buffer.wipe()
         }
     }
+
+    /**
+     * Opens [fileBytes] under this session: the header they carry and
+     * the wrapping key derived for this operation. The data key and
+     * the entries are opened only when asked for, once each.
+     */
+    internal fun snapshot(fileBytes: ByteArray): Snapshot {
+        val header = SecretEnvelope.decode(fileBytes).headerOrRefuse()
+        return Snapshot(this, header, fileBytes, deriveKek(header))
+    }
+
+    /**
+     * The store as ONE operation sees it: the file bytes, their header
+     * and the wrapping key. The key and the entries are opened when
+     * needed, because the paths that need them need them in a
+     * different order. [close] wipes what the snapshot holds, whether
+     * the operation ended well or badly.
+     */
+    internal class Snapshot(
+        private val session: StoreSession,
+        val header: StoreHeader,
+        private val fileBytes: ByteArray,
+        private val kek: SecretBuffer,
+    ) : AutoCloseable {
+        private var unwrappedDek: SecretBuffer? = null
+        private var parsedEntries: Map<String, StoreEntry>? = null
+
+        /** The key that opens the entries, unwrapped once per snapshot. */
+        fun dek(): ByteArray {
+            val already = unwrappedDek
+            if (already != null) return already.bytes()
+            session.keyUnwraps.incrementAndGet()
+            val fresh = session.secret(CredentialCrypto.unwrapDek(kek.bytes(), header.wrappedDek))
+            unwrappedDek = fresh
+            return fresh.bytes()
+        }
+
+        /** The entries the file holds, parsed once per snapshot. */
+        fun entries(): Map<String, StoreEntry> {
+            val already = parsedEntries
+            if (already != null) return already
+            session.entryParses.incrementAndGet()
+            val fresh = StoreCodec.of(header.version).read(fileBytes)
+            parsedEntries = fresh
+            return fresh
+        }
+
+        /** Wipes the keys this snapshot holds; closing twice is not an error. */
+        override fun close() {
+            unwrappedDek?.wipe()
+            unwrappedDek = null
+            kek.wipe()
+        }
+    }
 }

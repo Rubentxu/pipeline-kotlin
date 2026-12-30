@@ -1,19 +1,35 @@
 package dev.rubentxu.pipeline.v2.runtime.durable.retry
 
+import dev.rubentxu.pipeline.v2.runtime.LiveSpanLedger
+import dev.rubentxu.pipeline.v2.runtime.LiveSpanParent
+import dev.rubentxu.pipeline.v2.runtime.SequentialIdGenerator
 import dev.rubentxu.pipeline.v2.runtime.durable.ChildRowReader
 import dev.rubentxu.pipeline.v2.runtime.durable.FileBasedRetryControlJournal
 import dev.rubentxu.pipeline.v2.runtime.durable.InMemoryRetryControlJournal
 import dev.rubentxu.pipeline.v2.runtime.durable.RetryControlJournal
 import dev.rubentxu.pipeline.v2.runtime.durable.RetryControlJournalDivergenceException
 import dev.rubentxu.pipeline.v2.domain.BlockSegment
+import dev.rubentxu.pipeline.v2.domain.FailureKind
+import dev.rubentxu.pipeline.v2.domain.PluginStepId
+import dev.rubentxu.pipeline.v2.domain.RunId
+import dev.rubentxu.pipeline.v2.domain.StepId
+import dev.rubentxu.pipeline.v2.domain.StepOutcome
 import dev.rubentxu.pipeline.v2.domain.digest.Sha256
+import dev.rubentxu.pipeline.v2.domain.durable.Clock
 import dev.rubentxu.pipeline.v2.domain.durable.Fingerprint
 import dev.rubentxu.pipeline.v2.domain.durable.OperationStatus
 import dev.rubentxu.pipeline.v2.domain.durable.RetryChildRowSnapshot
 import dev.rubentxu.pipeline.v2.domain.durable.RetryControlIdentity
 import dev.rubentxu.pipeline.v2.domain.durable.RetryReconciliationDecision
+import dev.rubentxu.pipeline.v2.domain.step.BodyInvocationContext
+import dev.rubentxu.pipeline.v2.domain.step.BodyInvoker
+import dev.rubentxu.pipeline.v2.domain.step.BodyOutcome
+import dev.rubentxu.pipeline.v2.domain.step.BodyRef
+import dev.rubentxu.pipeline.v2.events.NullEventSink
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -162,6 +178,72 @@ class RetryPlanningParityTest {
         val before = Files.readString(controlFile)
         driver(seeded).plan()
         assertEquals(before, Files.readString(controlFile))
+    }
+
+    @Test
+    fun engineReusesTerminalAndRejectsDivergenceWithoutRunningTheBody() {
+        for (journal in journals()) {
+            journal.beginAttempt(OP, 1, fpA, OperationStatus.RUNNING)
+            journal.updateStatus(OP, 1, OperationStatus.SUCCEEDED, fpA)
+            val body = CountingBody()
+
+            val resumed = runBlocking {
+                engine(journal, body).execute(BodyRef("body:0:core.retry"), LiveSpanParent.Root)
+            }
+            assertEquals(StepOutcome.Success, resumed)
+            assertEquals(0, body.invocations)
+        }
+        for (journal in journals()) {
+            journal.beginAttempt(OP, 1, fpA, OperationStatus.RUNNING)
+            val body = CountingBody()
+
+            val diverged = runBlocking {
+                engine(journal, body, fingerprint = fpB)
+                    .execute(BodyRef("body:0:core.retry"), LiveSpanParent.Root)
+            }
+            val failure = diverged as StepOutcome.Failure
+            assertEquals(FailureKind.REPLAY_COMPATIBILITY, failure.failure.kind)
+            assertEquals(0, body.invocations)
+        }
+    }
+
+    // --- fixtures ----------------------------------------------------------
+
+    private fun engine(
+        journal: RetryControlJournal,
+        body: CountingBody,
+        fingerprint: Fingerprint = fpA,
+    ): RetryEngine = RetryEngine(
+        journal = journal,
+        eventSink = NullEventSink,
+        bodyInvoker = body,
+        identity = RetryControlIdentity(operationId = OP),
+        controlOpId = OP,
+        parentBodyPath = emptyList(),
+        fingerprint = fingerprint,
+        maxAttempts = 3,
+        runId = RunId(RUN_ID),
+        stageIndex = 0,
+        stepIndex = 0,
+        blockId = StepId("core.retry"),
+        blockPluginStepId = PluginStepId("core.retry"),
+        telemetry = LiveSpanLedger(),
+        clock = FixedClock,
+        idGenerator = SequentialIdGenerator(),
+    )
+
+    private class CountingBody : BodyInvoker {
+        var invocations: Int = 0
+            private set
+
+        override suspend fun invoke(body: BodyRef, context: BodyInvocationContext): BodyOutcome {
+            invocations += 1
+            return BodyOutcome.Completed(StepOutcome.Success)
+        }
+    }
+
+    private object FixedClock : Clock {
+        override fun now(): Instant = Instant.ofEpochMilli(2_000L)
     }
 
     private companion object {

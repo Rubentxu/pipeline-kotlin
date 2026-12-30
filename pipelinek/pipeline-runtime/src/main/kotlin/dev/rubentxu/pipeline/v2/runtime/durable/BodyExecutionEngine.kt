@@ -18,12 +18,9 @@ import dev.rubentxu.pipeline.v2.events.TimestampsExited
 import dev.rubentxu.pipeline.v2.events.TimeoutScheduled
 import dev.rubentxu.pipeline.v2.events.TimeoutTriggered
 import dev.rubentxu.pipeline.v2.events.TimestampsEntered
-import dev.rubentxu.pipeline.v2.events.WaitUntilCompleted
-import dev.rubentxu.pipeline.v2.events.WaitUntilPolled
 import dev.rubentxu.pipeline.v2.sdk.runtime.durable.ShOptions
 import dev.rubentxu.pipeline.v2.domain.credentials.boundPurpose
 import dev.rubentxu.pipeline.v2.domain.durable.Clock
-import dev.rubentxu.pipeline.v2.domain.durable.WaitUntilCompletion
 import java.nio.file.Files
 
 /**
@@ -203,6 +200,14 @@ class BodyExecutionEngine(
         return ScopedBody(projection.shOptions, projection.context)
     }
 
+    /**
+     * Runs a wait-until body with no control journal bound by delegating
+     * the poll loop to [InlineWait]: the predicate is this engine's own
+     * child iteration at each poll's path, and the loop state, the backoff
+     * and the wait events are InlineWait's. The entry keeps its signature
+     * because callers outside the journal-bound path reach the inline wait
+     * through it.
+     */
     suspend fun executeWaitUntilInline(
         scope: BlockShellScope.WaitUntilScope,
         block: BlockStepNode,
@@ -213,106 +218,24 @@ class BodyExecutionEngine(
         childShOptions: ShOptions,
         parentBodyPath: List<BlockSegment>,
         spanScope: SpanScope,
-    dispatcher: BodyChildDispatcher,
-    ): StepOutcome {
-        val overallStartMs = clock.now().toEpochMilli()
-        // Initial sleep before first poll
-        if (scope.initialRecurrencePeriod > 0) {
-            kotlinx.coroutines.delay(scope.initialRecurrencePeriod)
-        }
-
-        var currentBackoffMs = scope.initialRecurrencePeriod
-        val maxBackoffMs = scope.maxBackoffMs
-        var pollCount = 0
-
-        waitUntilPollLoop@ while (true) {
-            pollCount++
-            val pollAttemptPath = parentBodyPath + BlockSegment(pollCount, dev.rubentxu.pipeline.v2.domain.PluginStepId("wait-until-poll"))
-            val pollStartMs = clock.now().toEpochMilli()
-
-            val pollOutcome = invokeBodyChildren(
-                block = block,
-                runId = runId,
-                stageName = stageName,
-                stageIndex = stageIndex,
-                stepIndex = stepIndex,
-                childShOptions = childShOptions,
-                parentBodyPath = pollAttemptPath,
-                spanScope = spanScope,
-                dispatcher = dispatcher,
-            )
-
-            val pollDurationMs = clock.now().toEpochMilli() - pollStartMs
-
-            // ONE event per attempt, same rule as the durable branch: the
-            // poll's own record, with the measured duration and the evaluated
-            // verdict. There is no mirror emitted before the body runs.
-            eventSink.append(
-                WaitUntilPolled(
-                    eventId = idGenerator.next(),
-                    runId = runId.value,
-                    sequence = 0L,
-                    occurredAt = clock.now(),
-                    attempt = pollCount,
-                    durationMs = pollDurationMs,
-                    conditionResult = pollOutcome is StepOutcome.Success,
-                ),
-            )
-
-            when (pollOutcome) {
-                is StepOutcome.Success -> {
-                    // Condition satisfied. The terminal is projected from the
-                    // SAME algebra the durable branch projects it from, so
-                    // the wire token and the typed result cannot disagree
-                    // between the two branches.
-                    val completion = WaitUntilCompletion.Satisfied
-                    val totalDurationMs = clock.now().toEpochMilli() - overallStartMs
-                    eventSink.append(
-                        WaitUntilCompleted(
-                            eventId = idGenerator.next(),
-                            runId = runId.value,
-                            sequence = 0L,
-                            occurredAt = clock.now(),
-                            totalAttempts = pollCount,
-                            totalDurationMs = totalDurationMs,
-                            outcome = completion.wireOutcome,
-                        ),
-                    )
-                    return completion.toStepOutcome()
-                }
-                else -> {
-                    // Condition not satisfied (failure, unstable, etc.) — retry with backoff
-                    if (currentBackoffMs >= maxBackoffMs) {
-                        // THE CEILING IS THE DEADLINE. This poll ran with an
-                        // interval that had reached the ceiling, so it was the
-                        // LAST poll: the condition did not hold, and the wait
-                        // ends here. Same rule, same terminal and same message
-                        // as the durable branch, because both project it from
-                        // [WaitUntilCompletion].
-                        val completion = WaitUntilCompletion.DeadlineExceeded(
-                            attempt = pollCount,
-                            ceilingMs = maxBackoffMs,
-                        )
-                        val totalDurationMs = clock.now().toEpochMilli() - overallStartMs
-                        eventSink.append(
-                            WaitUntilCompleted(
-                                eventId = idGenerator.next(),
-                                runId = runId.value,
-                                sequence = 0L,
-                                occurredAt = clock.now(),
-                                totalAttempts = pollCount,
-                                totalDurationMs = totalDurationMs,
-                                outcome = completion.wireOutcome,
-                            ),
-                        )
-                        return completion.toStepOutcome()
-                    }
-                    // Exponential backoff: double currentBackoffMs, cap at maxBackoffMs
-                    currentBackoffMs = minOf(currentBackoffMs * 2, maxBackoffMs)
-                    kotlinx.coroutines.delay(currentBackoffMs)
-                }
-            }
-        }
+        dispatcher: BodyChildDispatcher,
+    ): StepOutcome = InlineWait(eventSink, clock, idGenerator).execute(
+        initialRecurrencePeriodMs = scope.initialRecurrencePeriod,
+        maxBackoffMs = scope.maxBackoffMs,
+        runId = runId,
+        parentBodyPath = parentBodyPath,
+    ) { pollBodyPath ->
+        invokeBodyChildren(
+            block = block,
+            runId = runId,
+            stageName = stageName,
+            stageIndex = stageIndex,
+            stepIndex = stepIndex,
+            childShOptions = childShOptions,
+            parentBodyPath = pollBodyPath,
+            spanScope = spanScope,
+            dispatcher = dispatcher,
+        )
     }
 
     /**
@@ -430,7 +353,7 @@ class BodyExecutionEngine(
                 // outcomes, all `StepKey`-blind. The waitUntil legacy loop (no
                 // waitUntilControlJournal) is the inline loop below, and it now
                 // applies the SAME rule — the backoff ceiling is the deadline —
-                // and projects its terminal from the same [WaitUntilCompletion]
+                // and projects its terminal from the same [dev.rubentxu.pipeline.v2.domain.durable.WaitUntilCompletion]
                 // algebra, so the two branches cannot diverge on when a wait
                 // ends or on how it says so.
                 val waitUntilControlOpId =

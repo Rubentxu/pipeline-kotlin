@@ -1,10 +1,8 @@
 package dev.rubentxu.pipeline.v2.runtime
 
 import dev.rubentxu.pipeline.v2.runtime.capture.BatchResult
-import dev.rubentxu.pipeline.v2.runtime.capture.BatchTakeBack
 import dev.rubentxu.pipeline.v2.runtime.capture.PreparedCapture
 import dev.rubentxu.pipeline.v2.runtime.capture.RetainedCaptureStore
-import dev.rubentxu.pipeline.v2.runtime.capture.abandonBatch
 import dev.rubentxu.pipeline.v2.runtime.capture.commitBatch
 import dev.rubentxu.pipeline.v2.artefacts.local.AntStyleGlob
 import dev.rubentxu.pipeline.v2.artefacts.local.GlobSelectionLimitExceeded
@@ -543,7 +541,9 @@ open class ArchiveArtifactsOperationsAdapter(
      * its path relative to [workspace] under the stage directory of this adapter's
      * stage identity, and only the commitment moves it there — a batch that fails
      * leaves the previous visible exactly where it was. Throws [ArchiveCaptureRefusal]
-     * (or an I/O failure) on the first file the store cannot honour.
+     * (or an I/O failure) on the first file the store cannot honour. The commitment
+     * of the staged batch — and the withdrawal of a batch that never committed —
+     * belongs to [CaptureTransaction], which this entry delegates to once staging ends.
      *
      * [limits], when the publication declares a budget, is consumed HERE — over the files
      * this capture selects and over the bytes it really retains. The bytes are charged
@@ -579,6 +579,11 @@ open class ArchiveArtifactsOperationsAdapter(
         val secureStaging = SecureStaging(runIdString, stageIdentity.name) { source, dest, expected, relativePath ->
             copyVerified(source, dest, expected, relativePath)
         }
+        // The commitment port binds this adapter's open entry, so a test subclass
+        // that overrides it still drives the withdrawal deterministically.
+        val transaction = CaptureTransaction(store, blobDir) { entries ->
+            commitBatch(store, blobDir, entries)
+        }
         try {
             var retainedBytes = 0L
             val layout = StagingLayout(workspace, workspaceReal, artifactDir, blobDir, retentionRoot)
@@ -595,67 +600,24 @@ open class ArchiveArtifactsOperationsAdapter(
                 staged.add(prepared)
             }
         } catch (failure: Exception) {
-            throw withdrawn(store.abandonBatch(blobDir, staged, failure), failure)
+            throw transaction.abandon(staged, failure)
         }
-        // The commitment is the store's: records, visibles and the adoption frontier
-        // move as one batch, under one namespace lock. The event the caller emits
-        // afterwards only announces what this call already published.
-        return when (val outcome = commitBatch(store, blobDir, staged)) {
-            is BatchResult.Committed -> CommittedCapture(staged.map { verifiedReceipt(it) })
-            is BatchResult.CommittedWithPendingCleanup -> {
-                // The batch committed: every receipt below resolves, so the caller
-                // announces the full set. The backup leftovers stay declared as
-                // pending instead of converting a published batch into a failure,
-                // and the cause travels with them: a leftover without its reason
-                // is a fact no consumer can diagnose.
-                CommittedCapture(
-                    staged.map { verifiedReceipt(it) },
-                    outcome.residue,
-                    outcome.cleanupCause,
-                )
-            }
-            is BatchResult.Withdrawn ->
-                throw withdrawn(BatchTakeBack(outcome.residue, outcome.conserved), outcome.cause)
-        }
+        return transaction.commit(staged)
     }
-
-    /**
-     * What one capture placed in the retention tree.
-     *
-     * Every receipt in [receipts] resolves through the retained-capture store: the
-     * announced set is the committed set. [pendingCleanup] names the stashed previous
-     * visibles a committed batch could not remove: removing them reconciles the store,
-     * and the captures stay valid either way. An empty list means nothing stayed behind.
-     */
-    internal data class CommittedCapture(
-        val receipts: List<CaptureReceipt>,
-        val pendingCleanup: List<Path> = emptyList(),
-        /**
-         * Why the stashed previous visibles stayed behind, with the rest suppressed
-         * after it. Null when nothing stayed behind: no diagnostic travels without
-         * leftovers to diagnose.
-         */
-        val cleanupCause: Throwable? = null,
-    )
 
     /**
      * The commitment this capture performs through its store.
      *
      * The seam exists so a test can drive the commitment into its withdrawal —
      * after a preparation no file-store fault can still fail — deterministically,
-     * with no timing involved.
+     * with no timing involved. [CaptureTransaction] binds this seam as its
+     * commitment port, so a subclass override still decides the commitment.
      */
     internal open fun commitBatch(
         store: RetainedCaptureStore,
         blobDir: Path,
         staged: List<PreparedCapture>,
     ): BatchResult = store.commitBatch(blobDir, staged)
-
-    private fun withdrawn(takeBack: BatchTakeBack, cause: Throwable): Throwable {
-        if (takeBack.residue.isNotEmpty()) cause.addSuppressed(ArchiveResiduePending(takeBack.residue))
-        if (takeBack.conserved.isNotEmpty()) cause.addSuppressed(ConservedAddresses(takeBack.conserved))
-        return cause
-    }
 
     private fun archiveFailedEvent(reason: String): dev.rubentxu.pipeline.v2.events.ArtifactArchiveFailed =
         dev.rubentxu.pipeline.v2.events.ArtifactArchiveFailed(
@@ -740,23 +702,5 @@ open class ArchiveArtifactsOperationsAdapter(
      */
     internal open fun readStoredBytesOnce(blob: Path, expectedSize: Long): ByteArray =
         ReceiptReader.readStoredBytesOnce(blob, expectedSize)
-
-    /**
-     * Mints the receipt of a committed entry.
-     *
-     * The identity was minted while staging and travelled with the entry through
-     * the commitment; the bytes it names are the ones the store re-validated
-     * before writing the record, so the receipt states only what the retention
-     * tree holds.
-     */
-    private fun verifiedReceipt(entry: PreparedCapture): CaptureReceipt =
-        CaptureReceipt(
-            captureId = ArtifactId(entry.captureId),
-            runId = entry.runId,
-            stageName = entry.stageName,
-            name = ArtifactName(entry.name),
-            blobId = BlobId(entry.sha256),
-            size = entry.size,
-        )
 
 }

@@ -6,7 +6,9 @@ import dev.rubentxu.pipeline.v2.credentials.local.LocalSecretStore.SecretStoreTa
 import dev.rubentxu.pipeline.v2.domain.CredentialsId
 import dev.rubentxu.pipeline.v2.domain.credentials.CredentialScope
 import dev.rubentxu.pipeline.v2.domain.credentials.SecretText
+import java.nio.file.Files
 import java.nio.file.Path
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -31,6 +33,16 @@ import org.junit.jupiter.api.Test
 class RotationCommitTest {
 
     private val id = CredentialsId("rotation")
+
+    /**
+     * The lock file the absent-store rows leave next to their path:
+     * taking the exclusive lock creates it, so each row removes it
+     * and the tree the test ran in stays as it was.
+     */
+    @AfterEach
+    fun removeAbsentLockSideEffect() {
+        Files.deleteIfExists(Path.of("a path this test never writes.lock"))
+    }
 
     /** A persistence over a path that holds no store file. */
     private fun absentPersistence(): StorePersistence = StorePersistence(

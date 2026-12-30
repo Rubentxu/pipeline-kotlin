@@ -634,6 +634,15 @@ class ServiceClient internal constructor(
     private val runOperations: RunOperations = RunOperations(exchange, schema)
 
     /**
+     * The provider sessions.
+     *
+     * The client owns the vocabulary; the provider session owns reading each session answer, on
+     * the exchange alone, so the session tramo has one owner and no operation reaches the whole
+     * client.
+     */
+    private val providerSession: ProviderSession = ProviderSession(exchange, schema)
+
+    /**
      * A client of the service at [endpoint], presenting [credential].
      *
      * The public shape of the client: a socket, the authorization that opens
@@ -891,7 +900,7 @@ class ServiceClient internal constructor(
     fun registerProvider(
         provider: String,
         keys: List<ServiceProviderKey>,
-    ): ServiceAnswer<ServiceProviderSession> = ServiceProviderOperations.registerProvider(this, provider, keys)
+    ): ServiceAnswer<ServiceProviderSession> = providerSession.registerProvider(provider, keys)
 
     /**
      * Asks the session [sessionId] whether a run is waiting for values, holding the call for at
@@ -902,7 +911,7 @@ class ServiceClient internal constructor(
      * `timed-out` while the service still holds the poll.
      */
     fun pollProvider(sessionId: String, waitMillis: Long): ServiceAnswer<ServiceProviderPoll> =
-        ServiceProviderOperations.pollProvider(this, sessionId, waitMillis)
+        providerSession.pollProvider(sessionId, waitMillis)
 
     /**
      * Answers what the poll asked: the [values] of exactly the asked keys, read from the source at
@@ -917,7 +926,7 @@ class ServiceClient internal constructor(
         revision: String,
         values: Map<String, String>,
     ): ServiceAnswer<ServiceProviderAck> =
-        ServiceProviderOperations.answerProvider(this, sessionId, requestId, revision, values)
+        providerSession.answerProvider(sessionId, requestId, revision, values)
 
     /**
      * Closes the session [sessionId] instead of letting its lease lapse.
@@ -926,7 +935,7 @@ class ServiceClient internal constructor(
      * is gone.
      */
     fun closeProvider(sessionId: String): ServiceAnswer<ServiceProviderAck> =
-        ServiceProviderOperations.closeProvider(this, sessionId)
+        providerSession.closeProvider(sessionId)
 
     /**
      * Registers a credential provider session named [provider].
@@ -952,7 +961,7 @@ class ServiceClient internal constructor(
      * allowed to start runs.
      */
     fun registerCredentialProvider(provider: String): ServiceAnswer<ServiceProviderSession> =
-        ServiceProviderOperations.registerCredentialProvider(this, provider)
+        providerSession.registerCredentialProvider(provider)
 
     /**
      * Asks the credential session [sessionId] whether a run is waiting for a credential, holding
@@ -963,7 +972,7 @@ class ServiceClient internal constructor(
      * waiting for it is denied: there is no fallback to another source.
      */
     fun pollCredentialProvider(sessionId: String, waitMillis: Long): ServiceAnswer<ServiceCredentialPoll> =
-        ServiceProviderOperations.pollCredentialProvider(this, sessionId, waitMillis)
+        providerSession.pollCredentialProvider(sessionId, waitMillis)
 
     /**
      * Hands the credential [value] over for the request [requestId], and nothing else.
@@ -981,7 +990,7 @@ class ServiceClient internal constructor(
      * another credential and an answer after the request expired are refused.
      */
     fun grantCredential(sessionId: String, requestId: String, value: ByteArray): ServiceAnswer<ServiceProviderAck> =
-        ServiceProviderOperations.grantCredential(this, sessionId, requestId, value)
+        providerSession.grantCredential(sessionId, requestId, value)
 
     /**
      * Refuses to hand out the credential asked by the request [requestId].
@@ -989,7 +998,7 @@ class ServiceClient internal constructor(
      * The run that was waiting is denied at once and does not fall back to another source.
      */
     fun denyCredential(sessionId: String, requestId: String): ServiceAnswer<ServiceProviderAck> =
-        ServiceProviderOperations.denyCredential(this, sessionId, requestId)
+        providerSession.denyCredential(sessionId, requestId)
 
     /**
      * Closes the credential session [sessionId] instead of letting its lease lapse.
@@ -998,7 +1007,7 @@ class ServiceClient internal constructor(
      * is gone.
      */
     fun closeCredentialProvider(sessionId: String): ServiceAnswer<ServiceProviderAck> =
-        ServiceProviderOperations.closeCredentialProvider(this, sessionId)
+        providerSession.closeCredentialProvider(sessionId)
 
     internal fun acknowledgement(result: JsonObject): ServiceAnswer<ServiceProviderAck> {
         val session = result.text("sessionId") ?: return ServiceAnswer.Unreadable("no sessionId")

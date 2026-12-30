@@ -140,7 +140,13 @@ open class PublishHtmlOperationsAdapter(
         val attributes = try {
             Files.readAttributes(reportDir, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
         } catch (_: NoSuchFileException) {
-            return missingDirectory(input)
+            // Only "no such file" is absence: the directory is judged missing, and
+            // the policy decides whether that absence skips or refuses.
+            return applyDecision(
+                input,
+                reportDir,
+                ReportSelection.decide(ReportSelection.DirectoryFacts.Missing, selectionPolicy(input)),
+            )
         } catch (e: IOException) {
             return refuse(
                 input,
@@ -200,36 +206,52 @@ open class PublishHtmlOperationsAdapter(
         } catch (e: IllegalArgumentException) {
             return refuse(input, "reportFiles glob '${input.reportFiles}' failed: ${e.message}", FailureKind.SCRIPT)
         }
-        // The entries the selection cannot publish are refused with their cause, and that
-        // refusal comes BEFORE the absence check: an entry that cannot be captured is not
-        // an absence, so `allowMissing` does not turn it into a skip.
+        // The facts are read here, in the order the decision consumes them: the entries
+        // no capture can take first, because that refusal comes BEFORE the absence
+        // check: an entry that cannot be captured is not an absence, so `allowMissing`
+        // does not turn it into a skip. Each matched file's size is read with its
+        // failure kept as a fact, so a size that cannot be read refuses under the same
+        // limit order it always did.
         val unpublishable = try {
-            unpublishableRefusal(input, reportDir)
+            unpublishableEntries(reportDir)
         } catch (e: IOException) {
             return refuse(input, "reportDir '${input.reportDir}' cannot be read: ${e.message}", FailureKind.INFRASTRUCTURE)
         }
-        if (unpublishable != null) return refuse(input, unpublishable, FailureKind.SCRIPT)
-        if (matched.isEmpty()) {
-            if (input.allowMissing) return skip(input, PublishHtmlSkipReason.NO_FILES_MATCHED)
-            return refuse(
-                input,
-                "reportFiles glob '${input.reportFiles}' matched no files under '${input.reportDir}'",
-                FailureKind.SCRIPT,
-            )
-        }
-        try {
-            publishLimitRefusal(matched)?.let { return refuse(input, it, FailureKind.SCRIPT) }
-        } catch (e: IOException) {
-            return refuse(input, "report files cannot be read: ${e.message}", FailureKind.INFRASTRUCTURE)
-        }
-
-        return capture(input, reportDir, matched)
+        val facts = ReportSelection.DirectoryFacts.Present(
+            matched = matched.map { path -> matchedFileFact(path) },
+            unpublishable = unpublishable,
+        )
+        return applyDecision(input, reportDir, ReportSelection.decide(facts, selectionPolicy(input)))
     }
 
-    /** Skip with the missing-directory reason when `allowMissing` allows it, a failure otherwise. */
-    private fun missingDirectory(input: PublishHtmlInput): PublishHtmlResult {
-        if (input.allowMissing) return skip(input, PublishHtmlSkipReason.DIRECTORY_MISSING)
-        return refuse(input, "reportDir '${input.reportDir}' does not exist", FailureKind.SCRIPT)
+    /** The request policy the selection judges this publication under. */
+    private fun selectionPolicy(input: PublishHtmlInput): ReportSelection.Policy = ReportSelection.Policy(
+        allowMissing = input.allowMissing,
+        limits = limits,
+        reportDir = input.reportDir,
+        reportFiles = input.reportFiles,
+    )
+
+    /** One matched file as the selection receives it: where it is, whether it is a link, and what reading its size answered. */
+    private fun matchedFileFact(path: Path): ReportSelection.MatchedFile = ReportSelection.MatchedFile(
+        path = path,
+        isSymbolicLink = Files.isSymbolicLink(path),
+        size = try {
+            ReportSelection.FileSize.Read(Files.size(path))
+        } catch (e: IOException) {
+            ReportSelection.FileSize.Unreadable(e.message)
+        },
+    )
+
+    /** Performs the effect the selection decided: the skip, the refusal, or the capture. */
+    private fun applyDecision(
+        input: PublishHtmlInput,
+        reportDir: Path,
+        decision: ReportSelection.Decision,
+    ): PublishHtmlResult = when (decision) {
+        is ReportSelection.Decision.Skip -> skip(input, decision.reason)
+        is ReportSelection.Decision.Reject -> refuse(input, decision.message, decision.kind)
+        is ReportSelection.Decision.Select -> capture(input, reportDir, decision.matched)
     }
 
     private fun skip(input: PublishHtmlInput, reason: PublishHtmlSkipReason): PublishHtmlSkipped {
@@ -254,49 +276,6 @@ open class PublishHtmlOperationsAdapter(
     }
 
     /**
-     * The reason this match cannot be published, or null when it can: a symbolic link
-     * carries bytes from wherever it points, and a publication has a ceiling on how many
-     * files and bytes it holds, so a runaway directory is refused instead of captured.
-     */
-    private fun publishLimitRefusal(matched: List<Path>): String? {
-        if (matched.size > limits.maxFiles) {
-            return "the report matches ${matched.size} files, over the limit of ${limits.maxFiles} per publication"
-        }
-        var total = 0L
-        for (file in matched) {
-            if (Files.isSymbolicLink(file)) {
-                return "reportDir contains symlink at '$file'; refusing for safety"
-            }
-            val size = Files.size(file)
-            if (size > limits.maxFileBytes) {
-                return "'$file' holds $size bytes, over the limit of ${limits.maxFileBytes} per file"
-            }
-            total += size
-            if (total > limits.maxTotalBytes) {
-                return "the report holds more than ${limits.maxTotalBytes} bytes in total, over the limit per publication"
-            }
-        }
-        return null
-    }
-
-    /**
-     * The refusal that names the entry the publication cannot capture, or null when
-     * every entry of the tree can be captured.
-     *
-     * The cause travels with the entry: a reader who is told that a symlink was refused
-     * knows which tree to fix, and one who is told only that the report failed has to
-     * go and look for it.
-     */
-    private fun unpublishableRefusal(input: PublishHtmlInput, reportDir: Path): String? {
-        val unpublishable = unpublishableEntries(reportDir)
-        if (unpublishable.isEmpty()) return null
-        val first = unpublishable.first()
-        val more = if (unpublishable.size > 1) " and ${unpublishable.size - 1} more" else ""
-        return "reportDir '${input.reportDir}' contains ${first.kind} at '${first.path}'$more; " +
-            "publishHTML captures regular files and refuses a report tree that holds an entry it cannot capture"
-    }
-
-    /**
      * The entries of the tree that the publication cannot capture.
      *
      * A publication captures regular files. A directory is a container: the walk
@@ -306,8 +285,8 @@ open class PublishHtmlOperationsAdapter(
      * capture, and the selection leaves it out of the manifest without saying so;
      * naming it here is what turns that silence into a cause.
      */
-    private fun unpublishableEntries(reportDir: Path): List<UnpublishableEntry> {
-        val unpublishable = mutableListOf<UnpublishableEntry>()
+    private fun unpublishableEntries(reportDir: Path): List<ReportSelection.UnpublishableEntry> {
+        val unpublishable = mutableListOf<ReportSelection.UnpublishableEntry>()
         try {
             Files.walk(reportDir).use { stream ->
                 stream.forEach { path ->
@@ -317,7 +296,7 @@ open class PublishHtmlOperationsAdapter(
                         LinkOption.NOFOLLOW_LINKS,
                     )
                     if (attributes.isRegularFile || attributes.isDirectory) return@forEach
-                    unpublishable += UnpublishableEntry(
+                    unpublishable += ReportSelection.UnpublishableEntry(
                         path = path,
                         kind = if (attributes.isSymbolicLink) "symlink" else "special file",
                     )
@@ -328,9 +307,6 @@ open class PublishHtmlOperationsAdapter(
         }
         return unpublishable.sortedBy { it.path.toString() }
     }
-
-    /** One entry of the tree that the publication cannot capture, and what it is. */
-    private data class UnpublishableEntry(val path: Path, val kind: String)
 
     /**
      * The archive capture the publication is secured with, in its single-use zone.

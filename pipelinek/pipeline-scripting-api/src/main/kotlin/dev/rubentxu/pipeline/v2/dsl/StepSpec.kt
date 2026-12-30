@@ -808,7 +808,7 @@ sealed interface StepSpec : dev.rubentxu.pipeline.v2.domain.durable.StepSpec {
         val step: StepSpec,
     ) : StepSpec {
         init {
-            require(slotName.isNotBlank()) { "StepSpec.Slot.slotName must not be blank" }
+            BlockContract.requireSlotName(slotName)
         }
 
         override val name: String get() = "slot"

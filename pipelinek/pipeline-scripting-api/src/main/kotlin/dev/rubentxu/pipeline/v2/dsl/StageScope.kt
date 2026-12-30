@@ -37,7 +37,7 @@ open class StageScope(
         require(declared.size == 1) {
             "A slot names exactly one step: '$name' names ${declared.size}"
         }
-        sequence.declare(StepSpec.Slot(slotName = name, step = declared.single()))
+        sequence.declare(BlockContract.slot(slotName = name, step = declared.single()))
     }
 
     fun deleteDir(path: String = ".") {
@@ -408,7 +408,7 @@ open class StageScope(
                 "evaluate. Declare the step that decides the condition, for example: " +
                 "waitUntil { sh(\"test -f marker\") }."
         }
-        sequence.declare(StepSpec.WaitUntilBlock(
+        sequence.declare(BlockContract.waitUntil(
             initialRecurrencePeriod = initialRecurrencePeriod,
             maxBackoffMs = maxBackoffMs,
             body = inner.steps(),
@@ -437,7 +437,7 @@ open class StageScope(
     fun timestamps(block: StepBodyScope.() -> Unit) {
         val inner = blockScope("timestamps")
         inner.block()
-        sequence.declare(StepSpec.Timestamps(steps = inner.steps()))
+        sequence.declare(BlockContract.timestamps(steps = inner.steps()))
     }
 
     // =============================================================================
@@ -635,7 +635,7 @@ open class StageScope(
     fun timeout(time: Long, unit: String, block: StepBodyScope.() -> Unit) {
         val inner = blockScope("timeout")
         inner.block()
-        sequence.declare(StepSpec.TimeoutBlock(time = time, unit = unit, steps = inner.steps()))
+        sequence.declare(BlockContract.timeout(time = time, unit = unit, steps = inner.steps()))
     }
 
     /**
@@ -657,7 +657,7 @@ open class StageScope(
     fun retry(count: Int, block: StepBodyScope.() -> Unit) {
         val inner = blockScope("retry")
         inner.block()
-        sequence.declare(StepSpec.RetryBlock(count = count, conditions = null, steps = inner.steps()))
+        sequence.declare(BlockContract.retry(count = count, steps = inner.steps()))
     }
 
     // =============================================================================

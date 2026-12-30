@@ -125,7 +125,7 @@ internal class StepSequence {
         body: List<StepSpec>,
     ) {
         declared.add(
-            StepSpec.Lock(
+            BlockContract.lock(
                 resource = resource,
                 timeoutSeconds = timeoutSeconds,
                 reason = reason,

@@ -230,7 +230,8 @@ internal fun runServeVerb(args: Array<String>, out: PrintStream, err: PrintStrea
 
     // Lifecycle: serve until stopped. The boundary says what the service
     // SERVES, and the sealed composition serves the tool sessions with the
-    // credential ones: the printed word follows the composition, not the flag.
+    // credential ones: the mode is decided once, from the two opt-ins, and
+    // the printed word follows the composition, not the flags.
     return try {
         serveUntilStopped(
             service,
@@ -239,8 +240,7 @@ internal fun runServeVerb(args: Array<String>, out: PrintStream, err: PrintStrea
             invocation.authorizationPath,
             policy,
             out,
-            invocation.credentialSessions,
-            invocation.toolSessions || invocation.credentialSessions,
+            ServeSessionModes.of(invocation.credentialSessions, invocation.toolSessions),
         )
     } catch (failure: ServeCompositionCloseException) {
         reportServeCloseFailures(failure, err)
@@ -508,8 +508,7 @@ private fun serveUntilStopped(
     authorizationPath: Path,
     policy: ServiceRunDeclaration,
     out: PrintStream,
-    credentialSessions: Boolean,
-    toolSessions: Boolean = false,
+    sessions: ServeSessionModes,
 ): CliExit {
     val server = service.server
     val shutdown = Thread({
@@ -522,9 +521,10 @@ private fun serveUntilStopped(
     Runtime.getRuntime().addShutdownHook(shutdown)
     try {
         out.println("pipelinek service listening on ${substrate.socketPath}")
-        describeBoundary(out, profile, authorizationPath, service.authorizationCount, credentialSessions, toolSessions)
-        describeRuns(out, policy)
-        describeSubstrate(out, service.storePurpose)
+        ServeMessages.boundaryLines(profile, authorizationPath, service.authorizationCount, sessions)
+            .forEach { line -> out.println(line) }
+        ServeMessages.runsLines(policy).forEach { line -> out.println(line) }
+        ServeMessages.substrateLines(service.storePurpose).forEach { line -> out.println(line) }
         server.serve()
     } finally {
         try {
@@ -540,7 +540,7 @@ private fun serveUntilStopped(
 
 /** Tells the steps of a failed closing by step and kind: no failure message travels. */
 private fun reportServeCloseFailures(failure: ServeCompositionCloseException, err: PrintStream) {
-    failure.failures.forEach { step -> err.println("service close failed at ${step.step}: ${step.kind}") }
+    ServeMessages.closeFailureLines(failure.failures).forEach { line -> err.println(line) }
 }
 
 /**
@@ -550,41 +550,15 @@ private fun reportServeCloseFailures(failure: ServeCompositionCloseException, er
  * usage, then the exit the taxonomy declares for the error.
  */
 private fun refuseServeRequest(error: CliError, err: PrintStream): CliExit {
-    err.println(error.refusalLines("serve").joinToString("\n"))
-    err.println(SERVE_USAGE)
+    ServeMessages.refusalLines(error).forEach { line -> err.println(line) }
     return error.toCliExit()
 }
 
 /**
- * The boundary the service declares, printed when it starts.
+ * Prints the boundary the service declares when it starts.
  *
- * ## Why this is printed at all
- *
- * Because a boundary nobody reads is a boundary nobody knows, and the
- * operator is the one who has to know: a service that answers questions over
- * a socket has to say what it takes to be one of its clients. The words are
- * the SAME promise the profile makes in the code, written out where the
- * operator sees them.
- *
- * ## What the `trusted-local` promise says
- *
- * That the boundary is the FILE SYSTEM: the socket is `rw-------` in a
- * directory that grants nothing to the group or to others, so any process of
- * the same user may open it, and the token that guards the questions is in a
- * file that any of those processes may read. The token separates IDENTITIES
- * THE OPERATOR NAMES —a client that presents it from a client that does not—
- * and it does not separate two processes of the same user. The JVM does not
- * expose the credentials of the peer of a Unix socket, so nothing in this
- * build can.
- *
- * ## What the `private-auth` promise says
- *
- * That the authorization is NOT on the disk: it was read from the standard
- * input and the service wrote it nowhere, so there is no file for a process
- * of the same user to read. It does not isolate processes either: a process
- * of the same user that reads the service's standard input while it starts
- * takes the authorization. The token separates the same identities the
- * operator names, and it separates no two processes.
+ * The words themselves belong to the messages of the service; this entry keeps the shape
+ * its consumers already call, with the session opt-ins read as the mode they compose.
  */
 internal fun describeBoundary(
     out: PrintStream,
@@ -594,108 +568,8 @@ internal fun describeBoundary(
     credentialSessions: Boolean,
     toolSessions: Boolean = false,
 ) {
-    out.println("trust-profile ${profile.word}")
-    out.println(
-        when (profile) {
-            ServiceTrustProfile.TrustedLocal ->
-                "boundary file-system: any process of the same user may open this socket, and " +
-                    "the authorization is in a file that any of them may read; the token " +
-                    "separates the identities the operator names, not two processes of the " +
-                    "same user"
-
-            ServiceTrustProfile.PrivateAuth ->
-                "boundary not-on-disk: the authorization was read from the standard input and " +
-                    "was written nowhere, and a process of the same user that reads the " +
-                    "standard input while the service starts takes it; the token separates " +
-                    "the identities the operator names, not two processes of the same user"
-        },
-    )
-    if (profile == ServiceTrustProfile.TrustedLocal) {
-        out.println(
-            "authorizations $authorizationCount in $authorizationPath; " +
-                "a client presents the token of one of them",
-        )
-    }
-    out.println(
-        if (credentialSessions) {
-            "credential-sessions served: the local credential store was NOT opened; every " +
-                "credential of every run comes from the controller that registered its session"
-        } else {
-            "credential-sessions closed: a run may not name a credential provider, and the " +
-                "local credential store is the only source of a credential"
-        },
-    )
-    out.println(
-        if (toolSessions) {
-            "tool-sessions served: a run may name a tool provider, and the tools it asks for " +
-                "come from the controller that registered its session"
-        } else {
-            "tool-sessions closed: a run may not name a tool provider, and the installations " +
-                "of this machine are the only source of a tool"
-        },
-    )
-}
-
-/**
- * What this service may start, printed when it starts.
- *
- * ## Why this is printed at all
- *
- * Because a service that may start runs has to say WHICH runs it may start,
- * and the operator is the one who has to know it: the directories, the
- * deadline, the budget and the network are the whole promise, and a promise
- * nobody reads is a promise nobody knows.
- *
- * ## Why a service without `--scripts` says so
- *
- * Because a service that could start nothing has to be told apart from a
- * service that could start everything: the first one answers questions and
- * refuses starts, and the operator has to know which of the two is running.
- */
-private fun describeRuns(
-    out: PrintStream,
-    policy: ServiceRunDeclaration,
-) {
-    val scriptsRoot = policy.scriptsRoot
-    if (scriptsRoot == null) {
-        out.println("runs none: this service answers questions and starts no run")
-        return
-    }
-    out.println("scripts $scriptsRoot")
-    out.println("workspaces ${policy.workspacesRoot ?: "the product's own scratch"}")
-    out.println("run-deadline-ms ${policy.deadlineMillis}")
-    out.println("start-deadline-ms ${policy.startDeadlineMillis}")
-    out.println("max-supervised-runs ${policy.maxSupervisedRuns}")
-    out.println("run-network ${if (policy.allowNetwork) "allowed" else "denied"}")
-}
-
-/**
- * The lane the substrate was opened in, printed when the service starts.
- *
- * ## Why this is printed at all
- *
- * Because a service that WRITES to the substrate is a different thing from
- * one that only reads it, and the operator is the one who has to know: the
- * file is the operator's, and a service that writes into it does so
- * because somebody granted the right to cancel runs.
- *
- * The declaration is about the SERVICE, not about the file's permissions:
- * a file that cannot be written is refused at startup, and a service that
- * says it writes is a service that did open the write door.
- */
-private fun describeSubstrate(out: PrintStream, purpose: EventStorePurpose) {
-    when (purpose) {
-        EventStorePurpose.Write -> out.println(
-            "substrate read-write: this service writes the terminal of a cancelled run",
-        )
-
-        EventStorePurpose.Read -> out.println(
-            "substrate read-only: this service reads the store it was given",
-        )
-
-        EventStorePurpose.Produce -> out.println(
-            "substrate read-write: this service writes the events of the runs it starts",
-        )
-    }
+    val sessions = ServeSessionModes.of(credentialSessions, toolSessions)
+    ServeMessages.boundaryLines(profile, authorizationPath, authorizationCount, sessions)
+        .forEach { line -> out.println(line) }
 }
 

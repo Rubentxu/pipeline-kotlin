@@ -19,7 +19,6 @@ import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
@@ -315,8 +314,8 @@ internal data class ServiceCollaborators(
  */
 
 /** Slice of a state wait, and how many slices it may take before declaring itself unmet. */
-private const val STATE_SLICE_MILLIS: Long = 25L
-private const val MAX_STATE_SLICES: Int = 400
+internal const val STATE_SLICE_MILLIS: Long = 25L
+internal const val MAX_STATE_SLICES: Int = 400
 
 /**
  * How many cleanup diagnoses the supervisor retains for a reader to ask after.
@@ -333,7 +332,7 @@ private const val MAX_CLEANUP_FAILURE_DIAGNOSES: Int = 64
  * the slice bound. False when the bound runs out first, so a wait on a state that
  * never arrives fails instead of hanging.
  */
-private fun awaitMonitorState(monitor: Any, reached: () -> Boolean): Boolean {
+internal fun awaitMonitorState(monitor: Any, reached: () -> Boolean): Boolean {
     synchronized(monitor) {
         var waits = 0
         while (!reached() && waits < MAX_STATE_SLICES) {
@@ -536,41 +535,14 @@ internal class ServiceRunSupervisor(
     }
 
     /**
-     * The lock that guards the state of the archive.
+     * The training and the publishing of the shared class archive.
      *
-     * The state is two facts --whether a child is training the archive, and
-     * whether the archive is already trained-- and they are read TOGETHER: a
-     * child that asks for the archive while another one is training it has to
-     * be told that it only reads it, and the answer is the same whether the
-     * training is over or not.
+     * The state of the archive --whether a child is training it, and whether
+     * it is already trained-- lives there with the file effects that settle
+     * it, and this supervisor only asks it for the file a training child
+     * writes and tells it, when a child ends, to publish what that child wrote.
      */
-    private val archiveLock = Any()
-
-    /**
-     * Whether a child is writing the shared class archive right now.
-     *
-     * ## Why only ONE child writes it
-     *
-     * Because the archive is a hundred megabytes and the child that writes it
-     * pays for the write: a service with four children training at once would
-     * write four archives to learn one thing.
-     *
-     * ## Why a child that fails does not close the door forever
-     *
-     * Because the flag is about the TRAINING and not about the archive: a
-     * child that died before writing the archive leaves the archive as it
-     * was, and the next child is free to train it. The archive is a cache,
-     * and a cache that nobody fills is a slow start, not a broken service.
-     */
-    private var archiveTraining = false
-
-    /**
-     * Whether the shared class archive was published.
-     *
-     * It is the fact that ends the training: once the archive holds the
-     * classes the children need, no child writes it again.
-     */
-    private var archiveTrained = false
+    private val archivePublisher = ArchivePublisher(sharedArchive = command.sharedArchive)
 
     /**
      * Whether the archive of the distribution is already trained.
@@ -581,7 +553,7 @@ internal class ServiceRunSupervisor(
      * to train an archive that is already trained.
      */
     internal val archiveIsTrained: Boolean
-        get() = synchronized(archiveLock) { archiveTrained }
+        get() = archivePublisher.isTrained
 
     /**
      * The preparation of every start this supervisor launches.
@@ -599,7 +571,7 @@ internal class ServiceRunSupervisor(
         runPolicy = runPolicy,
         limits = limits,
         supervisionRoot = supervisionRoot,
-        trainingArchiveFor = { supervisionId -> trainingArchiveFor(supervisionId) },
+        trainingArchiveFor = archivePublisher::trainingArchiveFor,
     )
 
     /**
@@ -615,13 +587,13 @@ internal class ServiceRunSupervisor(
      * published, so the file already holds what the training child wrote.
      * False when the bound of slices runs out first.
      */
-    internal fun awaitArchiveTrained(): Boolean = awaitMonitorState(archiveLock) { archiveTrained }
+    internal fun awaitArchiveTrained(): Boolean = archivePublisher.awaitTrained()
 
     /**
      * Waits until the training episode is over: the archive published, or the
      * child gone and its file removed. False when the bound of slices runs out.
      */
-    internal fun awaitArchiveTrainingSettled(): Boolean = awaitMonitorState(archiveLock) { !archiveTraining }
+    internal fun awaitArchiveTrainingSettled(): Boolean = archivePublisher.awaitTrainingSettled()
 
     /**
      * Starts the run [request] asks for.
@@ -966,7 +938,7 @@ internal class ServiceRunSupervisor(
             // The archive the child was writing is published BEFORE anything
             // else, because the child is already gone: the JVM wrote the
             // archive when it exited, and the file it wrote is whole.
-            runCleanup("publish-archive") { publishArchive(training) }
+            runCleanup("publish-archive") { archivePublisher.publish(training) }
             ownership.closeLeaseOnce()
             runCleanup("close-run") { closeRunWithoutTerminal(supervision, end) }
             runCleanup("supervision-over") { supervision.over(supervised) }
@@ -1023,125 +995,6 @@ internal class ServiceRunSupervisor(
         val kind = failure.javaClass.simpleName
         val message = failure.message?.trim().orEmpty()
         return if (message.isBlank()) kind else "$kind: $message"
-    }
-
-    /**
-     * The file the child that TRAINS the shared class archive writes it to,
-     * or null when this child does not train it.
-     *
-     * ## Why the child that compiles is the one that trains
-     *
-     * Because the archive is a record of the classes a JVM loaded, and the
-     * only process that loads the Kotlin compiler is the one that compiles a
-     * script. The service never compiles --the child does-- so the archive of
-     * a distribution that only ever served runs knows nothing about the
-     * compiler, and every child pays more than a second to read those classes
-     * from the jar. The first child loads them anyway, and the archive it
-     * leaves behind is the one the next children read.
-     *
-     * ## Why the file is the child's OWN
-     *
-     * Because the child writes it at its exit, and a reader that finds the
-     * archive half written finds a JVM that refuses to start. The child
-     * writes to a file of its own and the supervisor renames it over the
-     * archive: the rename is atomic, so a reader sees the old archive or the
-     * new one, never a file that is being written.
-     *
-     * ## Why the file is created BEFORE the child starts
-     *
-     * Because the JVM refuses to start when it cannot write the archive it
-     * was told to write. A child that cannot be launched is a run that does
-     * not start, and an archive that cannot be written is a slow start.
-     */
-    private fun trainingArchiveFor(supervisionId: String): Path? {
-        val archive = command.sharedArchive ?: return null
-        synchronized(archiveLock) {
-            // The archive is trained once: a child that arrives when the
-            // archive is already trained reads it, and a child that arrives
-            // while another one trains it reads it too. The child that trains
-            // it is the one that pays for the write, and there is one.
-            if (archiveTrained || archiveTraining) return null
-            archiveTraining = true
-        }
-        val target = Path.of(archive)
-        val temporary = target.resolveSibling(target.fileName.toString() + "." + supervisionId + ".tmp")
-        return try {
-            Files.write(temporary, ByteArray(0))
-            temporary
-        } catch (_: Exception) {
-            // The archive cannot be written: this child does not train it, and
-            // the next one is free to try again.
-            synchronized(archiveLock) { archiveTraining = false }
-            null
-        }
-    }
-
-    /**
-     * Publishes the archive the child wrote, when it wrote one.
-     *
-     * ## Why the rename and not a copy
-     *
-     * Because a copy is a file that is written while the readers are reading
-     * it, and the reader that finds a half written archive finds a JVM that
-     * refuses to start. The rename is atomic: the archive is either the one
-     * the distribution had or the one the child wrote, and never a file that
-     * is in between.
-     *
-     * ## Why a failure is not the service's failure
-     *
-     * Because the archive is a cache and the run is not: a run that cannot
-     * train the archive still runs, and it starts a second later. The
-     * service keeps serving, and the next child may try again.
-     */
-    private fun publishArchive(temporary: Path?) {
-        val file = temporary ?: return
-        val archive = command.sharedArchive ?: return
-        try {
-            // The file has to hold something: the child creates it before it
-            // starts, and a child that died before it wrote leaves it EMPTY.
-            // An archive with no size is not an archive, and a child that maps
-            // one starts a JVM that warns about an archive it cannot read.
-            if (!Files.exists(file) || Files.size(file) == 0L) {
-                deleteQuietly(file)
-                return
-            }
-            val target = Path.of(archive)
-            try {
-                Files.move(
-                    file,
-                    target,
-                    StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE,
-                )
-            } catch (_: Exception) {
-                // A filesystem that cannot rename atomically still renames: the
-                // move without the flag is a rename on the same filesystem.
-                Files.move(file, target, StandardCopyOption.REPLACE_EXISTING)
-            }
-            synchronized(archiveLock) { archiveTrained = true }
-        } catch (failure: Exception) {
-            deleteQuietly(file)
-            // The failure travels to the closing step that called this one,
-            // which tells it as a cleanup diagnosis: publishing was
-            // attempted, and it did not land.
-            throw failure
-        } finally {
-            synchronized(archiveLock) { archiveTraining = false }
-        }
-    }
-
-    /**
-     * Deletes [file] and says nothing about it.
-     *
-     * A leftover temporary file is not a fact the service has to keep, and a
-     * file that cannot be deleted is not a reason to stop serving.
-     */
-    private fun deleteQuietly(file: Path) {
-        try {
-            Files.deleteIfExists(file)
-        } catch (_: Exception) {
-            // Nothing to do.
-        }
     }
 
     /**

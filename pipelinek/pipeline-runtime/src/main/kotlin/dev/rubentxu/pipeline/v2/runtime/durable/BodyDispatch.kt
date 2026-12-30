@@ -3,15 +3,12 @@ package dev.rubentxu.pipeline.v2.runtime.durable
 import dev.rubentxu.pipeline.v2.domain.IdGenerator
 import dev.rubentxu.pipeline.v2.runtime.SpanScope
 import dev.rubentxu.pipeline.v2.runtime.durable.credentials.CredentialLeaseAdmission
-import dev.rubentxu.pipeline.v2.runtime.durable.credentials.CredentialScopeCleanup
-import dev.rubentxu.pipeline.v2.runtime.durable.credentials.LeaseAdmission
 import dev.rubentxu.pipeline.v2.domain.BlockSegment
 import dev.rubentxu.pipeline.v2.domain.BlockStepNode
 import dev.rubentxu.pipeline.v2.domain.FailureKind
 import dev.rubentxu.pipeline.v2.domain.PipelineFailure
 import dev.rubentxu.pipeline.v2.domain.RunId
 import dev.rubentxu.pipeline.v2.domain.StepOutcome
-import dev.rubentxu.pipeline.v2.domain.credentials.CredentialBindingSpec
 import dev.rubentxu.pipeline.v2.domain.durable.Clock
 import dev.rubentxu.pipeline.v2.domain.step.BodyPolicyResolution
 import dev.rubentxu.pipeline.v2.domain.step.BodyPolicyResolver
@@ -81,6 +78,22 @@ internal class BodyDispatch(
     // live with their own owner; this dispatch only routes the activation through it.
     private val environmentPin = EnvironmentPin(invocationRecord)
 
+    // The environment activation preamble: pinning, tool and credential
+    // acquisition in order, the body under the composed environment and the
+    // inverse-order release live with their own owner; this dispatch only
+    // routes the activation through it.
+    private val environmentBody = EnvironmentBody(
+        environmentPin = environmentPin,
+        environmentProvider = environmentProvider,
+        toolProvider = toolProvider,
+        leaseAdmission = leaseAdmission,
+        credentialBody = credentialBody,
+        bodyExecutionEngine = bodyExecutionEngine,
+        eventSink = eventSink,
+        clock = clock,
+        idGenerator = idGenerator,
+    )
+
     @Suppress("LongParameterList") // Every argument is named and read once; the alternative
     // would be a holder that exists only to satisfy a counting rule.
     suspend fun dispatchBody(
@@ -140,7 +153,7 @@ internal class BodyDispatch(
                 spanScope = scopeInBody,
                 reentry = reentry,
             )
-            is BodyExecutionProjection.EnvironmentActivation -> return executeEnvironmentActivatedBody(
+            is BodyExecutionProjection.EnvironmentActivation -> return environmentBody.execute(
                 reference = projection.reference,
                 block = block,
                 runId = runId,
@@ -214,8 +227,9 @@ internal class BodyDispatch(
         // engine delegation or inline loops, and the bracketed bookends) lives in
         // BodyExecutionEngine; this class composes it with the projected
         // scope decided above. The credential-lease path composes through
-        // [CredentialBody.execute] and the tool path through [ToolBody.execute],
-        // each that preamble's own owner.
+        // [CredentialBody.execute], the tool path through [ToolBody.execute]
+        // and the environment path through [EnvironmentBody.execute], each
+        // that preamble's own owner.
         val bodyOutcome = bodyExecutionEngine.executeScope3b(
             scope = scope,
             block = block,
@@ -282,264 +296,5 @@ internal class BodyDispatch(
             }
         }
         return result.outcome
-    }
-
-    /**
-     * The ONE body-child invocation loop (B10 / W1d).
-     *
-     * Every body-bearing Step re-enters the engine here: a plain scope, a retry attempt and
-     * a credential lease all dispatch their children through this function, keyed by the
-     * length-prefixed bodyPath (exactly-once). Before W1d there were THREE copies of
-     * this loop — one beside the body dispatch, one in the retry-aware path and one in the
-     * credential path — and each copy was a place where a block Step could acquire execution
-     * semantics the shared engine did not know about.
-     *
-     * Semantics: children run in declaration order under [childShOptions] and
-     * [executionContext]; the first Failure or Unstable stops the body and is returned;
-     * otherwise the body outcome is [StepOutcome.Success].
-     */
-    @Suppress("LongParameterList") // Every argument is named and read once; the alternative
-    // would be a holder that exists only to satisfy a counting rule.
-    private suspend fun invokeBodyChildren(
-        block: BlockStepNode,
-        runId: RunId,
-        stageName: String,
-        stageIndex: Int,
-        stepIndex: Int,
-        childShOptions: ShOptions,
-        parentBodyPath: List<BlockSegment>,
-        spanScope: SpanScope,
-        reentry: BodyChildDispatcher,
-        leaseBindings: List<CredentialBindingSpec> = emptyList(),
-    ): StepOutcome = bodyExecutionEngine.invokeBodyChildren(
-        block = block,
-        runId = runId,
-        stageName = stageName,
-        stageIndex = stageIndex,
-        stepIndex = stepIndex,
-        childShOptions = childShOptions,
-        parentBodyPath = parentBodyPath,
-        spanScope = spanScope,
-        leaseBindings = leaseBindings,
-        dispatcher = reentry,
-    )
-
-    /**
-     * A reusable environment activation as a body PREAMBLE, composing the
-     * tool and credential preambles under one rule.
-     *
-     * The reference is resolved first — a lookup that acquires nothing — and
-     * the definition is checked on its own before anything is acquired, so a
-     * definition that contradicts itself refuses without leasing a secret or
-     * activating a tool. The definition the first entry resolves is journaled
-     * by its pinned identity before anything is acquired, and a later entry
-     * resolves that identity instead of the declared reference, so a catalogue
-     * that moved cannot silently change the environment a resumed run
-     * continues with; a pinned identity no provider can answer refuses the
-     * scope by name instead. Tools are acquired next and composed over the
-     * parent; only then are the credentials leased, so a tool refusal never
-     * opens the store. Release runs in the reverse order of acquisition on
-     * every path out of the scope: the credential lease closes first, then
-     * the tool handles, when the body succeeded, failed or was cancelled.
-     * The credential cleanup outcome folds with the body's outcome exactly
-     * as a plain credential lease does; tool handles close without failing
-     * the scope, by their own contract.
-     *
-     * The children launch under options derived from the stage's own — the
-     * parent value is copied, never mutated — so a nested activation shadows
-     * the outer one name by name and siblings cannot observe one another.
-     * The context they receive records identities only.
-     */
-    @Suppress("LongParameterList") // Every argument is named and read once; the alternative
-    // would be a holder that exists only to satisfy a counting rule.
-    private suspend fun executeEnvironmentActivatedBody(
-        reference: dev.rubentxu.pipeline.v2.domain.environment.EnvironmentReference,
-        block: BlockStepNode,
-        runId: RunId,
-        stageName: String,
-        stageIndex: Int,
-        stepIndex: Int,
-        stageShOptions: ShOptions,
-        parentBodyPath: List<BlockSegment>,
-        spanScope: SpanScope,
-        reentry: BodyChildDispatcher,
-    ): StepOutcome {
-        val pinOperationId = environmentPin.operationId(runId, stageIndex, stepIndex, parentBodyPath)
-        val recordedPin = environmentPin.read(pinOperationId)
-        val effectiveReference = when (val entry = environmentPin.entryHead(recordedPin, reference)) {
-            is EnvironmentPin.EnvironmentEntryHead.Resolved -> entry.effectiveReference
-            is EnvironmentPin.EnvironmentEntryHead.Unreadable ->
-                return refuseEnvironmentActivation(block, runId, stageIndex, stepIndex, entry.refusal)
-        }
-        val definition = when (val resolution = environmentProvider.resolve(effectiveReference)) {
-            is dev.rubentxu.pipeline.v2.domain.environment.EnvironmentResolution.Resolved ->
-                resolution.definition
-            is dev.rubentxu.pipeline.v2.domain.environment.EnvironmentResolution.Refused ->
-                return refuseEnvironmentActivation(block, runId, stageIndex, stepIndex, resolution.reason)
-        }
-        when (val preflight = dev.rubentxu.pipeline.v2.domain.environment.composeReusableEnvironment(
-            parentPath = null,
-            definition = definition,
-            materializations = emptyList(),
-        )) {
-            is dev.rubentxu.pipeline.v2.domain.environment.EnvironmentComposition.Composed -> Unit
-            is dev.rubentxu.pipeline.v2.domain.environment.EnvironmentComposition.Refused ->
-                return refuseEnvironmentActivation(block, runId, stageIndex, stepIndex, preflight.reason)
-        }
-        environmentPin.ensure(
-            recordedPin, pinOperationId, block.pluginStepId.value, runId, definition,
-        )?.let { refusal ->
-            return refuseEnvironmentActivation(block, runId, stageIndex, stepIndex, refusal)
-        }
-        val handles = mutableListOf<dev.rubentxu.pipeline.v2.domain.tool.ToolHandle>()
-        try {
-            acquireEnvironmentTools(definition, handles)?.let { refusal ->
-                return refuseEnvironmentActivation(block, runId, stageIndex, stepIndex, refusal)
-            }
-            val materializations = handles.map { it.materialization }
-            val parentPath = stageShOptions.env["PATH"]?.materialize() ?: System.getenv("PATH")
-            val composed = when (
-                val composition = dev.rubentxu.pipeline.v2.domain.environment.composeReusableEnvironment(
-                    parentPath = parentPath,
-                    definition = definition,
-                    materializations = materializations,
-                )
-            ) {
-                is dev.rubentxu.pipeline.v2.domain.environment.EnvironmentComposition.Composed -> composition
-                is dev.rubentxu.pipeline.v2.domain.environment.EnvironmentComposition.Refused ->
-                    return refuseEnvironmentActivation(block, runId, stageIndex, stepIndex, composition.reason)
-            }
-            val leased = if (definition.credentials.isEmpty()) {
-                null
-            } else {
-                when (val admission = leaseAdmission.admit(definition.credentials, runId)) {
-                    is LeaseAdmission.Acquired -> admission.scope
-                    is LeaseAdmission.Refused -> {
-                        credentialBody.emitAdmissionFailure(
-                            runId = runId, stageIndex = stageIndex, stepIndex = stepIndex,
-                            stepName = "${block.pluginStepId.value}", stepType = "withEnvironment",
-                            failureKind = admission.failureKind,
-                            message = admission.message,
-                        )
-                        return StepOutcome.Failure(
-                            PipelineFailure(admission.failureKind, admission.message),
-                        )
-                    }
-                }
-            }
-            val cleanup: CredentialScopeCleanup
-            val bodyOutcome = try {
-                val childContext = when (
-                    val derived = dev.rubentxu.pipeline.v2.domain.step.deriveChildExecutionContext(
-                        parent = spanScope.ambient,
-                        projection = dev.rubentxu.pipeline.v2.domain.step.BodyContextProjection.EnvironmentActivation,
-                        runtime = dev.rubentxu.pipeline.v2.domain.step.BodyRuntimeValue.EnvironmentActivationValue(
-                            name = definition.name,
-                            revision = definition.revision,
-                            lock = definition.lockDigest(),
-                            materializations = materializations,
-                            credentials = leased?.credentials
-                                ?: definition.credentials.map { it.credentialsId },
-                        ),
-                    )
-                ) {
-                    is dev.rubentxu.pipeline.v2.domain.step.BodyContextDerivation.Derived -> derived.context
-                    is dev.rubentxu.pipeline.v2.domain.step.BodyContextDerivation.Rejected ->
-                        return refuseEnvironmentActivation(
-                            block,
-                            runId,
-                            stageIndex,
-                            stepIndex,
-                            dev.rubentxu.pipeline.v2.domain.environment.EnvironmentRefusal.InvalidDefinition(
-                                "the activation could not be projected: ${derived.reason}",
-                            ),
-                        )
-                }
-                val childShOptions = stageShOptions.copy(
-                    env = stageShOptions.env +
-                        composed.environment.mapValues {
-                            dev.rubentxu.pipeline.v2.domain.SecretHandle.plain(it.value)
-                        } +
-                        (leased?.env.orEmpty()),
-                    sandbox = stageShOptions.sandbox.copy(
-                        pathKeep = stageShOptions.sandbox.pathKeep + toolPathKeep(materializations),
-                    ),
-                )
-                invokeBodyChildren(
-                    block = block,
-                    runId = runId,
-                    stageName = stageName,
-                    stageIndex = stageIndex,
-                    stepIndex = stepIndex,
-                    childShOptions = childShOptions,
-                    parentBodyPath = parentBodyPath,
-                    spanScope = spanScope.withAmbient(childContext),
-                    reentry = reentry,
-                    leaseBindings = definition.credentials,
-                )
-            } finally {
-                cleanup = leased?.close() ?: CredentialScopeCleanup.Cleaned
-            }
-            return mergeBodyAndCleanup(bodyOutcome, cleanup)
-        } finally {
-            handles.reversed().forEach { it.close() }
-        }
-    }
-
-    /**
-     * Acquires every tool the definition declares, appending each handle to
-     * [handles] in declaration order, or answers the refusal that stopped
-     * the acquisition. Handles acquired before a refusal stay in the list:
-     * the caller's `finally` releases them in reverse order either way.
-     */
-    private fun acquireEnvironmentTools(
-        definition: dev.rubentxu.pipeline.v2.domain.environment.ReusableEnvironment,
-        handles: MutableList<dev.rubentxu.pipeline.v2.domain.tool.ToolHandle>,
-    ): dev.rubentxu.pipeline.v2.domain.environment.EnvironmentRefusal? {
-        for (requirement in definition.tools) {
-            when (val acquisition = toolProvider.acquire(requirement)) {
-                is dev.rubentxu.pipeline.v2.domain.tool.ToolAcquisition.Acquired ->
-                    handles.add(acquisition.handle)
-                is dev.rubentxu.pipeline.v2.domain.tool.ToolAcquisition.Refused ->
-                    return dev.rubentxu.pipeline.v2.domain.environment.EnvironmentRefusal.ToolRefused(
-                        acquisition.reason,
-                    )
-            }
-        }
-        return null
-    }
-
-    /**
-     * Refuses an environment activation before any child runs, and publishes the refusal.
-     *
-     * The event is the observable record: the rejection happens before any
-     * child step starts, so without it an observer would see a stage fail
-     * with no step naming why. The returned outcome carries the same named
-     * reason and its classified failure kind.
-     */
-    private fun refuseEnvironmentActivation(
-        block: BlockStepNode,
-        runId: RunId,
-        stageIndex: Int,
-        stepIndex: Int,
-        reason: dev.rubentxu.pipeline.v2.domain.environment.EnvironmentRefusal,
-    ): StepOutcome {
-        eventSink.append(
-            dev.rubentxu.pipeline.v2.events.StepFailed(
-                eventId = idGenerator.next(),
-                runId = runId.value,
-                sequence = 0L,
-                occurredAt = clock.now(),
-                stageIndex = stageIndex,
-                stepIndex = stepIndex,
-                stepName = block.pluginStepId.value,
-                stepType = "withEnvironment",
-                failureKind = reason.failureKind,
-                message = reason.message,
-            ),
-        )
-        return StepOutcome.Failure(
-            PipelineFailure(reason.failureKind, "withEnvironment: ${reason.message}"),
-        )
     }
 }

@@ -157,4 +157,51 @@ class SecretEnvelopeTest {
             SecretEnvelope.decode(bytes),
         )
     }
+
+    // --- What a refusal never carries, and agreement with the published reader
+
+    @Test
+    fun `no invalid verdict carries a private byte`() {
+        val short = encoded(header(StoreCodec.VERSION_CURRENT)).copyOf(StoreCodec.HEADER_SIZE - 1)
+        val badMagic = encoded(header(StoreCodec.VERSION_CURRENT)).also { it[0] = 0x00 }
+        val badVersion = encoded(header(StoreCodec.VERSION_CURRENT)).also { it[4] = 0x09 }
+        val below = encoded(header(StoreCodec.VERSION_CURRENT, m = 19_455))
+        val above = encoded(header(StoreCodec.VERSION_CURRENT, m = KdfParams.MAX_M + 1))
+        val reasons = listOf(short, badMagic, badVersion, below, above)
+            .map { (SecretEnvelope.decode(it) as DecodedHeader.Invalid).reason }
+
+        for (reason in reasons) {
+            assertFalse(reason.contains("SSSS"), "the refusal must not carry the salt; it said: $reason")
+            assertFalse(reason.contains("WWWW"), "the refusal must not carry the wrapped key; it said: $reason")
+        }
+    }
+
+    @Test
+    fun `the verdict and the published reader agree on every case`() {
+        val short = encoded(header(StoreCodec.VERSION_CURRENT)).copyOf(StoreCodec.HEADER_SIZE - 1)
+        val badMagic = encoded(header(StoreCodec.VERSION_CURRENT)).also { it[0] = 0x00 }
+        val badVersion = encoded(header(StoreCodec.VERSION_CURRENT)).also { it[4] = 0x09 }
+        val cases = listOf(
+            encoded(header(StoreCodec.VERSION_LEGACY)),
+            encoded(header(StoreCodec.VERSION_CURRENT)),
+            encoded(
+                header(StoreCodec.VERSION_CURRENT, m = KdfParams.MAX_M, t = KdfParams.MAX_T, p = KdfParams.MAX_P),
+            ),
+            short,
+            badMagic,
+            badVersion,
+            encoded(header(StoreCodec.VERSION_CURRENT, m = 19_455)),
+            encoded(header(StoreCodec.VERSION_CURRENT, m = KdfParams.MAX_M + 1)),
+        )
+
+        for (bytes in cases) {
+            when (val verdict = SecretEnvelope.decode(bytes)) {
+                is DecodedHeader.Valid -> assertSameHeader(verdict.header, StoreCodec.readHeader(bytes))
+                is DecodedHeader.Invalid -> {
+                    val failure = assertThrows<SecretStoreTamperException> { StoreCodec.readHeader(bytes) }
+                    assertEquals(verdict.reason, failure.message, "the published refusal keeps the verdict's wording")
+                }
+            }
+        }
+    }
 }

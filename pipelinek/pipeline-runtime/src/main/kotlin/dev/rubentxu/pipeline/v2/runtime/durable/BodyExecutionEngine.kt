@@ -22,10 +22,7 @@ import dev.rubentxu.pipeline.v2.events.WaitUntilCompleted
 import dev.rubentxu.pipeline.v2.events.WaitUntilPolled
 import dev.rubentxu.pipeline.v2.sdk.runtime.durable.ShOptions
 import dev.rubentxu.pipeline.v2.domain.credentials.boundPurpose
-import dev.rubentxu.pipeline.v2.domain.step.BodyAggregateIdentity
 import dev.rubentxu.pipeline.v2.domain.durable.Clock
-import dev.rubentxu.pipeline.v2.domain.durable.Fingerprint
-import dev.rubentxu.pipeline.v2.domain.durable.ReplayPolicy
 import dev.rubentxu.pipeline.v2.domain.durable.WaitUntilCompletion
 import java.nio.file.Files
 
@@ -440,7 +437,10 @@ class BodyExecutionEngine(
                 val controlOpId = dev.rubentxu.pipeline.v2.runtime.durable.RetryIdentityFactory.controlOperationId(
                     runId.value, stageIndex, stepIndex, parentBodyPath,
                 )
-                val fingerprint = computeRetryContractFingerprint(parentBodyPath, scope)
+                val fingerprint = ContractIdentity.fingerprint(
+                    parentBodyPath,
+                    ContractIdentity.Policy.Retry(scope.maxAttempts),
+                )
                 val retryEngine = dev.rubentxu.pipeline.v2.runtime.durable.retry.RetryEngine(
                     journal = retryControlJournal,
                     eventSink = eventSink,
@@ -477,7 +477,10 @@ class BodyExecutionEngine(
                     dev.rubentxu.pipeline.v2.runtime.durable.WaitUntilIdentityFactory.controlOperationId(
                         runId.value, stageIndex, stepIndex, parentBodyPath,
                     )
-                val waitUntilFingerprint = computeWaitUntilContractFingerprint(parentBodyPath, scope)
+                val waitUntilFingerprint = ContractIdentity.fingerprint(
+                    parentBodyPath,
+                    ContractIdentity.Policy.WaitUntil(scope.initialRecurrencePeriod, scope.maxBackoffMs),
+                )
                 val waitUntilEngine =
                     dev.rubentxu.pipeline.v2.runtime.durable.waituntil.WaitUntilEngine(
                         journal = waitUntilControlJournal,
@@ -643,58 +646,3 @@ class BodyExecutionEngine(
     }
 
 }
-
-    /**
-     * Deterministic fingerprint of a retry aggregate's contract.
-     * The fingerprint is stable across attempts for a given parent bodyPath and
-     * maxAttempts — divergence triggers [RetryReconciliationDecision.RejectDivergence].
-*/
-    internal fun computeRetryContractFingerprint(
-        parentBodyPath: List<BlockSegment>,
-        scope: BlockShellScope.Retry,
-    ): Fingerprint {
-        val input = dev.rubentxu.pipeline.v2.domain.durable.OperationInput(
-            stepId = BodyAggregateIdentity.RetryControlRow.key.value,
-            params = mapOf(
-                "maxAttempts" to kotlinx.serialization.json.JsonPrimitive(scope.maxAttempts),
-                "parentBodyPath" to kotlinx.serialization.json.JsonArray(
-                    parentBodyPath.map {
-                        kotlinx.serialization.json.JsonPrimitive(it.encoded)
-                    },
-                ),
-            ),
-            runId = "retry-contract", // Stable per-aggregate, NOT per-attempt.
-            attempt = 1,
-        )
-        return Fingerprint.compute(
-            input,
-            BodyAggregateIdentity.RetryControlRow.key.value,
-            ReplayPolicy.MEMOIZED,
-            1,
-        )
-    }
-
-    internal fun computeWaitUntilContractFingerprint(
-        parentBodyPath: List<BlockSegment>,
-        scope: BlockShellScope.WaitUntilScope,
-    ): Fingerprint {
-        val input = dev.rubentxu.pipeline.v2.domain.durable.OperationInput(
-            stepId = BodyAggregateIdentity.WaitUntilControlRow.key.value,
-            params = mapOf(
-                "initialRecurrencePeriodMs" to kotlinx.serialization.json.JsonPrimitive(scope.initialRecurrencePeriod),
-                "maxBackoffMs" to kotlinx.serialization.json.JsonPrimitive(scope.maxBackoffMs),
-                "parentBodyPath" to kotlinx.serialization.json.JsonArray(
-                    parentBodyPath.map { kotlinx.serialization.json.JsonPrimitive(it.encoded) },
-                ),
-            ),
-            runId = "wait-until-contract", // Stable per-aggregate, NOT per-attempt.
-            attempt = 1,
-        )
-        return Fingerprint.compute(
-            input,
-            BodyAggregateIdentity.WaitUntilControlRow.key.value,
-            ReplayPolicy.NEVER,
-            1,
-        )
-    }
-

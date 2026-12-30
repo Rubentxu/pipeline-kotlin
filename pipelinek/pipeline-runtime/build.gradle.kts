@@ -53,8 +53,13 @@ pitest {
     // store cannot answer for is a refusal, never a summary. A lane that
     // mutated the handler would leave that order, those refusals and the wire
     // they travel on unmeasured.
+    // The bounded copier is the contributing seam the archive adapter delegates its
+    // charging loop to: it counts input bytes against the per-file and remaining-total
+    // ceilings and digests exactly what it wrote, so a mutant of a boundary or of the
+    // discard would leave the adapter's refusal law unmeasured.
     targetClasses = listOf(
         "dev.rubentxu.pipeline.v2.runtime.ArchiveArtifactsOperationsAdapter*",
+        "dev.rubentxu.pipeline.v2.runtime.BoundedCopier*",
         "dev.rubentxu.pipeline.v2.runtime.CaptureReceipt",
         "dev.rubentxu.pipeline.v2.runtime.ArtifactId",
         "dev.rubentxu.pipeline.v2.runtime.ArtifactName",
@@ -69,6 +74,7 @@ pitest {
     )
     targetTests = listOf(
         "dev.rubentxu.pipeline.v2.runtime.ArchiveArtifactsOperationsAdapterTest",
+        "dev.rubentxu.pipeline.v2.runtime.BoundedCopierTest",
         "dev.rubentxu.pipeline.v2.runtime.CaptureReceiptIdentityTest",
         "dev.rubentxu.pipeline.v2.runtime.CorePublishJUnitReportsStepTest",
         "dev.rubentxu.pipeline.v2.runtime.RunConfigurationTest",

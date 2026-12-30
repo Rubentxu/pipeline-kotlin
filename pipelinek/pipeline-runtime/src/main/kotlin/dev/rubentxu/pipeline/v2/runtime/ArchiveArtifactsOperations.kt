@@ -195,9 +195,6 @@ val ARTIFACT_ARCHIVE_OPERATIONS_CAPABILITY: StepCapability =
  */
 private const val BLOB_ZONE = "_blobs"
 
-/** The chunk one bounded copy moves per read while it charges the budget. */
-private const val COPY_BUFFER_BYTES = 8 * 1024
-
 /**
  * The typed refusal of a capture the retention store cannot honour (escape of the
  * workspace or the retention root, a visible name that falls inside the reserved
@@ -244,14 +241,6 @@ internal class ArchiveResiduePending(val residue: List<Path>) : Exception(
 internal class ConservedAddresses(val addresses: List<Path>) : Exception(
     "kept ${addresses.size} digest address(es) of uncertain ownership: ${addresses.joinToString()}",
 )
-
-/**
- * The bytes one bounded copy retained, and their digest.
- *
- * The digest is computed over the exact bytes the copy wrote — never over a second read
- * of the source — so the receipt minted from it names the retained bytes by construction.
- */
-internal data class BoundedCopy(val size: Long, val sha256: String)
 
 /**
  * The budget one verified capture may retain while it copies.
@@ -844,12 +833,9 @@ open class ArchiveArtifactsOperationsAdapter(
     /**
      * Copies [source] to [dest], consuming the publication's budget while it retains.
      *
-     * The per-file balance ([fileCap]) and the remaining total ([totalMax] with
-     * [totalRemaining] still unspent) are charged chunk by chunk, BEFORE each chunk
-     * lands: the byte that would cross a ceiling is never retained, and the partial
-     * copy is removed before the refusal leaves. The digest covers exactly the bytes
-     * written, so a receipt minted from the returned identity names the retained bytes
-     * by construction.
+     * The charging loop and its partial-copy removal belong to [BoundedCopier]; this
+     * entry keeps the adapter's signature and delegates, so the byte that would cross
+     * a ceiling is never retained and the digest covers exactly the bytes written.
      */
     internal fun copyBounded(
         source: Path,
@@ -858,25 +844,15 @@ open class ArchiveArtifactsOperationsAdapter(
         totalMax: Long,
         totalRemaining: Long,
         relativePath: String,
-    ): BoundedCopy {
-        try {
-            Files.newInputStream(source).use { input ->
-                return copyStreamBounded(input, dest, fileCap, totalMax, totalRemaining, relativePath)
-            }
-        } catch (failure: Exception) {
-            takeBack(dest, failure)
-            throw failure
-        }
-    }
+    ): BoundedCopy =
+        BoundedCopier.copyBounded(source, dest, fileCap, totalMax, totalRemaining, relativePath)
 
     /**
      * The loop [copyBounded] charges per chunk, fed by any stream.
      *
-     * The seam exists so the law it closes needs no race to be exercised: a stream that
-     * keeps yielding past the ceiling — what a source grown mid-read looks like to the
-     * copy — is refused at the crossing byte here, deterministically, with small data.
-     * A refusal removes the partial [dest] before it leaves, so out-of-budget bytes are
-     * never retained anywhere.
+     * Delegates to [BoundedCopier]: a stream that keeps yielding past a ceiling is
+     * refused at the crossing chunk and the partial copy is removed before the
+     * refusal leaves, so out-of-budget bytes are never retained anywhere.
      */
     internal fun copyStreamBounded(
         input: java.io.InputStream,
@@ -885,42 +861,8 @@ open class ArchiveArtifactsOperationsAdapter(
         totalMax: Long,
         totalRemaining: Long,
         relativePath: String,
-    ): BoundedCopy {
-        val digest = Sha256.newDigest()
-        var count = 0L
-        try {
-            Files.newOutputStream(
-                dest,
-                StandardOpenOption.CREATE,
-                StandardOpenOption.TRUNCATE_EXISTING,
-            ).use { output ->
-                val chunk = ByteArray(COPY_BUFFER_BYTES)
-                while (true) {
-                    val read = input.read(chunk)
-                    if (read <= 0) break
-                    if (count + read > fileCap) {
-                        throw ArchiveBudgetRefusal(
-                            "copying '$relativePath' reads past the ceiling of $fileCap bytes " +
-                                "per file; refusing to retain it",
-                        )
-                    }
-                    if (count + read > totalRemaining) {
-                        throw ArchiveBudgetRefusal(
-                            "copying '$relativePath' would take the capture past the ceiling of " +
-                                "$totalMax bytes; refusing to retain it",
-                        )
-                    }
-                    output.write(chunk, 0, read)
-                    digest.update(chunk, 0, read)
-                    count += read
-                }
-            }
-        } catch (failure: Exception) {
-            takeBack(dest, failure)
-            throw failure
-        }
-        return BoundedCopy(size = count, sha256 = Sha256.finish(digest))
-    }
+    ): BoundedCopy =
+        BoundedCopier.copyStreamBounded(input, dest, fileCap, totalMax, totalRemaining, relativePath)
 
     /**
      * What securing one staged copy in its digest address decided.
@@ -1042,13 +984,7 @@ open class ArchiveArtifactsOperationsAdapter(
      * [cause] instead of replacing it: the failure that stopped the capture stays the
      * one the caller reads.
      */
-    private fun takeBack(path: Path, cause: Throwable) {
-        try {
-            Files.deleteIfExists(path)
-        } catch (cleanupFailure: Exception) {
-            cause.addSuppressed(cleanupFailure)
-        }
-    }
+    private fun takeBack(path: Path, cause: Throwable) = discardPartialCopy(path, cause)
 
     private fun readAttributesNoFollow(path: Path): BasicFileAttributes =
         Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)

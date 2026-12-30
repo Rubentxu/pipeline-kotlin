@@ -1,5 +1,5 @@
 // TooManyFunctions fires on SegmentOutputStore because the file-backed output
-// facade plus its inner Handle + Reserve + Layout classes carry 34 functions
+// facade plus its inner Handle and Reserve classes carry the functions
 // across the surface the adapter contract (OutputPinPort, OutputReadPort,
 // OutputTailPort, OutputRetentionPort, OutputFrameIndex) requires. The number
 // is intrinsic to the published contract — extracting helpers would either
@@ -120,41 +120,14 @@ class SegmentOutputStore(
 ) : OutputAppendPort, OutputReadPort, OutputRecoveryPort, OutputRetentionPort, OutputSealPort,
     OutputTailPort {
 
-    private data class Layout(
-        val streamDir: Path,
-        val segmentFile: Path,
-        val commitFile: Path,
-        val reservationFile: Path,
-        val sealedDir: Path,
-        /**
-         * The marker saying "no further bytes will be written to this stream".
-         * Deliberately NOT named `sealed`: [sealedDir] holds ROTATED SEGMENTS (`$base-$length.sealed`),
-         * which is an unrelated fact about storage geometry. Two meanings of "sealed" in one layout is
-         * how a reader ends up trusting the wrong file, so the stream-level marker says what it is.
-*/
-        val streamSealMarker: Path,
-        /**
-         * The exclusive, kernel-held ownership of this stream
-         * Held from `reserve()` until `commit()`/`abandon()`, so its presence answers the only
-         * question recovery cannot answer from file contents alone: is there a writer ALIVE right now?
-         * The kernel releases it when the owning process dies and refuses it to a second process
-         * while the first lives, which is the distinction recovery needs and which no mtime, PID or
-         * heartbeat supplies without a clock and a staleness policy.
-*/
-        val ownershipFile: Path,
-        /**
-         * The identity that owns this directory.
-         *
-         * The directory's NAME is folded, and the fold loses information: two different identities
-         * can land in the same directory. This file holds the identity the bytes belong to, so the
-         * store can tell "these bytes are mine" from "these bytes are the ones next door" instead
-         * of answering both questions with the same directory.
-         *
-         * It is written ONCE, by the writer that creates the directory, and never rewritten: the
-         * owner of a directory does not change while it holds bytes.
-        */
-        val ownerRecord: Path,
-    )
+    /**
+     * The naming, owner record and per-stream guard of every directory this store touches.
+     * The store asks it who a stream is and who owns its directory; what the store keeps is
+     * the bytes, the recovery arithmetic and the retention pass. The lock registry itself is
+     * handed in, not created here, so the reader and the writer of one root exclude each
+     * other — see [StreamLocks].
+     */
+    private val ownership = StreamOwnership(root, streamLocks)
 
     private val recoveryLock = ReentrantLock()
 
@@ -276,7 +249,7 @@ class SegmentOutputStore(
     }
 
     /** The end recorded by the marker, falling back to the live extent when it cannot be parsed. */
-    private fun sealedEnd(layout: Layout): Long =
+    private fun sealedEnd(layout: StreamLayout): Long =
         runCatching { Files.readString(layout.streamSealMarker).trim().toLong() }
             .getOrElse { committedLocked(layout) }
 
@@ -292,7 +265,7 @@ class SegmentOutputStore(
         Files.createDirectories(layout.streamDir)
         // The writer claims the directory it is about to fill. Only writers reach this method, so
         // the claim cannot be stolen by a reader that happened to look first.
-        claimStreamDirectory(layout, stream)
+        ownership.claim(layout, stream)
         return Handle(stream)
     }
 
@@ -322,7 +295,7 @@ class SegmentOutputStore(
         if (!Files.isDirectory(layout.streamDir)) {
             return OutputReadResult.Refused(OutputRefusal.UnknownStream(stream))
         }
-        foreignOwnerRefusal(layout, stream)?.let { return OutputReadResult.Refused(it) }
+        ownership.foreignRefusal(layout, stream)?.let { return OutputReadResult.Refused(it) }
         return withStreamLock(stream) {
             val extent = committedLocked(layout)
             if (cursor.committedOffset > extent) {
@@ -342,7 +315,7 @@ class SegmentOutputStore(
         if (!Files.isDirectory(layout.streamDir)) {
             return OutputReadResult.Refused(OutputRefusal.UnknownStream(stream))
         }
-        foreignOwnerRefusal(layout, stream)?.let { return OutputReadResult.Refused(it) }
+        ownership.foreignRefusal(layout, stream)?.let { return OutputReadResult.Refused(it) }
         if (from < 0 || to <= from) {
             return OutputReadResult.Refused(OutputRefusal.InvalidRange(from, to))
         }
@@ -375,7 +348,7 @@ class SegmentOutputStore(
         if (!Files.isDirectory(layout.streamDir)) {
             return OutputReadDigestedResult.Refused(OutputRefusal.UnknownStream(stream))
         }
-        foreignOwnerRefusal(layout, stream)?.let { return OutputReadDigestedResult.Refused(it) }
+        ownership.foreignRefusal(layout, stream)?.let { return OutputReadDigestedResult.Refused(it) }
         if (from < 0 || to <= from) {
             return OutputReadDigestedResult.Refused(OutputRefusal.InvalidRange(from, to))
         }
@@ -402,7 +375,7 @@ class SegmentOutputStore(
             "this store was opened for READING and must not recover: a read-only verb that reconciles " +
                 "can truncate a live writer's range. Open a writing store instead."
         }
-        val streamRoot = root.resolve(STREAMS_DIR)
+        val streamRoot = ownership.streamRoot()
         Files.createDirectories(streamRoot)
 
         var streams = 0
@@ -415,16 +388,7 @@ class SegmentOutputStore(
         Files.newDirectoryStream(streamRoot).use { entries ->
             for (entry in entries) {
                 if (!Files.isDirectory(entry)) continue
-                val layout = Layout(
-                    streamDir = entry,
-                    segmentFile = entry.resolve("cur.seg"),
-                    commitFile = entry.resolve("cur.cmt"),
-                    reservationFile = entry.resolve("cur.res"),
-                    sealedDir = entry.resolve(SEALED_DIR),
-                streamSealMarker = entry.resolve(STREAM_SEAL_MARKER),
-                    ownershipFile = entry.resolve(OWNERSHIP_FILE),
-                    ownerRecord = entry.resolve(OWNER_RECORD),
-                )
+                val layout = ownership.layoutFor(entry)
                 // Reconciliation is only safe on a stream nobody is writing right now
                 // and the ownership lock is what says so: it is held for the whole of a reservation and
                 // the kernel drops it the instant the owning process dies, so "held" means ALIVE rather
@@ -467,7 +431,7 @@ class SegmentOutputStore(
      * directory it finds, with what the frame index declares about it.
     */
     private fun runStreamDirs(runId: String): List<Path> {
-        val streamRoot = root.resolve(STREAMS_DIR)
+        val streamRoot = ownership.streamRoot()
         if (!Files.isDirectory(streamRoot)) return emptyList()
 
         val declaredTo: Map<String, String> = frameIndex().declaredDirOwners()
@@ -527,7 +491,7 @@ class SegmentOutputStore(
             // Deleting under a per-stream lock, so a concurrent reader is served or refused, never
             // served from a directory being removed underneath it. Deleting without one is a race
             // whose outcome is "some bytes, or an IOException", decided by scheduling.
-            // The key is the directory name itself, which IS `streamKey(stream)` for the stream
+            // The key is the directory name itself, which IS the ownership key of the stream
             // that wrote this directory: prune reaches a stream by its directory (the id is not
             // invertible), so keying on the name is what lets it contend for the SAME lock the
             // writer takes instead of adding a permanent second one. The registry is the one the
@@ -655,116 +619,24 @@ class SegmentOutputStore(
         }
     }
 
-    private fun layout(stream: OutputStreamId): Layout =
-        layoutFor(root.resolve(STREAMS_DIR).resolve(safe(stream.value)))
+    private fun layout(stream: OutputStreamId): StreamLayout = ownership.layout(stream)
 
     /**
-     * The [Layout] of a stream directory.
-     * Shared by [layout] and by retention, which reaches the same directory by prefix rather than
-     * by a reconstructed id. One owner for the directory's internal names: a second copy here
-     * would be free to disagree with the first about what a stream is made of.
-*/
-    private fun layoutFor(dir: Path): Layout = Layout(
-        streamDir = dir,
-        segmentFile = dir.resolve("cur.seg"),
-        commitFile = dir.resolve("cur.cmt"),
-        reservationFile = dir.resolve("cur.res"),
-        sealedDir = dir.resolve(SEALED_DIR),
-        streamSealMarker = dir.resolve(STREAM_SEAL_MARKER),
-        ownershipFile = dir.resolve(OWNERSHIP_FILE),
-        ownerRecord = dir.resolve(OWNER_RECORD),
-    )
+     * The [StreamLayout] of a stream directory. [StreamOwnership.layoutFor] owns the
+     * directory's internal names, so this shapes a directory the same way everywhere.
+     */
+    private fun layoutFor(dir: Path): StreamLayout = ownership.layoutFor(dir)
 
     private fun withStreamLock(stream: OutputStreamId, block: () -> OutputReadResult): OutputReadResult =
-        withStreamLockFor(stream) { block() }
-
-    /**
-     * The identity that owns [layout]'s directory, or `null` when the directory names nobody.
-     *
-     * A directory written before this store recorded its owner names nobody, and its first writer
-     * claims it. A record that EXISTS and cannot be read is not an absent record: the store
-     * cannot know whose bytes those are, and a store that cannot know refuses instead of
-     * guessing — so the read failure travels to the caller rather than being swallowed here.
-     */
-    private fun recordedOwner(layout: Layout): String? {
-        val record = layout.ownerRecord
-        if (!Files.exists(record)) return null
-        return Files.readString(record)
-    }
-
-    /**
-     * Take the directory for [stream], or refuse it.
-     *
-     * The writer that creates the directory claims it, and the claim is written once. A writer
-     * whose identity is not the one on record is refused: two identities that fold to the same
-     * name are two streams, and a directory that holds both of their bytes cannot attribute
-     * either of them afterwards.
-     */
-    private fun claimStreamDirectory(layout: Layout, stream: OutputStreamId) {
-        when (val ownership = decideStreamDirectoryOwnership(recordedOwner(layout), stream.value)) {
-            StreamDirectoryOwnership.Owned -> Unit
-            StreamDirectoryOwnership.Unclaimed -> writeOwnerRecord(layout, stream.value)
-            is StreamDirectoryOwnership.Foreign ->
-                throw StreamDirectoryOwnedByAnotherIdentity(ownership.owner, ownership.claimer)
-        }
-    }
-
-    /**
-     * Write the owner record, atomically.
-     *
-     * The record is read by other processes, so a reader must never see half of it: it is written
-     * to a temporary file and moved into place, the same way the committed offset is.
-     */
-    private fun writeOwnerRecord(layout: Layout, owner: String) {
-        val temp = Files.createTempFile(layout.streamDir, "owner-", ".id")
-        try {
-            Files.writeString(temp, owner)
-            try {
-                Files.move(
-                    temp,
-                    layout.ownerRecord,
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(temp, layout.ownerRecord, StandardCopyOption.REPLACE_EXISTING)
-            }
-        } finally {
-            Files.deleteIfExists(temp)
-        }
-    }
-
-    /**
-     * The refusal that says the bytes at this address belong to another stream, or `null` when
-     * the directory either holds this stream's bytes or names nobody at all.
-     */
-    private fun foreignOwnerRefusal(layout: Layout, stream: OutputStreamId): OutputRefusal? {
-        val owner = try {
-            recordedOwner(layout)
-        } catch (failure: IOException) {
-            return OutputRefusal.StorageError(
-                "the owner record of ${layout.streamDir.fileName} cannot be read: ${failure.message}",
-            )
-        }
-        if (owner == null || owner == stream.value) return null
-        return OutputRefusal.ForeignStream(expected = stream, actual = OutputStreamId(owner))
-    }
+        ownership.withLock(stream) { block() }
 
     private fun withStreamLockDigested(
         stream: OutputStreamId,
         block: () -> OutputReadDigestedResult,
-    ): OutputReadDigestedResult = withStreamLockFor(stream) { block() }
+    ): OutputReadDigestedResult = ownership.withLock(stream) { block() }
 
     private fun <T> withStreamLockFor(stream: OutputStreamId, block: () -> T): T =
-        streamLocks.withLock(streamKey(stream)) { block() }
-
-    /**
-     * The canonical lock key for a stream: the `safe()`-folded name that also names its directory.
-     * `layout(stream)` resolves the directory with exactly this fold, so a writer and [prune] (which
-     * reaches the same directory by directory name) compute the same key for the same stream. Kept
-     * in one place so the two sites cannot drift apart again, which is the defect fixes.
-*/
-    private fun streamKey(stream: OutputStreamId): String = safe(stream.value)
+        ownership.withLock(stream) { block() }
 
     /**
      * Drop any uncommitted bytes and return how many were dropped.
@@ -778,7 +650,7 @@ class SegmentOutputStore(
      * harness had already measured it as non-load-bearing; the line was a guard that guarded nothing.
      * Deleting it is the honest form of that measurement.
 */
-    private fun reconcile(layout: Layout): Long {
+    private fun reconcile(layout: StreamLayout): Long {
         // The repair arithmetic is decideSegmentRecovery; this function only performs the
         // truncation it names. A commit record ahead of the payload decides to no truncation
         // and unbacked bytes, for the reasons that decision's contract records.
@@ -792,11 +664,11 @@ class SegmentOutputStore(
     }
 
     /** Bytes physically present in the current segment file, or zero when there is none yet. */
-    private fun currentSegmentBytesLocked(layout: Layout): Long =
+    private fun currentSegmentBytesLocked(layout: StreamLayout): Long =
         if (Files.exists(layout.segmentFile)) Files.size(layout.segmentFile) else 0L
 
     /** The global committed offset: the authority */
-    private fun committedLocked(layout: Layout): Long =
+    private fun committedLocked(layout: StreamLayout): Long =
         if (Files.exists(layout.commitFile)) {
             parseCommittedOffset(Files.readString(layout.commitFile))
         } else 0L
@@ -820,7 +692,7 @@ class SegmentOutputStore(
      * after this change means the file was damaged from outside, which is what the reader's
      * refusal is for.
      */
-    private fun writeCommitRecord(layout: Layout, committed: Long) {
+    private fun writeCommitRecord(layout: StreamLayout, committed: Long) {
         val temp = Files.createTempFile(layout.commitFile.parent, "cur-", ".cmt")
         try {
             Files.writeString(temp, commitRecordBody(committed))
@@ -846,7 +718,7 @@ class SegmentOutputStore(
      * Delegates instead of repeating the enumeration. A second copy of "which segments are sealed"
      * here would be a second authority for one decision, and two authorities for one decision drift.
 */
-    private fun currentBaseLocked(layout: Layout): Long = SegmentReader.currentBase(layout.sealedDir)
+    private fun currentBaseLocked(layout: StreamLayout): Long = SegmentReader.currentBase(layout.sealedDir)
 
     /**
      * Serves `[from, to)` out of the merged segment set.
@@ -855,7 +727,7 @@ class SegmentOutputStore(
      * number rather than left to re-read it.
 */
     private fun readRangeLocked(
-        layout: Layout,
+        layout: StreamLayout,
         stream: OutputStreamId,
         from: Long,
         to: Long,
@@ -874,7 +746,7 @@ class SegmentOutputStore(
      * [readRangeLocked] but returns the page + SHA-256 in one I/O round.
 */
     private fun readRangeDigestedLocked(
-        layout: Layout,
+        layout: StreamLayout,
         stream: OutputStreamId,
         from: Long,
         to: Long,
@@ -900,7 +772,7 @@ class SegmentOutputStore(
      * a stream is not permission to destroy its bytes, and silently skipping would be a hole rather
      * than a safety. It propagates, and the recovery that called it fails loudly.
 */
-    private fun tryWithStreamOwnership(layout: Layout, block: () -> Unit): Boolean {
+    private fun tryWithStreamOwnership(layout: StreamLayout, block: () -> Unit): Boolean {
         Files.createDirectories(layout.streamDir)
         FileChannel.open(layout.ownershipFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
             val lock = try {
@@ -944,7 +816,7 @@ class SegmentOutputStore(
      * Whether now is the moment is [decideSegmentRotation]; this function only carries the
      * decision out and does nothing when the answer is to keep the segment.
      */
-    private fun rotateLocked(layout: Layout, committed: Long, currentBase: Long) {
+    private fun rotateLocked(layout: StreamLayout, committed: Long, currentBase: Long) {
         val rotation = decideSegmentRotation(committed, currentBase, SEGMENT_MAX_BYTES)
         if (rotation !is SegmentRotation.Rotate) return
         Files.createDirectories(layout.sealedDir)
@@ -983,7 +855,7 @@ class SegmentOutputStore(
 
     private inner class Reserve(
         private val streamId: OutputStreamId,
-        private val layout: Layout,
+        private val layout: StreamLayout,
         minBytes: Int,
     ) : OutputReservation {
 
@@ -1007,7 +879,7 @@ class SegmentOutputStore(
             // Claimed again here, because a reservation can be taken on a handle that was opened
             // before the directory existed. The claim is idempotent: the second call sees the
             // record the first one wrote and does nothing.
-            claimStreamDirectory(layout, streamId)
+            ownership.claim(layout, streamId)
             if (Files.exists(layout.reservationFile)) {
                 // A stale reservation must never be honoured — recovery owns that decision. Taking
                 // a new one over an unresolved one would strand the first range permanently.
@@ -1114,32 +986,8 @@ class SegmentOutputStore(
     }
 
     private companion object {
-        const val STREAMS_DIR = "streams"
-        const val SEALED_DIR = "segments"
-
-        /**
-         * Per-stream marker recording that no further bytes will be written. Distinct from
-         * [SEALED_DIR], which names ROTATED SEGMENTS — see `Layout.streamSealMarker`.
-*/
-        const val STREAM_SEAL_MARKER = "stream.seal"
-
-        /**
-         * The exclusive, kernel-held ownership file per stream. Never read as content: it exists to
-         * Be LOCKED, and its bytes are meaningless. See
-*/
-        const val OWNERSHIP_FILE = "cur.own"
-
-        /**
-         * The file that names the identity a stream directory belongs to.
-         *
-         * Written once, by the writer that creates the directory, and read by every reader and
-         * writer that finds the directory. See `Layout.ownerRecord`.
-        */
-        const val OWNER_RECORD = "stream.id"
         const val DEFAULT_RESERVATION_BYTES = 64L * 1024L
         const val SEGMENT_MAX_BYTES = 8L * 1024L * 1024L
-
-        fun safe(name: String): String = safeStreamName(name)
     }
 }
 

@@ -4,7 +4,6 @@ import dev.rubentxu.pipeline.v2.domain.FailureKind
 import dev.rubentxu.pipeline.v2.domain.PluginStepId
 import dev.rubentxu.pipeline.v2.domain.step.EncodedStepValue
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 
 /**
@@ -76,18 +75,17 @@ class StepRegistryLookupTest {
             built,
         )
         assertEquals(unknown, built.stepKey)
+        assertEquals(StepSpec.RegistryStepSpec::class, built::class)
         assertEquals("registryStep", built.name)
         assertEquals("registry", built.type)
-        assertFalse(built is StepSpec.Echo)
-        assertFalse(built is StepSpec.Shell)
 
         val builtinLooking = StepRegistryLookup.registryStep(
             stepKey = PluginStepId("core.echo"),
             encodedInput = input,
         )
+        assertEquals(StepSpec.RegistryStepSpec::class, builtinLooking::class)
         assertEquals(PluginStepId("core.echo"), builtinLooking.stepKey)
         assertEquals(input, builtinLooking.encodedInput)
-        assertFalse(builtinLooking is StepSpec.Echo)
     }
 
     @Test

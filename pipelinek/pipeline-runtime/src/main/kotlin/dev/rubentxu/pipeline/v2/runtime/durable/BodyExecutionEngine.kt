@@ -133,19 +133,17 @@ class BodyExecutionEngine(
     data class ScopedBody(val shOptions: ShOptions, val context: ExecutionContext)
 
     /**
-     * Projects a block's [BlockShellScope] onto the child execution surface:
-     * derives the child ShOptions, emits the scope's scheduling/entry events,
-     * and pushes the context overlays. Moved verbatim from the coordinator.
-     * The scope bookends whose event kinds have no other producer
-     * here — DirEntered/DirExited, TimestampsEntered/TimestampsExited and
-     * TimeoutTriggered — take `occurredAt` from the injected durable [clock],
-     * exactly like the sibling TimeoutScheduled already did. The WaitUntil and
-     * Retry attempt events keep `Instant.now()` because `WaitUntilEngine` and
-     * `RetryEngine` emit the SAME event kinds with the wall clock; changing this
-     * engine alone would make the two execution paths of one Step disagree on
-     * their time source. `occurredAt` is a non-deterministic identity field
-     * (excluded from semantic parity, absent from any fingerprint), so neither
-     * source touches durable replay semantics.
+     * Projects a block's [BlockShellScope] onto the child execution surface.
+     *
+     * The decision — the child ShOptions, the context after the scope's
+     * overlays and the entry to announce — belongs to [ScopeProjection]; this
+     * engine only performs the entry it declares: a directory scope's target
+     * is created before its entry is announced, and each announcement takes
+     * `occurredAt` from the injected durable [clock] and a fresh id from the
+     * injected generator, exactly like the projections this delegation
+     * replaced. `occurredAt` is a non-deterministic identity field (excluded
+     * from semantic parity, absent from any fingerprint), so the seam it is
+     * read from touches no durable replay semantics.
 */
     fun projectScope(
         scope: BlockShellScope,
@@ -155,58 +153,44 @@ class BodyExecutionEngine(
         stepIndex: Int,
         stageShOptions: ShOptions,
         context: ExecutionContext,
-    ): ScopedBody = when (scope) {
-        BlockShellScope.None -> ScopedBody(stageShOptions, context)
-        is BlockShellScope.Retry -> ScopedBody(stageShOptions, context)
-        // Block deadline becomes the child Sh watchdog budget -
-        // the tighter of the block budget and any inherited stage timeout.
-        is BlockShellScope.Timeout -> {
-            val inherited = stageShOptions.timeoutMs
-            val effective = when {
-                inherited == null -> scope.budgetMs
-                else -> minOf(inherited, scope.budgetMs)
-            }
+    ): ScopedBody {
+        val projection = ScopeProjection.project(scope, block, stageShOptions, context)
+        when (val entry = projection.entry) {
+            ScopeProjection.Entry.None -> Unit
             // The timeout is now ADMITTED. Project the scheduling
             // transition once, BEFORE any child StepStarted.
-            eventSink.append(
+            is ScopeProjection.Entry.TimeoutScheduled -> eventSink.append(
                 dev.rubentxu.pipeline.v2.events.TimeoutScheduled(
                     eventId = idGenerator.next(),
                     runId = runId.value,
                     sequence = 0L,
                     occurredAt = clock.now(),
-                    timeoutSeconds = effective / 1000L,
+                    timeoutSeconds = entry.timeoutSeconds,
                     timeoutAction = "abort",
-                    stepName = block.id.value,
-                    stepType = block.pluginStepId.value,
+                    stepName = entry.stepName,
+                    stepType = entry.stepType,
                     stageIndex = stageIndex,
                     stepIndex = stepIndex,
                 ),
             )
-            ScopedBody(stageShOptions.copy(timeoutMs = effective), context)
-        }
-        is BlockShellScope.Directory -> {
-            Files.createDirectories(scope.target)
-            val contextAfterPush = context.pushed(
-                dev.rubentxu.pipeline.v2.domain.ContextOverlay.Cwd(scope.target.toString()),
-            )
-            eventSink.append(
-                dev.rubentxu.pipeline.v2.events.DirEntered(
-                    eventId = idGenerator.next(),
-                    runId = runId.value,
-                    sequence = 0L,
-                    // DirEntered has no other producer, and its sibling
-                    // TimeoutScheduled already reads the injected durable [clock]. Take
-                    // `occurredAt` from the same seam so the dir bookends are reproducible
-                    // under an injected clock like the timeout bookends are.
-                    occurredAt = clock.now(),
-                    path = scope.target.toString(),
-                    previousPath = scope.previous.toString(),
-                ),
-            )
-            ScopedBody(stageShOptions.copy(workingDirectory = scope.target), contextAfterPush)
-        }
-        is BlockShellScope.TimestampsScope -> {
-            eventSink.append(
+            is ScopeProjection.Entry.DirEntered -> {
+                Files.createDirectories(entry.target)
+                eventSink.append(
+                    dev.rubentxu.pipeline.v2.events.DirEntered(
+                        eventId = idGenerator.next(),
+                        runId = runId.value,
+                        sequence = 0L,
+                        // DirEntered has no other producer, and its sibling
+                        // TimeoutScheduled already reads the injected durable [clock]. Take
+                        // `occurredAt` from the same seam so the dir bookends are reproducible
+                        // under an injected clock like the timeout bookends are.
+                        occurredAt = clock.now(),
+                        path = entry.target.toString(),
+                        previousPath = entry.previous.toString(),
+                    ),
+                )
+            }
+            ScopeProjection.Entry.TimestampsEntered -> eventSink.append(
                 dev.rubentxu.pipeline.v2.events.TimestampsEntered(
                     eventId = idGenerator.next(),
                     runId = runId.value,
@@ -215,32 +199,8 @@ class BodyExecutionEngine(
                     occurredAt = clock.now(),
                 ),
             )
-            ScopedBody(stageShOptions, context)
         }
-        is BlockShellScope.EnvScope -> {
-            // Parse env overrides and merge into ShOptions.env
-            val envOverrides = scope.overrides.associate { override ->
-                val parts = override.split("=", limit = 2)
-                if (parts.size == 2) {
-                    parts[0] to dev.rubentxu.pipeline.v2.domain.SecretHandle.plain(parts[1])
-                } else {
-                    override to dev.rubentxu.pipeline.v2.domain.SecretHandle.plain("")
-                }
-            }
-            val mergedEnv = scope.parentEnv + envOverrides
-            val envSpecValues = envOverrides.mapValues {
-                it.value.borrow { bytes -> String(bytes, Charsets.UTF_8) }
-            }
-            val contextAfterPush = context.pushed(
-                dev.rubentxu.pipeline.v2.domain.ContextOverlay.Environment(
-                    dev.rubentxu.pipeline.v2.domain.EnvironmentSpec(envSpecValues),
-                ),
-            )
-            ScopedBody(stageShOptions.copy(env = mergedEnv), contextAfterPush)
-        }
-        // WaitUntil scope passes through ShOptions without special flags.
-        // The polling backoff is handled in the executeWaitUntilBody loop below.
-        is BlockShellScope.WaitUntilScope -> ScopedBody(stageShOptions, context)
+        return ScopedBody(projection.shOptions, projection.context)
     }
 
     suspend fun executeWaitUntilInline(

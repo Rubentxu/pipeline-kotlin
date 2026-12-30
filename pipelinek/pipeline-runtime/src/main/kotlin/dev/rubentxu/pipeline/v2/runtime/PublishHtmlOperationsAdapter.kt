@@ -5,7 +5,6 @@ import dev.rubentxu.pipeline.v2.artefacts.local.AntStyleGlob
 import dev.rubentxu.pipeline.v2.artefacts.local.GlobSelectionLimitExceeded
 import dev.rubentxu.pipeline.v2.domain.FailureKind
 import dev.rubentxu.pipeline.v2.events.EventSink
-import dev.rubentxu.pipeline.v2.events.HtmlReportFailed as HtmlReportFailedEvent
 import dev.rubentxu.pipeline.v2.events.HtmlReportPublished
 import dev.rubentxu.pipeline.v2.events.HtmlReportSkipped
 import dev.rubentxu.pipeline.v2.events.NullEventSink
@@ -18,16 +17,6 @@ import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.time.Instant
 import java.util.UUID
-
-internal class HtmlCleanupFailure(cause: Exception) : Exception("cleanup failed (${cause.javaClass.simpleName})", cause)
-
-internal inline fun suppressCleanupFailure(original: Exception, cleanup: () -> Unit) {
-    try {
-        cleanup()
-    } catch (failure: Exception) {
-        original.addSuppressed(HtmlCleanupFailure(failure))
-    }
-}
 
 /**
  * The ceilings of one publication: how many files, how many bytes in one file and how many
@@ -263,7 +252,7 @@ open class PublishHtmlOperationsAdapter(
     }
 
     private fun refuse(input: PublishHtmlInput, reason: String, kind: FailureKind): PublishHtmlFailed {
-        eventSink.append(htmlReportFailedEvent(input, reason, kind))
+        eventSink.append(ReportCleanup.failedEvent(runIdString, stageIdentity.name, input, reason, kind))
         return PublishHtmlFailed(kind, reason)
     }
 
@@ -320,7 +309,7 @@ open class PublishHtmlOperationsAdapter(
         input: PublishHtmlInput,
         reportDir: Path,
         matched: List<Path>,
-        cleanup: (Path) -> Unit = ::deleteTree,
+        cleanup: (Path) -> Unit = ReportCleanup::deleteTree,
         openSource: ((Path) -> InputStream)? = null,
         allowSecureDirectoryStream: Boolean = true,
     ): PublishHtmlResult {
@@ -404,7 +393,7 @@ open class PublishHtmlOperationsAdapter(
         return try {
             stageFiles(root, matched, staging, allowSecureDirectoryStream, openSource)
         } catch (e: Exception) {
-            suppressCleanupFailure(e) { deleteTree(staging) }
+            suppressCleanupFailure(e) { ReportCleanup.deleteTree(staging) }
             throw e
         }
     }
@@ -484,29 +473,14 @@ open class PublishHtmlOperationsAdapter(
         zone: String,
         cleanup: (Path) -> Unit,
     ): PublishHtmlFailed {
-        staging?.let { suppressCleanupFailure(error) { cleanup(it) } }
-        suppressCleanupFailure(error) { discardZone(zone) }
-        val secondaryFailures = error.suppressed.joinToString("") {
-            if (it is HtmlCleanupFailure) "; cleanup failed (${it.cause?.javaClass?.simpleName})"
-            else "; secondary failure (${it.javaClass.simpleName})"
-        }
-        return refuse(input, "publishHTML '${input.name}' failed: ${error.message}$secondaryFailures", kind)
-    }
-
-    private fun deleteTree(path: Path) {
-        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return
-        Files.walk(path).use { stream ->
-            stream.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
-        }
-    }
-
-    /** Removes what a refused publication captured: the zone belongs to that publication alone. */
-    private fun discardZone(zone: String) {
         val zoneDir = WorkspaceResolver(controlDirRoot, workspaceBase).resolveArchiveDir(runIdString, zone)
-        if (!Files.exists(zoneDir, LinkOption.NOFOLLOW_LINKS)) return
-        Files.walk(zoneDir).use { stream ->
-            stream.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
-        }
+        val result = ReportCleanup.cleanupAfterFailure(
+            cause = error,
+            staging = staging,
+            zoneDir = zoneDir,
+            cleanup = cleanup,
+        )
+        return refuse(input, result.refusalMessage(input.name), kind)
     }
 
     /**
@@ -518,27 +492,10 @@ open class PublishHtmlOperationsAdapter(
      * another run's reports directory.
      */
     private fun publishRefusal(input: PublishHtmlInput): PublishHtmlResult? {
-        val reason = unnameableRunIdReason(runIdString, "publish") ?: return null
-        eventSink.append(htmlReportFailedEvent(input, reason, FailureKind.USER))
+        val reason = ReportCleanup.identityRefusal(runIdString) ?: return null
+        eventSink.append(ReportCleanup.failedEvent(runIdString, stageIdentity.name, input, reason, FailureKind.USER))
         return PublishHtmlFailed(FailureKind.USER, reason)
     }
-
-    private fun htmlReportFailedEvent(
-        input: PublishHtmlInput,
-        reason: String,
-        failureKind: FailureKind,
-    ): HtmlReportFailedEvent =
-        HtmlReportFailedEvent(
-            eventId = UUID.randomUUID().toString(),
-            runId = runIdString,
-            sequence = 0L,
-            occurredAt = Instant.now(),
-            stageName = stageIdentity.name,
-            reportName = input.name,
-            reportDir = input.reportDir,
-            failureKind = failureKind,
-            reason = reason,
-        )
 
     private companion object {
         const val BUNDLE_FORMAT = "html-bundle/1"

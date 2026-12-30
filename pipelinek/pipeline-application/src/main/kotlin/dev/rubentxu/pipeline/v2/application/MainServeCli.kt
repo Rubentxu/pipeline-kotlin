@@ -15,6 +15,7 @@ import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The usage the `serve` verb prints when its request is refused.
@@ -312,6 +313,9 @@ internal sealed interface ServeComposition {
 
         private val credentialsClosed = AtomicBoolean(false)
 
+        /** The store failure the drain could not throw to anyone: the next closing tells it, once. */
+        private val drainedStoreFailure = AtomicReference<Throwable?>(null)
+
         /**
          * The lock that serializes two closings arriving at once.
          *
@@ -329,7 +333,13 @@ internal sealed interface ServeComposition {
             // after a closing already ran its budget out, the supervisor
             // tells the drain and the store is given back then —once,
             // through the same CAS the closing uses.
-            supervisor.whenDrained { closeStoreOnce() }
+            supervisor.whenDrained {
+                try {
+                    closeStoreOnce()
+                } catch (failure: Exception) {
+                    drainedStoreFailure.set(failure)
+                }
+            }
         }
 
         /**
@@ -342,11 +352,11 @@ internal sealed interface ServeComposition {
          *
          * ## A piece that fails does not skip the pieces behind it
          *
-         * Each piece is attempted on its own: a server whose transport is
-         * already broken does not leave the children unsupervised, the
-         * store open or the telemetry unexported. The failure is absorbed
-         * here, at the end of the service's life, where there is nobody
-         * left to act on it — and the pieces behind it still happen.
+         * Each piece is attempted on its own, and its outcome is consumed before the
+         * telemetry is closed: what failed is told apart by step in a
+         * [ServeCompositionCloseException] thrown once the telemetry has been given
+         * back —first failure as cause, the rest as suppressed. Only the closing that
+         * attempted a piece can tell its failure, and every piece is attempted once.
          *
          * ## The store is not closed while a child still lives
          *
@@ -364,18 +374,32 @@ internal sealed interface ServeComposition {
          * the last child or reservation ends after this closing already
          * returned, the supervisor tells the drain and the store is
          * released by that ending —once, without another closing.
+         *
+         * @throws ServeCompositionCloseException when any step of this closing failed.
          */
         fun close() {
             synchronized(closeLock) {
-                if (serverClosed.compareAndSet(false, true)) runCatching { server.close() }
-                runCatching { supervisor.close() }
-                if (!supervisor.hasLiveSupervisedChildren() && !supervisor.hasPendingStartup()) {
-                    closeStoreOnce()
+                val failures = mutableListOf<ServeCompositionCloseFailure>()
+                drainedStoreFailure.getAndSet(null)?.let { failures += ServeCompositionCloseFailure("store", it) }
+                fun attempt(step: String, action: () -> Unit) {
+                    try {
+                        action()
+                    } catch (failure: Exception) {
+                        failures += ServeCompositionCloseFailure(step, failure)
+                    }
+                }
+                if (serverClosed.compareAndSet(false, true)) attempt("server") { server.close() }
+                attempt("supervisor") { supervisor.close() }
+                attempt("store") {
+                    if (!supervisor.hasLiveSupervisedChildren() && !supervisor.hasPendingStartup()) {
+                        closeStoreOnce()
+                    }
                 }
                 if (credentialsClosed.compareAndSet(false, true)) {
-                    closeServiceCredentials(credentials)
+                    attempt("credentials") { credentials?.close() }
                 }
-                if (telemetryClosed.compareAndSet(false, true)) runCatching { telemetry.close() }
+                if (telemetryClosed.compareAndSet(false, true)) attempt("telemetry") { telemetry.close() }
+                if (failures.isNotEmpty()) throw ServeCompositionCloseException(failures)
             }
         }
 
@@ -388,12 +412,43 @@ internal sealed interface ServeComposition {
          * share, so the store is closed once however they interleave.
          */
         private fun closeStoreOnce() {
-            if (storeClosed.compareAndSet(false, true)) runCatching { store.close() }
+            if (storeClosed.compareAndSet(false, true)) store.close()
         }
     }
 
     /** The service cannot be composed, and this says why. */
     data class Refused(val exit: CliExit) : ServeComposition
+}
+
+/**
+ * One step of the closing of the composed service that failed: its phase and its cause.
+ *
+ * Only [kind] —the simple name of the cause's class— may travel into a diagnosis; a
+ * catcher receives the cause itself as cause or suppressed, never by its message.
+ */
+internal data class ServeCompositionCloseFailure(
+    val step: String,
+    val cause: Throwable,
+) {
+
+    /** The simple name of the cause's class: the only part of it a diagnosis repeats. */
+    val kind: String get() = cause.javaClass.simpleName
+}
+
+/**
+ * The closing of the composed service reached every step and some of them failed.
+ *
+ * The first failure's cause is the cause a catcher sees first; the rest travel as
+ * suppressed. The message is fixed: nothing read from the machine travels in it.
+ */
+internal class ServeCompositionCloseException(
+    val failures: List<ServeCompositionCloseFailure>,
+) : RuntimeException("the service could not be closed cleanly", failures.first().cause) {
+
+    init {
+        require(failures.isNotEmpty()) { "a failed closing names at least one step" }
+        failures.drop(1).forEach { addSuppressed(it.cause) }
+    }
 }
 
 /**

@@ -20,6 +20,8 @@ import dev.rubentxu.pipeline.v2.service.ServiceSubscriptionRequest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -31,6 +33,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 /**
@@ -103,7 +106,8 @@ class ServeCompositionCloseTest {
             authorizations(),
         )
         val store = SqliteEventStore(root.resolve("events.db").toString())
-        val telemetry = CountingTelemetry()
+        val telemetryFailure = IllegalStateException("the exporter is already gone")
+        val telemetry = CountingTelemetry(telemetryFailure)
         val composed = ServeComposition.Composed(
             server = server,
             supervisor = supervisor,
@@ -124,19 +128,29 @@ class ServeCompositionCloseTest {
 
             val firstReturned = AtomicBoolean(false)
             val secondReturned = AtomicBoolean(false)
-            val first = thread {
-                composed.close()
-                firstReturned.set(true)
+            val told = AtomicReference<ServeCompositionCloseException?>()
+            val toldCount = AtomicInteger(0)
+            fun closing(returned: AtomicBoolean): Thread = thread {
+                try {
+                    composed.close()
+                } catch (failure: ServeCompositionCloseException) {
+                    told.set(failure)
+                    toldCount.incrementAndGet()
+                } finally {
+                    returned.set(true)
+                }
             }
-            val second = thread {
-                composed.close()
-                secondReturned.set(true)
-            }
+            val first = closing(firstReturned)
+            val second = closing(secondReturned)
             first.join(10_000L)
             second.join(10_000L)
 
             assertTrue(firstReturned.get(), "the first closing returned")
             assertTrue(secondReturned.get(), "the second closing returned")
+            assertEquals(1, toldCount.get(), "the diagnosis was told once")
+            assertEquals(listOf("server", "telemetry"), told.get()?.failures?.map { it.step })
+            assertSame(telemetryFailure, told.get()?.suppressed?.singleOrNull())
+            assertInstanceOf(ServiceServerCloseException::class.java, told.get()?.cause)
             assertEquals(
                 1,
                 transport.closeAttempts.get(),
@@ -235,7 +249,9 @@ class ServeCompositionCloseTest {
             assertTrue(started.await(5, TimeUnit.SECONDS), "the child reached its block")
             store.append(RunStarted("evt-1", "run-close", 0L, Instant.EPOCH, "build.kts"))
 
-            composed.close()
+            val told = assertThrows(ServeCompositionCloseException::class.java) { composed.close() }
+            assertEquals(listOf("server"), told.failures.map { it.step })
+            assertInstanceOf(ServiceServerCloseException::class.java, told.cause)
 
             assertTrue(
                 supervisor.hasLiveSupervisedChildren(),
@@ -423,12 +439,15 @@ class ServeCompositionCloseTest {
         )
     }
 
-    /** The telemetry that produces nothing and counts its closings. */
-    private class CountingTelemetry : PipelineTelemetry by NoopPipelineTelemetry {
+    /** The telemetry that produces nothing and counts its closings, failing when told. */
+    private class CountingTelemetry(
+        private val failure: RuntimeException? = null,
+    ) : PipelineTelemetry by NoopPipelineTelemetry {
         val closes = AtomicInteger(0)
 
         override fun close() {
             closes.incrementAndGet()
+            failure?.let { throw it }
         }
     }
 }

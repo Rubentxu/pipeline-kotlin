@@ -63,10 +63,16 @@ pitest {
     // measured at the digest address and releases an occupied address when the
     // verified copy fails, so a mutant of a refusal boundary would seal a
     // substituted source unmeasured.
+    // The receipt reader is the contributing seam the archive adapter delegates
+    // its verified read-back to: it resolves the digest address from the
+    // receipt, refuses a stale size or a foreign digest and delivers only the
+    // bytes the one opening verified, so a mutant of a refusal boundary would
+    // hand out bytes a receipt cannot vouch for, unmeasured.
     targetClasses = listOf(
         "dev.rubentxu.pipeline.v2.runtime.ArchiveArtifactsOperationsAdapter*",
         "dev.rubentxu.pipeline.v2.runtime.BoundedCopier*",
         "dev.rubentxu.pipeline.v2.runtime.SecureStaging*",
+        "dev.rubentxu.pipeline.v2.runtime.ReceiptReader*",
         "dev.rubentxu.pipeline.v2.runtime.CaptureReceipt",
         "dev.rubentxu.pipeline.v2.runtime.ArtifactId",
         "dev.rubentxu.pipeline.v2.runtime.ArtifactName",
@@ -83,6 +89,7 @@ pitest {
         "dev.rubentxu.pipeline.v2.runtime.ArchiveArtifactsOperationsAdapterTest",
         "dev.rubentxu.pipeline.v2.runtime.BoundedCopierTest",
         "dev.rubentxu.pipeline.v2.runtime.SecureStagingTest",
+        "dev.rubentxu.pipeline.v2.runtime.ReceiptReaderTest",
         "dev.rubentxu.pipeline.v2.runtime.CaptureReceiptIdentityTest",
         "dev.rubentxu.pipeline.v2.runtime.CorePublishJUnitReportsStepTest",
         "dev.rubentxu.pipeline.v2.runtime.RunConfigurationTest",

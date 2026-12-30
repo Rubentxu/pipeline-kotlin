@@ -241,65 +241,48 @@ sealed interface StepSpec : dev.rubentxu.pipeline.v2.domain.durable.StepSpec {
          *
          * Each one names the credential and the variables that shape occupies, so a
          * caller writes the variables the shape requires instead of leaving the
-         * fields the shape ignores empty.
+         * fields the shape ignores empty. The construction itself — kind and
+         * fields into a binding, with the fields each kind requires — is owned
+         * by [BindingFactory]; these factories only delegate to it.
          */
         companion object {
             fun string(credentialsId: String, variable: String): CredentialsBinding =
-                CredentialsBinding(Kind.STRING, CredentialsId(credentialsId), variable = variable)
+                BindingFactory.string(credentialsId, variable)
 
             fun usernamePassword(
                 credentialsId: String,
                 usernameVariable: String,
                 passwordVariable: String,
-            ): CredentialsBinding = CredentialsBinding(
-                Kind.USERNAME_PASSWORD,
-                CredentialsId(credentialsId),
-                usernameVariable = usernameVariable,
-                passwordVariable = passwordVariable,
-            )
+            ): CredentialsBinding =
+                BindingFactory.usernamePassword(credentialsId, usernameVariable, passwordVariable)
 
             fun sshUserPrivateKey(
                 credentialsId: String,
                 keyFileVariable: String,
                 passphraseVariable: String? = null,
                 usernameVariable: String? = null,
-            ): CredentialsBinding = CredentialsBinding(
-                Kind.SSH_USER_PRIVATE_KEY,
-                CredentialsId(credentialsId),
-                keyFileVariable = keyFileVariable,
-                passphraseVariable = passphraseVariable,
-                usernameVariable = usernameVariable,
-            )
+            ): CredentialsBinding =
+                BindingFactory.sshUserPrivateKey(credentialsId, keyFileVariable, passphraseVariable, usernameVariable)
 
             fun file(credentialsId: String, variable: String): CredentialsBinding =
-                CredentialsBinding(Kind.FILE, CredentialsId(credentialsId), variable = variable)
+                BindingFactory.file(credentialsId, variable)
 
             fun certificate(
                 credentialsId: String,
                 keystoreVariable: String,
                 aliasVariable: String? = null,
                 passwordVariable: String? = null,
-            ): CredentialsBinding = CredentialsBinding(
-                Kind.CERTIFICATE,
-                CredentialsId(credentialsId),
-                keystoreVariable = keystoreVariable,
-                aliasVariable = aliasVariable,
-                passwordVariable = passwordVariable,
-            )
+            ): CredentialsBinding =
+                BindingFactory.certificate(credentialsId, keystoreVariable, aliasVariable, passwordVariable)
 
             fun zip(credentialsId: String, variable: String): CredentialsBinding =
-                CredentialsBinding(Kind.ZIP, CredentialsId(credentialsId), variable = variable)
+                BindingFactory.zip(credentialsId, variable)
 
             fun zip(credentialsId: String, variable: String, passwordVariable: String): CredentialsBinding =
-                CredentialsBinding(
-                    Kind.ZIP,
-                    CredentialsId(credentialsId),
-                    variable = variable,
-                    passwordVariable = passwordVariable,
-                )
+                BindingFactory.zip(credentialsId, variable, passwordVariable)
 
             fun usernameColonPassword(credentialsId: String, variable: String): CredentialsBinding =
-                CredentialsBinding(Kind.USERNAME_COLON_PASSWORD, CredentialsId(credentialsId), variable = variable)
+                BindingFactory.usernameColonPassword(credentialsId, variable)
         }
     }
 

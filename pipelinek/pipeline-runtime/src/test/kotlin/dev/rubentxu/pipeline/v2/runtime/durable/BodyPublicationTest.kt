@@ -201,7 +201,7 @@ class BodyPublicationTest {
     fun `a sink that refuses the publication surfaces the failure`() {
         val failing = FailingEventSink()
 
-        assertThrows(IllegalStateException::class.java) {
+        assertThrows<IllegalStateException> {
             publish(
                 fold = BodyOutcomeFold.CONTAINMENT,
                 bodyOutcome = failure(),

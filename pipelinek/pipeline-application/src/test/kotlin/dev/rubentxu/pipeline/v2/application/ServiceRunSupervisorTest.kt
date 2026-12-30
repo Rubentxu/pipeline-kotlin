@@ -430,6 +430,72 @@ class ServiceRunSupervisorTest {
     }
 
     @Test
+    fun `a child thread that cannot be started gives slot broker and key back exactly once`(
+        @TempDir root: Path,
+    ) {
+        // The start of the child thread itself fails, after the key was claimed,
+        // the only slot of the budget was taken and the broker of the run was
+        // opened, and before the child thread could take the launch. The
+        // ownership is the one that gives each reservation back, exactly once:
+        // a leak would refuse the retry with the budget or the key, and a
+        // double release would drive the count below zero.
+        val failStart = AtomicBoolean(true)
+        val brokers = RunBrokerFactory(root.resolve("brokers"), provider = null) { emptySet() }
+        val port = FakePort { request, sink -> sink.append(receiptOf(request)) }
+        val supervisor = supervisor(
+            root,
+            port,
+            maxSupervisedRuns = 1,
+            brokers = brokers,
+            startChildThread = { thread ->
+                if (failStart.get()) throw IllegalStateException("no thread for this child") else thread.start()
+            },
+        )
+
+        val refused = assertInstanceOf(
+            ServiceStartOutcome.Refused::class.java,
+            supervisor.start(request("build.kts", key = "key-1")),
+        )
+        val refusal = assertInstanceOf(ServiceRefusal.RunStartRefused::class.java, refused.refusal)
+
+        assertEquals("the-child-could-not-be-launched", refusal.reason)
+        assertTrue(
+            refusal.detail.contains("no thread for this child"),
+            "the first cause travels in the refusal: ${refusal.detail}",
+        )
+        assertEquals(
+            0,
+            supervisor.supervisedRunsInFlight(),
+            "the only slot of the budget went back once: a double release would drive the count below zero",
+        )
+        assertFalse(
+            supervisor.hasLiveSupervisedChildren(),
+            "the registration of a thread that never started was undone at the gate",
+        )
+        assertTrue(port.requests.isEmpty(), "no child was launched")
+        val brokersRoot = root.resolve("brokers")
+        val leftBehind = if (Files.isDirectory(brokersRoot)) {
+            Files.list(brokersRoot).use { stream -> stream.toList() }
+        } else {
+            emptyList()
+        }
+        assertTrue(leftBehind.isEmpty(), "the broker of a launch that never transferred was closed: $leftBehind")
+
+        // Repaired, the SAME key and the SAME request are asked again: a
+        // reservation left behind would answer with a conflict or with the
+        // budget instead of launching.
+        failStart.set(false)
+        val retried = supervisor.start(request("build.kts", key = "key-1"))
+
+        assertInstanceOf(
+            ServiceStartOutcome.Accepted::class.java,
+            retried,
+            "nothing was left reserved for a launch whose thread could not be started",
+        )
+        awaitNoRunInFlight(supervisor)
+    }
+
+    @Test
     fun `the budget of supervised runs is a budget`(@TempDir root: Path) {
         val port = FakePort { request, sink ->
             sink.append(receiptOf(request))
@@ -1477,6 +1543,7 @@ class ServiceRunSupervisorTest {
         sharedArchive: String? = null,
         shutdownWaitMillis: Long = ServiceRunSupervisor.SHUTDOWN_WAIT_MILLIS,
         monotonicMillis: () -> Long = { System.nanoTime() / 1_000_000L },
+        startChildThread: (Thread) -> Unit = { thread -> thread.start() },
     ): ServiceRunSupervisor {
         val scripts = Files.createDirectories(root.resolve("scripts"))
         Files.writeString(scripts.resolve("build.kts"), "print(1)")
@@ -1510,6 +1577,7 @@ class ServiceRunSupervisorTest {
             closer = closer,
             shutdownWaitMillis = shutdownWaitMillis,
             monotonicMillis = monotonicMillis,
+            startChildThread = startChildThread,
         )
     }
 

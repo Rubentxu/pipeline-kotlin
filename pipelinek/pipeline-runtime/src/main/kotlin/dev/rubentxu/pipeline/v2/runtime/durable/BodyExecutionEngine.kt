@@ -19,7 +19,6 @@ import dev.rubentxu.pipeline.v2.events.TimeoutScheduled
 import dev.rubentxu.pipeline.v2.events.TimeoutTriggered
 import dev.rubentxu.pipeline.v2.events.TimestampsEntered
 import dev.rubentxu.pipeline.v2.sdk.runtime.durable.ShOptions
-import dev.rubentxu.pipeline.v2.domain.credentials.boundPurpose
 import dev.rubentxu.pipeline.v2.domain.durable.Clock
 import java.nio.file.Files
 
@@ -63,11 +62,12 @@ class BodyExecutionEngine(
 ) {
 
     /**
-     * Iterates a block's body children through the shared dispatch path.
-     * Moved verbatim from the coordinator: same deterministic child OpIds
-     * (`parentBodyPath + BlockSegment(childIndex, childKey)`), same
-     * per-USE CredentialUsed emission, same first-failure short circuit.
-*/
+     * Iterates a block's body children through the shared dispatch path by
+     * delegating the iteration to [ChildInvocation]: the deterministic child
+     * paths, the per-use credential announcements and the first-failure
+     * short circuit are that owner's, and this entry keeps its signature
+     * because callers outside this engine reach the iteration through it.
+     */
     suspend fun invokeBodyChildren(
         block: BlockStepNode,
         runId: RunId,
@@ -79,52 +79,18 @@ class BodyExecutionEngine(
         spanScope: SpanScope,
         leaseBindings: List<CredentialBindingSpec> = emptyList(),
         dispatcher: BodyChildDispatcher,
-    ): StepOutcome {
-        for ((childIndex, child) in block.body.withIndex()) {
-            val childOpId = dev.rubentxu.pipeline.v2.runtime.durable.OpId(
-                runId.value,
-                stageIndex,
-                stepIndex,
-                branchIndex = null,
-                bodyPath = parentBodyPath + BlockSegment(childIndex, child.pluginStepId),
-            )
-            val childOutcome = dispatcher.dispatchChild(
-                StepDispatchRequest(
-                    step = child,
-                    runId = runId,
-                    stageName = stageName,
-                    stageIndex = stageIndex,
-                    stepIndex = stepIndex,
-                    shOptions = childShOptions,
-                    bodyPath = childOpId.bodyPath,
-                    spanScope = spanScope,
-                ),
-            )
-            if (leaseBindings.isNotEmpty()) {
-                for (binding in leaseBindings) {
-                    eventSink.append(
-                        dev.rubentxu.pipeline.v2.events.CredentialUsed(
-                            eventId = idGenerator.next(),
-                            runId = runId.value,
-                            sequence = 0L,
-                            occurredAt = clock.now(),
-                            credentialsId = binding.credentialsId,
-                            // The single domain authority. The previous local
-                            // `when` covered only 3 of 7 kinds and reported `file`,
-                            // `certificate`, `zip` and `usernameColonPassword` as API_KEY.
-                            purpose = binding.boundPurpose,
-                            stepIndex = childIndex,
-                        ),
-                    )
-                }
-            }
-            when (childOutcome) {
-                is StepOutcome.Failure, is StepOutcome.Unstable -> return childOutcome
-                else -> { /* continue to the next child */ }
-            }
-        }
-        return StepOutcome.Success
-    }
+    ): StepOutcome = ChildInvocation(eventSink, clock, idGenerator).invoke(
+        block = block,
+        runId = runId,
+        stageName = stageName,
+        stageIndex = stageIndex,
+        stepIndex = stepIndex,
+        childShOptions = childShOptions,
+        parentBodyPath = parentBodyPath,
+        spanScope = spanScope,
+        leaseBindings = leaseBindings,
+        dispatcher = dispatcher,
+    )
 
     /** The projected child ShOptions plus the context after the scope's overlays. */
     data class ScopedBody(val shOptions: ShOptions, val context: ExecutionContext)

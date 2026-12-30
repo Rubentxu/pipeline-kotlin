@@ -38,8 +38,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * worked has changed the file. Two writers of the same store wait for each
  * other, in this process and in another one.
  * ## What this class owns, and what it does not
- * This class owns the session: the passphrase, the keys it derives and their
- * wiping, and the operations a caller asks of it. How the file is read,
+ * This class owns the operations a caller asks of it, and delegates
+ * the session — the passphrase, the keys it derives and their wiping
+ * — to [StoreSession]. How the file is read,
  * locked and replaced is the persistence adapter's ([StorePersistence]); what
  * a mutation decides — the header it publishes, the entries it carries and how
  * they are sealed — is the transition's ([StoreTransition]). It does NOT own
@@ -144,7 +145,7 @@ class LocalSecretStore(
      * It counts and nothing else. No unwrap is skipped, delayed or made
      * cheaper because of it.
      */
-    internal val keyUnwraps = AtomicInteger()
+    internal val keyUnwraps get() = session.keyUnwraps
 
     /**
      * How many times the entries of the store file were parsed to answer a
@@ -156,7 +157,7 @@ class LocalSecretStore(
      * It counts and nothing else. No parse is skipped, delayed or made
      * cheaper because of it.
      */
-    internal val entryParses = AtomicInteger()
+    internal val entryParses get() = session.entryParses
 
     /**
      * The adapter that reads, locks and replaces this store's file.

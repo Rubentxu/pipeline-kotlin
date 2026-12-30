@@ -24,8 +24,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * The wire contract of the local service.
@@ -2057,31 +2055,12 @@ object ServiceCodec {
     /**
      * The line [response] travels as.
      *
-     * The schema travels in every line, and the `kind` says what the line IS:
-     * an answer, a refusal, a record of a street, or the end of a street. The
-     * discriminator is a WORD and not a boolean, because a protocol with a
-     * boolean and a word is a protocol with two rules, and because a client
-     * reads a word without having to know which of two shapes it is reading.
-     *
-     * The refusal carries its own facts besides its kind: a client that reads
-     * the kind knows what to do, and a client that reads the facts knows what
-     * it was refused about.
+     * The envelope —the `kind` words, the schema that travels in every line and the refusal
+     * document with its kind and its payload— is decided in [ReplyEnvelope]; this codec keeps
+     * the public name and delegates the tramo, so a response written before the segregation
+     * is the line written after it.
      */
-    fun encode(response: ServiceResponse): String {
-        val document = when (response) {
-            is ServiceResponse.Answered -> buildJsonObject {
-                put("schema", JsonPrimitive(response.schema))
-                put("kind", JsonPrimitive("answer"))
-                put("result", response.result)
-            }
-            is ServiceResponse.Refused -> buildJsonObject {
-                put("schema", JsonPrimitive(response.schema))
-                put("kind", JsonPrimitive("refused"))
-                put("refusal", refusalDocument(response.refusal))
-            }
-        }
-        return Json.encodeToString(JsonObject.serializer(), document)
-    }
+    fun encode(response: ServiceResponse): String = ReplyEnvelope.encode(response)
 
     /**
      * The line [request] travels as.
@@ -2194,51 +2173,12 @@ object ServiceCodec {
     /**
      * What [line] is, read by a client.
      *
-     * `null` when the line is not one of this protocol's four kinds. The
-     * client turns that into a named negative: a client that read a foreign
-     * line as an answer would report a success that never happened.
+     * The reading of the envelope by its `kind` —and the null a line with no reading in this
+     * protocol answers— is decided in [ReplyEnvelope]; this codec keeps the public name and
+     * delegates the tramo.
      */
-    fun decodeLine(line: String): ServiceLine? {
-        val parsed = try {
-            Json.parseToJsonElement(line)
-        } catch (_: Exception) {
-            return null
-        }
-        val document = parsed as? JsonObject ?: return null
-        return when (document["kind"]?.jsonPrimitive?.contentOrNull) {
-            "answer" -> {
-                val schema = document["schema"]?.jsonPrimitive?.contentOrNull ?: return null
-                val result = document["result"] as? JsonObject ?: return null
-                ServiceLine.Answered(schema, result)
-            }
-            "refused" -> {
-                val schema = document["schema"]?.jsonPrimitive?.contentOrNull ?: return null
-                val refusal = (document["refusal"] as? JsonObject)?.let { ServiceRefusalWire.decode(it) } ?: return null
-                ServiceLine.Refused(schema, refusal)
-            }
-            "record" -> {
-                val cursor = document["cursor"]?.jsonPrimitive?.contentOrNull ?: return null
-                val record = document["record"] as? JsonObject ?: return null
-                val hasMore = document["hasMore"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false
-                ServiceLine.Record(cursor, record, hasMore)
-            }
-            "end" -> {
-                val word = document["reason"]?.jsonPrimitive?.contentOrNull ?: return null
-                val reason = ServiceEndReason.entries.firstOrNull { it.word == word } ?: return null
-                val cursor = document["cursor"]?.jsonPrimitive?.contentOrNull ?: return null
-                ServiceLine.End(reason, cursor)
-            }
-            else -> null
-        }
-    }
+    fun decodeLine(line: String): ServiceLine? = ReplyEnvelope.decodeLine(line)
 
-    /**
-     * The document a refusal travels as: its kind and the facts it carries.
-     */
-    private fun refusalDocument(refusal: ServiceRefusal): JsonObject = buildJsonObject {
-        put("kind", JsonPrimitive(refusal.kind))
-        refusal.payload.forEach { (name, value) -> put(name, value) }
-    }
 }
 
 /**

@@ -102,14 +102,6 @@ class FileBasedRetryControlJournal(
         return Sha256.ofText(controlOpId)
     }
 
-    /** Convenience: derive the canonical control opId for a retry context. */
-    fun controlOpIdFor(
-        runId: String,
-        stageIndex: Int,
-        stepIndex: Int,
-        parentBodyPath: List<BlockSegment>,
-    ): String = RetryIdentityFactory.controlOperationId(runId, stageIndex, stepIndex, parentBodyPath)
-
     /**
      * Persist a control row indicating that attempt [attempt] of the retry
      * identified by [controlOpId] has been started with the given

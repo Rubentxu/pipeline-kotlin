@@ -12,6 +12,8 @@ import dev.rubentxu.pipeline.v2.service.ProviderSessionCodec.putClose as putProv
 import dev.rubentxu.pipeline.v2.service.ProviderSessionCodec.putPoll as putProviderPoll
 import dev.rubentxu.pipeline.v2.service.ProviderSessionCodec.putRegister as putProviderRegister
 import dev.rubentxu.pipeline.v2.service.StartRequestReader.putStartRun
+import dev.rubentxu.pipeline.v2.service.SubscriptionReader.putEventsFollow
+import dev.rubentxu.pipeline.v2.service.SubscriptionReader.putOutputFollow
 import dev.rubentxu.pipeline.v2.service.ToolProviderWire.putAnswer as putToolAnswer
 import dev.rubentxu.pipeline.v2.service.ToolProviderWire.putClose as putToolClose
 import dev.rubentxu.pipeline.v2.service.ToolProviderWire.putPoll as putToolPoll
@@ -1978,8 +1980,8 @@ object ServiceCodec {
                 val runId = request.runId() ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
                 ServiceDecoding.Decoded(ServiceRequest.RunState(schema, runId), credential)
             }
-            "events.follow" -> decodeEventsFollow(request, schema, credential)
-            "output.follow" -> decodeOutputFollow(request, schema, credential)
+            "events.follow" -> SubscriptionReader.decodeEventsFollow(request, schema, credential)
+            "output.follow" -> SubscriptionReader.decodeOutputFollow(request, schema, credential)
             "run.start" -> StartRequestReader.decodeStartRun(request, schema, credential)
             "run.cancel" -> decodeCancelRun(request, schema, credential)
             "inputs.list" -> {
@@ -2182,16 +2184,8 @@ object ServiceCodec {
             put("schema", JsonPrimitive(request.schema))
             credential?.let { put("auth", JsonPrimitive(it)) }
             when (request) {
-                is ServiceSubscriptionRequest.EventsFollow -> {
-                    put("op", JsonPrimitive("events.follow"))
-                    put("runId", JsonPrimitive(request.runId))
-                    request.after?.let { put("after", JsonPrimitive(it.encode())) }
-                }
-                is ServiceSubscriptionRequest.OutputFollow -> {
-                    put("op", JsonPrimitive("output.follow"))
-                    put("runId", JsonPrimitive(request.runId))
-                    put("after", JsonPrimitive(FrameOrdinalToken.encode(request.after)))
-                }
+                is ServiceSubscriptionRequest.EventsFollow -> putEventsFollow(request)
+                is ServiceSubscriptionRequest.OutputFollow -> putOutputFollow(request)
             }
         }
         return Json.encodeToString(JsonObject.serializer(), document)
@@ -2246,15 +2240,6 @@ object ServiceCodec {
         refusal.payload.forEach { (name, value) -> put(name, value) }
     }
 }
-
-/** The family of the cursor the events street resumes from. */
-private const val EVENT_CURSOR_FAMILY: String = "evt-cursor-v1"
-
-/** The family of the cursor the output street resumes from. */
-private val FRAME_ORDINAL_FAMILY: String = FrameOrdinalToken.PREFIX
-
-/** The position before the first frame of a run. */
-private const val FIRST_FRAME_ORDINAL: Long = -1L
 
 /**
  * The cancellation this line asks for.
@@ -2335,63 +2320,10 @@ private fun decodeAnswerInput(request: JsonObject, schema: String, credential: S
  * plane refused it, and the refusal would arrive as a closed connection
  * instead of as a word the client can read.
  */
-private fun JsonObject.runId(): String? {
+internal fun JsonObject.runId(): String? {
     val runId = text("runId") ?: return null
     if (runId.length > ServiceProtocol.MAX_RUN_ID_LENGTH) return null
     if (!RunId.isNameable(runId)) return null
     return runId
 }
-
-/**
- * The events street this line asks for.
- *
- * The cursor is decoded HERE and not in the street, because a cursor that
- * does not belong is a fact about the REQUEST, and the client that sent
- * it has to be told before the street opens.
- */
-private fun decodeEventsFollow(request: JsonObject, schema: String, credential: String?): ServiceDecoding {
-    val runId = request.runId()
-        ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
-    val token = request.text("after") ?: return subscribed(
-        ServiceSubscriptionRequest.EventsFollow(schema, runId, null),
-        credential,
-    )
-    val cursor = EventCursor.decode(token)
-        ?: return ServiceDecoding.Refused(
-            ServiceRefusal.InvalidCursor(token, EVENT_CURSOR_FAMILY),
-        )
-    if (cursor.runId != runId) {
-        // The cursor names a run this street is not. Resuming from it would
-        // skip the history of the run that WAS asked for, silently.
-        return ServiceDecoding.Refused(
-            ServiceRefusal.InvalidCursor(token, EVENT_CURSOR_FAMILY),
-        )
-    }
-    return subscribed(ServiceSubscriptionRequest.EventsFollow(schema, runId, cursor), credential)
-}
-
-/**
- * The output street this line asks for.
- */
-private fun decodeOutputFollow(request: JsonObject, schema: String, credential: String?): ServiceDecoding {
-    val runId = request.runId()
-        ?: return ServiceDecoding.Refused(ServiceRefusal.MalformedRequest)
-    val token = request.text("after")
-        ?: return subscribed(
-            ServiceSubscriptionRequest.OutputFollow(schema, runId, FIRST_FRAME_ORDINAL),
-            credential,
-        )
-    val ordinal = FrameOrdinalToken.decode(token)
-        ?: return ServiceDecoding.Refused(
-            ServiceRefusal.InvalidCursor(token, FRAME_ORDINAL_FAMILY),
-        )
-    return subscribed(ServiceSubscriptionRequest.OutputFollow(schema, runId, ordinal), credential)
-}
-
-/**
- * The decoding of a street's request.
- */
-private fun subscribed(request: ServiceSubscriptionRequest, credential: String?): ServiceDecoding =
-    ServiceDecoding.Subscribed(request, credential)
-
 

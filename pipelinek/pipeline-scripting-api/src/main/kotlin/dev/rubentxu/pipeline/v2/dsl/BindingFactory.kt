@@ -27,10 +27,26 @@ import dev.rubentxu.pipeline.v2.domain.CredentialsId
  * passed stay out of the error, so a binding failure cannot carry them into
  * a log.
  */
+/**
+ * The variable fields a binding may occupy, already read by the caller.
+ *
+ * Each field is present only when the caller named it; which of them a kind
+ * requires is the decision of [BindingFactory.create], not of this holder.
+ */
+internal data class BindingFields(
+    val variable: String? = null,
+    val usernameVariable: String? = null,
+    val passwordVariable: String? = null,
+    val keyFileVariable: String? = null,
+    val passphraseVariable: String? = null,
+    val keystoreVariable: String? = null,
+    val aliasVariable: String? = null,
+)
+
 internal object BindingFactory {
 
     /**
-     * Builds the binding of [kind] for [credentialsId] from its fields.
+     * Builds the binding of [kind] for [credentialsId] from its [fields].
      *
      * Throws [IllegalArgumentException] naming the kind and the first missing
      * required field when a field the kind requires is absent. Optional
@@ -39,52 +55,50 @@ internal object BindingFactory {
     fun create(
         kind: StepSpec.CredentialsBinding.Kind,
         credentialsId: CredentialsId,
-        variable: String? = null,
-        usernameVariable: String? = null,
-        passwordVariable: String? = null,
-        keyFileVariable: String? = null,
-        passphraseVariable: String? = null,
-        keystoreVariable: String? = null,
-        aliasVariable: String? = null,
+        fields: BindingFields = BindingFields(),
     ): StepSpec.CredentialsBinding {
         when (kind) {
             StepSpec.CredentialsBinding.Kind.STRING ->
-                variable ?: throw IllegalArgumentException("STRING binding requires a variable name")
+                fields.variable ?: throw IllegalArgumentException("STRING binding requires a variable name")
             StepSpec.CredentialsBinding.Kind.USERNAME_PASSWORD -> {
-                usernameVariable
+                fields.usernameVariable
                     ?: throw IllegalArgumentException("USERNAME_PASSWORD binding requires usernameVariable")
-                passwordVariable
+                fields.passwordVariable
                     ?: throw IllegalArgumentException("USERNAME_PASSWORD binding requires passwordVariable")
             }
             StepSpec.CredentialsBinding.Kind.SSH_USER_PRIVATE_KEY ->
-                keyFileVariable
+                fields.keyFileVariable
                     ?: throw IllegalArgumentException("SSH_USER_PRIVATE_KEY binding requires keyFileVariable")
             StepSpec.CredentialsBinding.Kind.FILE ->
-                variable ?: throw IllegalArgumentException("FILE binding requires a variable name")
+                fields.variable ?: throw IllegalArgumentException("FILE binding requires a variable name")
             StepSpec.CredentialsBinding.Kind.CERTIFICATE ->
-                keystoreVariable
+                fields.keystoreVariable
                     ?: throw IllegalArgumentException("CERTIFICATE binding requires keystoreVariable")
             StepSpec.CredentialsBinding.Kind.ZIP ->
-                variable ?: throw IllegalArgumentException("ZIP binding requires a variable name")
+                fields.variable ?: throw IllegalArgumentException("ZIP binding requires a variable name")
             StepSpec.CredentialsBinding.Kind.USERNAME_COLON_PASSWORD ->
-                variable ?: throw IllegalArgumentException("USERNAME_COLON_PASSWORD binding requires a variable name")
+                fields.variable
+                    ?: throw IllegalArgumentException("USERNAME_COLON_PASSWORD binding requires a variable name")
         }
         return StepSpec.CredentialsBinding(
             kind = kind,
             credentialsId = credentialsId,
-            variable = variable,
-            usernameVariable = usernameVariable,
-            passwordVariable = passwordVariable,
-            keyFileVariable = keyFileVariable,
-            passphraseVariable = passphraseVariable,
-            keystoreVariable = keystoreVariable,
-            aliasVariable = aliasVariable,
+            variable = fields.variable,
+            usernameVariable = fields.usernameVariable,
+            passwordVariable = fields.passwordVariable,
+            keyFileVariable = fields.keyFileVariable,
+            passphraseVariable = fields.passphraseVariable,
+            keystoreVariable = fields.keystoreVariable,
+            aliasVariable = fields.aliasVariable,
         )
     }
 
     /** Builds a `STRING` binding: one opaque text value in [variable]. */
-    fun string(credentialsId: String, variable: String): StepSpec.CredentialsBinding =
-        create(StepSpec.CredentialsBinding.Kind.STRING, CredentialsId(credentialsId), variable = variable)
+    fun string(credentialsId: String, variable: String): StepSpec.CredentialsBinding = create(
+        StepSpec.CredentialsBinding.Kind.STRING,
+        CredentialsId(credentialsId),
+        BindingFields(variable = variable),
+    )
 
     /** Builds a `USERNAME_PASSWORD` binding in its two variables. */
     fun usernamePassword(
@@ -94,8 +108,7 @@ internal object BindingFactory {
     ): StepSpec.CredentialsBinding = create(
         StepSpec.CredentialsBinding.Kind.USERNAME_PASSWORD,
         CredentialsId(credentialsId),
-        usernameVariable = usernameVariable,
-        passwordVariable = passwordVariable,
+        BindingFields(usernameVariable = usernameVariable, passwordVariable = passwordVariable),
     )
 
     /** Builds an `SSH_USER_PRIVATE_KEY` binding, with its optional variables. */
@@ -107,14 +120,19 @@ internal object BindingFactory {
     ): StepSpec.CredentialsBinding = create(
         StepSpec.CredentialsBinding.Kind.SSH_USER_PRIVATE_KEY,
         CredentialsId(credentialsId),
-        keyFileVariable = keyFileVariable,
-        passphraseVariable = passphraseVariable,
-        usernameVariable = usernameVariable,
+        BindingFields(
+            keyFileVariable = keyFileVariable,
+            passphraseVariable = passphraseVariable,
+            usernameVariable = usernameVariable,
+        ),
     )
 
     /** Builds a `FILE` binding: the credential file published in [variable]. */
-    fun file(credentialsId: String, variable: String): StepSpec.CredentialsBinding =
-        create(StepSpec.CredentialsBinding.Kind.FILE, CredentialsId(credentialsId), variable = variable)
+    fun file(credentialsId: String, variable: String): StepSpec.CredentialsBinding = create(
+        StepSpec.CredentialsBinding.Kind.FILE,
+        CredentialsId(credentialsId),
+        BindingFields(variable = variable),
+    )
 
     /** Builds a `CERTIFICATE` binding, with its optional alias and password variables. */
     fun certificate(
@@ -125,28 +143,31 @@ internal object BindingFactory {
     ): StepSpec.CredentialsBinding = create(
         StepSpec.CredentialsBinding.Kind.CERTIFICATE,
         CredentialsId(credentialsId),
-        keystoreVariable = keystoreVariable,
-        aliasVariable = aliasVariable,
-        passwordVariable = passwordVariable,
+        BindingFields(
+            keystoreVariable = keystoreVariable,
+            aliasVariable = aliasVariable,
+            passwordVariable = passwordVariable,
+        ),
     )
 
     /** Builds a `ZIP` binding: the archive published in [variable]. */
-    fun zip(credentialsId: String, variable: String): StepSpec.CredentialsBinding =
-        create(StepSpec.CredentialsBinding.Kind.ZIP, CredentialsId(credentialsId), variable = variable)
+    fun zip(credentialsId: String, variable: String): StepSpec.CredentialsBinding = create(
+        StepSpec.CredentialsBinding.Kind.ZIP,
+        CredentialsId(credentialsId),
+        BindingFields(variable = variable),
+    )
 
     /** Builds a `ZIP` binding that also names a password variable. */
-    fun zip(credentialsId: String, variable: String, passwordVariable: String): StepSpec.CredentialsBinding =
-        create(
-            StepSpec.CredentialsBinding.Kind.ZIP,
-            CredentialsId(credentialsId),
-            variable = variable,
-            passwordVariable = passwordVariable,
-        )
+    fun zip(credentialsId: String, variable: String, passwordVariable: String): StepSpec.CredentialsBinding = create(
+        StepSpec.CredentialsBinding.Kind.ZIP,
+        CredentialsId(credentialsId),
+        BindingFields(variable = variable, passwordVariable = passwordVariable),
+    )
 
     /** Builds a `USERNAME_COLON_PASSWORD` binding: the pair published in [variable]. */
     fun usernameColonPassword(credentialsId: String, variable: String): StepSpec.CredentialsBinding = create(
         StepSpec.CredentialsBinding.Kind.USERNAME_COLON_PASSWORD,
         CredentialsId(credentialsId),
-        variable = variable,
+        BindingFields(variable = variable),
     )
 }

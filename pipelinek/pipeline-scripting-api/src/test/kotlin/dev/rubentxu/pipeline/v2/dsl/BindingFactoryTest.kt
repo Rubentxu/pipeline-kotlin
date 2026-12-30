@@ -115,14 +115,14 @@ class BindingFactoryTest {
             StepSpec.CredentialsBinding.usernamePassword("deploy-credential", "USER", "PASS"),
             BindingFactory.create(
                 StepSpec.CredentialsBinding.Kind.USERNAME_PASSWORD, id,
-                usernameVariable = "USER", passwordVariable = "PASS",
+                BindingFields(usernameVariable = "USER", passwordVariable = "PASS"),
             ),
         )
         assertEquals(
             StepSpec.CredentialsBinding.sshUserPrivateKey("deploy-credential", "KEY_FILE", "KEY_PASS"),
             BindingFactory.create(
                 StepSpec.CredentialsBinding.Kind.SSH_USER_PRIVATE_KEY, id,
-                keyFileVariable = "KEY_FILE", passphraseVariable = "KEY_PASS",
+                BindingFields(keyFileVariable = "KEY_FILE", passphraseVariable = "KEY_PASS"),
             ),
         )
         assertEquals(
@@ -132,7 +132,8 @@ class BindingFactoryTest {
         assertEquals(
             StepSpec.CredentialsBinding.zip("deploy-credential", "ARCHIVE_DIR", "ZIP_PASS"),
             BindingFactory.create(
-                StepSpec.CredentialsBinding.Kind.ZIP, id, variable = "ARCHIVE_DIR", passwordVariable = "ZIP_PASS",
+                StepSpec.CredentialsBinding.Kind.ZIP, id,
+                BindingFields(variable = "ARCHIVE_DIR", passwordVariable = "ZIP_PASS"),
             ),
         )
     }
@@ -184,12 +185,14 @@ class BindingFactoryTest {
         }
         refused("USERNAME_PASSWORD binding requires usernameVariable") {
             BindingFactory.create(
-                StepSpec.CredentialsBinding.Kind.USERNAME_PASSWORD, id, passwordVariable = "PASS",
+                StepSpec.CredentialsBinding.Kind.USERNAME_PASSWORD, id,
+                BindingFields(passwordVariable = "PASS"),
             )
         }
         refused("USERNAME_PASSWORD binding requires passwordVariable") {
             BindingFactory.create(
-                StepSpec.CredentialsBinding.Kind.USERNAME_PASSWORD, id, usernameVariable = "USER",
+                StepSpec.CredentialsBinding.Kind.USERNAME_PASSWORD, id,
+                BindingFields(usernameVariable = "USER"),
             )
         }
         refused("USERNAME_PASSWORD binding requires usernameVariable") {
@@ -197,7 +200,8 @@ class BindingFactoryTest {
         }
         refused("SSH_USER_PRIVATE_KEY binding requires keyFileVariable") {
             BindingFactory.create(
-                StepSpec.CredentialsBinding.Kind.SSH_USER_PRIVATE_KEY, id, passphraseVariable = "KEY_PASS",
+                StepSpec.CredentialsBinding.Kind.SSH_USER_PRIVATE_KEY, id,
+                BindingFields(passphraseVariable = "KEY_PASS"),
             )
         }
         refused("FILE binding requires a variable name") {
@@ -205,12 +209,14 @@ class BindingFactoryTest {
         }
         refused("CERTIFICATE binding requires keystoreVariable") {
             BindingFactory.create(
-                StepSpec.CredentialsBinding.Kind.CERTIFICATE, id, aliasVariable = "ALIAS",
+                StepSpec.CredentialsBinding.Kind.CERTIFICATE, id,
+                BindingFields(aliasVariable = "ALIAS"),
             )
         }
         refused("ZIP binding requires a variable name") {
             BindingFactory.create(
-                StepSpec.CredentialsBinding.Kind.ZIP, id, passwordVariable = "ZIP_PASS",
+                StepSpec.CredentialsBinding.Kind.ZIP, id,
+                BindingFields(passwordVariable = "ZIP_PASS"),
             )
         }
         refused("USERNAME_COLON_PASSWORD binding requires a variable name") {
@@ -222,7 +228,8 @@ class BindingFactoryTest {
     fun `a refusal carries none of the supplied values`() {
         val failure = assertThrows(IllegalArgumentException::class.java) {
             BindingFactory.create(
-                StepSpec.CredentialsBinding.Kind.USERNAME_PASSWORD, id, usernameVariable = "USER_SENTINEL",
+                StepSpec.CredentialsBinding.Kind.USERNAME_PASSWORD, id,
+                BindingFields(usernameVariable = "USER_SENTINEL"),
             )
         }
         assertFalse(failure.message.orEmpty().contains("deploy-credential"), "the refusal must not echo the credential id")

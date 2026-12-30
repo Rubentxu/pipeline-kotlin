@@ -8,7 +8,6 @@ import dev.rubentxu.pipeline.v2.runtime.durable.credentials.CredentialScopeClean
 import dev.rubentxu.pipeline.v2.runtime.durable.credentials.LeaseAdmission
 import dev.rubentxu.pipeline.v2.domain.BlockSegment
 import dev.rubentxu.pipeline.v2.domain.BlockStepNode
-import dev.rubentxu.pipeline.v2.domain.ContextOverlay
 import dev.rubentxu.pipeline.v2.domain.FailureKind
 import dev.rubentxu.pipeline.v2.domain.PipelineFailure
 import dev.rubentxu.pipeline.v2.domain.RunId
@@ -64,6 +63,16 @@ internal class BodyDispatch(
 ) {
     // The one owner of the journal row identity, shared with the engine's own writes.
     private val invocationRecord = DurableInvocationRecord(journal)
+
+    // The credential lease preamble: admission, the leased overlay and the release live
+    // with their own owner; this dispatch only routes the projection to it.
+    private val credentialBody = CredentialBody(
+        leaseAdmission = leaseAdmission,
+        bodyExecutionEngine = bodyExecutionEngine,
+        eventSink = eventSink,
+        clock = clock,
+        idGenerator = idGenerator,
+    )
 
     @Suppress("LongParameterList") // Every argument is named and read once; the alternative
     // would be a holder that exists only to satisfy a counting rule.
@@ -136,7 +145,7 @@ internal class BodyDispatch(
                 spanScope = scopeInBody,
                 reentry = reentry,
             )
-            is BodyExecutionProjection.CredentialLease -> return executeCredentialLeasedBody(
+            is BodyExecutionProjection.CredentialLease -> return credentialBody.execute(
                 bindings = projection.bindings,
                 block = block,
                 runId = runId,
@@ -198,7 +207,7 @@ internal class BodyDispatch(
         // engine delegation or inline loops, and the bracketed bookends) lives in
         // BodyExecutionEngine; this class composes it with the projected
         // scope decided above. The credential-lease path composes through
-        // [executeCredentialLeasedBody] (this class's own method).
+        // [CredentialBody.execute] (the credential body's own owner).
         val bodyOutcome = bodyExecutionEngine.executeScope3b(
             scope = scope,
             block = block,
@@ -306,98 +315,6 @@ internal class BodyDispatch(
         leaseBindings = leaseBindings,
         dispatcher = reentry,
     )
-
-    /**
-     * reworked by W1d — a credential lease as a body PREAMBLE.
-     *
-     * The acquisition is an effectful preamble that yields an environment overlay; the body
-     * itself re-enters the engine through [invokeBodyChildren], the same loop every other
-     * block Step uses. Release ALWAYS runs — it is the `finally` of the same attempt that
-     * dispatches the body, so it also runs when a child fails — and its typed outcome is
-     * folded with the body's outcome by [mergeBodyAndCleanup], a total pure function of two
-     * values.
-     *
-     * Fail-closed: a [LeaseAdmission.Refused] lease returns BEFORE any child is dispatched, so
-     * a lease that cannot be acquired never runs its body. The bindings were already decoded
-     * by the pure projection (`decodeCredentialBindings`), so a malformed payload never
-     * reaches this function.
-     *
-     * The env overlay reaches children as an immutable derived value: the caller's
-     * execution context is not mutated and needs no restore.
-     */
-    @Suppress("LongParameterList") // Every argument is named and read once; the alternative
-    // would be a holder that exists only to satisfy a counting rule.
-    private suspend fun executeCredentialLeasedBody(
-        bindings: List<CredentialBindingSpec>,
-        block: BlockStepNode,
-        runId: RunId,
-        stageName: String,
-        stageIndex: Int,
-        stepIndex: Int,
-        stageShOptions: ShOptions,
-        parentBodyPath: List<BlockSegment>,
-        spanScope: SpanScope,
-        reentry: BodyChildDispatcher,
-    ): StepOutcome {
-        // observability fix: an admission failure here is a REAL observable
-        // outcome, not a silent one. Before any StepStarted exists for the leased body,
-        // the failure MUST surface as a typed StepFailed event — otherwise external
-        // observers see StageStarted -> RunFinished(failure) with empty diagnostics and
-        // no way to know the credential lease was rejected.
-        // ADMISSION: the owner of the lease decision says whether the lease was admitted and,
-        // when it was refused, says the KIND of the refusal and its sentence ONCE. The body
-        // dispatch reports that sentence; it does not build it, and it never asks twice for the
-        // same one.
-        val leased = when (val admission = leaseAdmission.admit(bindings, runId)) {
-            is LeaseAdmission.Acquired -> admission.scope
-            is LeaseAdmission.Refused -> {
-                emitCredentialLeaseAdmissionFailure(
-                    runId = runId, stageIndex = stageIndex, stepIndex = stepIndex,
-                    stepName = "${block.pluginStepId.value}", stepType = "withcredentials",
-                    failureKind = admission.failureKind,
-                    message = admission.message,
-                )
-                return StepOutcome.Failure(
-                    PipelineFailure(admission.failureKind, admission.message),
-                )
-            }
-        }
-        val childScope = spanScope.withAmbient(
-            spanScope.ambient.pushed(
-                ContextOverlay.Environment(
-                    dev.rubentxu.pipeline.v2.domain.EnvironmentSpec(
-                        leased.env.mapValues { (_, handle) -> handle.borrow { bytes -> String(bytes, Charsets.UTF_8) } },
-                    ),
-                ),
-            ),
-        )
-        val childShOptions = stageShOptions.copy(env = stageShOptions.env + leased.env)
-        // The lease is released on EVERY path (success, typed failure, or an exception out of
-        // the body). `cleanup` is a `val` assigned in `finally`: it cannot be read before it
-        // holds the real outcome, so there is no default value standing in for a fact the
-        // engine has not observed yet. The SEAM is `AcquiredCredentialScope.close()`, which is
-        // idempotent and cannot throw: it maps a wipe failure to CredentialScopeCleanup.Failed.
-        // `WithCredentialsExecutor.BoundCredentials.close()` underneath it DOES throw, by design,
-        // and this is why the seam absorbs it rather than letting it replace the body's outcome.
-        val cleanup: CredentialScopeCleanup
-        val bodyOutcome = try {
-            invokeBodyChildren(
-                block = block,
-                runId = runId,
-                stageName = stageName,
-                stageIndex = stageIndex,
-                stepIndex = stepIndex,
-                childShOptions = childShOptions,
-                parentBodyPath = parentBodyPath,
-                spanScope = childScope,
-                reentry = reentry,
-                leaseBindings = bindings,
-            )
-        } finally {
-            cleanup = leased.close()
-        }
-        return mergeBodyAndCleanup(bodyOutcome, cleanup)
-    }
 
     /**
      * A tool activation as a body PREAMBLE, the same shape as a credential lease.
@@ -585,7 +502,7 @@ internal class BodyDispatch(
                 when (val admission = leaseAdmission.admit(definition.credentials, runId)) {
                     is LeaseAdmission.Acquired -> admission.scope
                     is LeaseAdmission.Refused -> {
-                        emitCredentialLeaseAdmissionFailure(
+                        credentialBody.emitAdmissionFailure(
                             runId = runId, stageIndex = stageIndex, stepIndex = stepIndex,
                             stepName = "${block.pluginStepId.value}", stepType = "withEnvironment",
                             failureKind = admission.failureKind,
@@ -872,51 +789,6 @@ internal class BodyDispatch(
         )
         return StepOutcome.Failure(
             PipelineFailure(reason.failureKind, "withTools: ${reason.message}"),
-        )
-    }
-
-    /**
-     * emit a typed [dev.rubentxu.pipeline.v2.events.StepFailed] for a credential-lease
-     * admission failure. The lease rejection happens BEFORE any child StepStarted, so
-     * this event is the only per-step observability the outcome has.
-     *
-     * ## Why this event carries no operation identity
-     *
-     * A step of a parallel branch publishes the operation it runs as, because the indices do
-     * not name it: two branches of one stage run steps with the same stage index and the same
-     * step index. This event publishes NO operation, and that is not an omission.
-     *
-     * The step whose lease was refused is a BODY owner: `core.withCredentials` is dispatched
-     * by the canonical engine, so the body owner is not a durable operation of its own — its
-     * CHILDREN are. The rejection happens before any child exists, so there is no operation to
-     * name: naming one would publish an identity nothing answers to, and a consumer would look
-     * for bytes that were never written.
-     */
-    private fun emitCredentialLeaseAdmissionFailure(
-        runId: RunId,
-        stageIndex: Int,
-        stepIndex: Int,
-        stepName: String,
-        stepType: String,
-        failureKind: dev.rubentxu.pipeline.v2.domain.FailureKind,
-        message: String,
-    ) {
-        eventSink.append(
-            dev.rubentxu.pipeline.v2.events.StepFailed(
-                eventId = idGenerator.next(),
-                runId = runId.value,
-                sequence = 0L,
-                occurredAt = clock.now(),
-                // The stage this rejection belongs to. The rejection happens before the body's own
-                // step starts, so this event is the only thing that says which stage the run
-                // stopped in, and it has to say it itself.
-                stageIndex = stageIndex,
-                stepIndex = stepIndex,
-                stepName = stepName,
-                stepType = stepType,
-                failureKind = failureKind,
-                message = message,
-            ),
         )
     }
 

@@ -78,6 +78,15 @@ internal class BodyDispatch(
     // live with their own owner; this dispatch only routes the activation through it.
     private val environmentPin = EnvironmentPin(invocationRecord)
 
+    // The publication of a folding body: applying the scope's fold to the
+    // outcome its children produced and publishing what the fold observed
+    // live with their own owner; this dispatch only hands it the outcome.
+    private val bodyPublication = BodyPublication(
+        eventSink = eventSink,
+        clock = clock,
+        idGenerator = idGenerator,
+    )
+
     // The environment activation preamble: pinning, tool and credential
     // acquisition in order, the body under the composed environment and the
     // inverse-order release live with their own owner; this dispatch only
@@ -246,55 +255,6 @@ internal class BodyDispatch(
         // A scope WITHOUT a fold reports the body's own outcome. A scope WITH one
         // reports the outcome the fold derives, and publishes what it saw.
         if (fold == null) return bodyOutcome
-        return publishFold(fold, bodyOutcome, runId, stageName)
-    }
-
-    /**
-     * Applies the scope's fold to the outcome its body produced and publishes what
-     * the fold observed.
-     *
-     * The ORDER is contract: the fold is applied FIRST, so the scope's outcome is
-     * the folded one, and the publications follow in the order the fold declared
-     * them. A publication that happened before the fold would describe the body's
-     * outcome rather than the scope's.
-     *
-     * The publications carry the injected CLOCK and a fresh event id: the fold is
-     * a pure rule and knows neither, and an instant read from `Instant.now()` here
-     * would put a second clock in the durable path.
-     */
-    private fun publishFold(
-        fold: BodyExecutionProjection.Folding,
-        bodyOutcome: StepOutcome,
-        runId: RunId,
-        stageName: String,
-    ): StepOutcome {
-        val result = BodyOutcomeFolder.fold(fold.fold, fold.contract, bodyOutcome)
-        result.emissions.forEach { emission ->
-            when (emission) {
-                is BodyFoldEmission.CaughtFailure -> eventSink.append(
-                    dev.rubentxu.pipeline.v2.events.CatchErrorTriggered(
-                        eventId = idGenerator.next(),
-                        runId = runId.value,
-                        sequence = 0L,
-                        occurredAt = clock.now(),
-                        stageName = stageName,
-                        buildResult = emission.buildResult,
-                        stageResult = emission.stageResult,
-                        message = emission.message,
-                    ),
-                )
-                is BodyFoldEmission.StageDegraded -> eventSink.append(
-                    dev.rubentxu.pipeline.v2.events.StageMarkedUnstable(
-                        eventId = idGenerator.next(),
-                        runId = runId.value,
-                        sequence = 0L,
-                        occurredAt = clock.now(),
-                        stageName = stageName,
-                        message = emission.message,
-                    ),
-                )
-            }
-        }
-        return result.outcome
+        return bodyPublication.publish(fold, bodyOutcome, runId, stageName)
     }
 }

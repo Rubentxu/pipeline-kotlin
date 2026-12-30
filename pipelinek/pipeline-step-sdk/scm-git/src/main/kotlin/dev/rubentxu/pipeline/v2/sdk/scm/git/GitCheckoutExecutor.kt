@@ -2,12 +2,8 @@ package dev.rubentxu.pipeline.v2.sdk.scm.git
 
 import dev.rubentxu.pipeline.v2.credentials.api.SecretPatternRegistry
 import dev.rubentxu.pipeline.v2.credentials.api.SecretStore
-import dev.rubentxu.pipeline.v2.domain.MismatchedSecretException
 import dev.rubentxu.pipeline.v2.domain.SecretHandle
 import dev.rubentxu.pipeline.v2.domain.RunId
-import dev.rubentxu.pipeline.v2.domain.credentials.SecretText
-import dev.rubentxu.pipeline.v2.domain.credentials.SshPrivateKey
-import dev.rubentxu.pipeline.v2.domain.credentials.UsernamePassword
 import dev.rubentxu.pipeline.v2.domain.durable.DurableTaskRuntime
 import dev.rubentxu.pipeline.v2.domain.durable.TaskExecutionRequest
 import dev.rubentxu.pipeline.v2.domain.durable.TaskSpec
@@ -108,7 +104,7 @@ open class GitCheckoutExecutor(
     private val changelog: GitChangelogWriter,
     private val credentialsApplier: GitCredentialsApplier?,
     private val clock: Clock = Clock.systemUTC(),
-    private val secretStore: SecretStore? = null,
+    secretStore: SecretStore? = null,
     private val secretPatternRegistry: SecretPatternRegistry = SecretPatternRegistry(),
     private val taskRuntime: DurableTaskRuntime? = null,
     private val gitControlRoot: Path = Files.createTempDirectory("git-tasks"),
@@ -164,6 +160,18 @@ open class GitCheckoutExecutor(
             runGit(args, env, GIT_TIMEOUT_SECONDS * 1000)
         },
     )
+
+    /**
+     * The resolver the checkout asks for the credential it declared.
+     *
+     * The request and the granted capability are different facts, and they
+     * live in different places: the request names an id, and
+     * [CheckoutCredentials] confirms against the store what that name may
+     * use. This executor keeps what it always kept — the git process and
+     * the credential files the applier writes — and only delegates the
+     * resolution.
+     */
+    private val checkoutCredentials = CheckoutCredentials(secretStore)
 
     /**
      * The runtime used to execute git subcommands. Lazily built per instance
@@ -301,8 +309,8 @@ open class GitCheckoutExecutor(
         var credentialHelperPath: String? = null
         var gitConfigFilePath: String? = null
         var sshKeyPath: String? = null
-        val credential: ResolvedCredential? = try {
-            resolveCredential(req, spec)
+        val credential: ScopedCredential? = try {
+            checkoutCredentials.resolve(spec.credentialsId, req.secretStore)
         } catch (e: IllegalStateException) {
             // The resolver
             // raises IllegalStateException when a declared credentialsRef
@@ -329,15 +337,15 @@ open class GitCheckoutExecutor(
                 )
             )
             when (credential) {
-                is ResolvedCredential.Token -> {
+                is ScopedCredential.Token -> {
                     applier.apply(credential.bytes, spec.url)
                     credentialHelperPath = applier.credentialHelperPath()
                 }
-                is ResolvedCredential.Basic -> {
+                is ScopedCredential.Basic -> {
                     applier.apply(credential.username, credential.password, spec.url)
                     gitConfigFilePath = applier.gitConfigFilePath()
                 }
-                is ResolvedCredential.Ssh -> {
+                is ScopedCredential.Ssh -> {
                     applier.applySsh(credential.privateKey, credential.passphrase, spec.url)
                     sshKeyPath = applier.sshKeyPath()
                 }
@@ -772,108 +780,7 @@ open class GitCheckoutExecutor(
         )
     }
 
-    /**
-     * The credential the checkout declared, already resolved into what its
-     * transport needs.
-     *
-     * The KIND of the credential is the transport: a secret text is a token for
-     * a remote over HTTPS, a user name and a password are a Basic header, and
-     * a private key is an SSH identity. The kind is DECLARED by the credential
-     * itself and never inferred from the bytes.
-     *
-     * The resolution happens HERE, and not in the applier, because a
-     * credential that is more than one secret cannot be projected into a
-     * single secret handle by any store: a user name and a password live in
-     * ONE credential, and a handle carries ONE secret. A seam that took a
-     * handle would therefore be a seam that no store can honour, and the
-     * checkout would fail before it wrote a single byte.
-     *
-     * A declared credential that cannot be resolved is a USER-visible
-     * misconfiguration and surfaces as a typed failure BEFORE any subprocess
-     * is launched: silently dropping the declared credential would let a user
-     * think they authenticated a private repo when in fact the checkout fell
-     * back to anonymous.
-     */
-    private fun resolveCredential(
-        req: GitCheckoutRequest,
-        spec: dev.rubentxu.pipeline.v2.domain.scm.GitScm,
-    ): ResolvedCredential? {
-        val credentialsId = spec.credentialsId
-        // The effective store is computed ONCE, so the fail-closed branch and
-        // the resolution branch share the same view of the seam.
-        val effectiveStore: dev.rubentxu.pipeline.v2.credentials.api.SecretStore? =
-            secretStore ?: req.secretStore
-        if (credentialsId != null && effectiveStore == null) {
-            throw IllegalStateException(
-                "scm-git.checkout: credentialsRef declared as '${credentialsId.value}' but no " +
-                    "SecretStore was provided to resolve it. Either supply a SecretStore " +
-                    "(LocalSecretStore via PIPELINE_CREDENTIALS_STORE, or wire one into " +
-                    "GitCheckoutExecutor / GitCheckoutRequest) or remove credentialsRef from the " +
-                    "pipeline script. The credentials intent MUST NOT be silently dropped.",
-            )
-        }
-        if (credentialsId == null) return null
-        val store = effectiveStore!!
-        val credential = try {
-            store.get(credentialsId)
-        } catch (e: dev.rubentxu.pipeline.v2.credentials.api.SecretStoreException) {
-            throw IllegalArgumentException("Could not find credentials entry with ID '${credentialsId.value}'", e)
-        }
-        return when (credential) {
-            // String channel: API token via the credential helper.
-            is SecretText ->
-                ResolvedCredential.Token(credential.bytes.copyOf())
-            // UsernamePassword channel: Basic auth over the per-host configuration.
-            is UsernamePassword ->
-                ResolvedCredential.Basic(credential.username, credential.password.copyOf())
-            // SSH channel: the private key, and the passphrase it names.
-            is SshPrivateKey ->
-                ResolvedCredential.Ssh(
-                    credential.privateKey.copyOf(),
-                    resolvePassphrase(store, credential.passphraseRef),
-                )
-            else -> {
-                // Unsupported credential kind for git checkout.
-                // MismatchedSecretException verbatim wording.
-                throw dev.rubentxu.pipeline.v2.domain.MismatchedSecretException(
-                    credentialId = credentialsId,
-                    expectedKind = "SecretText|UsernamePassword|SshPrivateKey",
-                    actualKind = credential::class.simpleName ?: "Unknown"
-                )
-            }
-        }
-    }
 
-    /**
-     * The passphrase a private key names, or null when the key has none.
-     *
-     * The passphrase is a LINK to another credential, and that credential is a
-     * single secret: a link that named anything else is a credential whose
-     * shape contradicts the link, and it is refused rather than read as
-     * whatever it happens to be.
-     */
-    private fun resolvePassphrase(
-        store: dev.rubentxu.pipeline.v2.credentials.api.SecretStore,
-        passphraseRef: dev.rubentxu.pipeline.v2.domain.credentials.LinkedSecretRef?,
-    ): ByteArray? {
-        if (passphraseRef == null) return null
-        val referenced = try {
-            store.get(passphraseRef.credentialsId)
-        } catch (e: dev.rubentxu.pipeline.v2.credentials.api.SecretStoreException) {
-            throw IllegalArgumentException(
-                "Could not find the passphrase credential '${passphraseRef.credentialsId.value}'",
-                e,
-            )
-        }
-        if (referenced !is dev.rubentxu.pipeline.v2.domain.credentials.SecretText) {
-            throw dev.rubentxu.pipeline.v2.domain.MismatchedSecretException(
-                credentialId = passphraseRef.credentialsId,
-                expectedKind = "SecretText",
-                actualKind = referenced::class.simpleName ?: "Unknown",
-            )
-        }
-        return referenced.bytes.copyOf()
-    }
 
     private fun revParse(workspace: Path, ref: String, env: Map<String, String>): String? {
         return try {
@@ -1104,22 +1011,3 @@ data class GitCheckoutResult(
 */
     val sshKeyPath: String? = null,
 )
-
-/**
- * The credential a checkout declared, resolved into what its transport needs.
- *
- * The three cases are the three transports, and the kind of the credential in
- * the store is what says which one applies. The bytes are COPIES: the store
- * keeps its own, and a checkout that wiped its copy must not have wiped the
- * store's.
- */
-private sealed interface ResolvedCredential {
-    /** A token for a remote over HTTPS. */
-    data class Token(val bytes: ByteArray) : ResolvedCredential
-
-    /** A user name and a password for a remote over HTTPS. */
-    data class Basic(val username: String, val password: ByteArray) : ResolvedCredential
-
-    /** A private key, and the passphrase of that key when it has one. */
-    data class Ssh(val privateKey: ByteArray, val passphrase: ByteArray?) : ResolvedCredential
-}

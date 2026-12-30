@@ -233,84 +233,6 @@ class LocalSecretStore(
     private fun validatePassphrase(fileBytes: ByteArray) = session.validatePassphrase(fileBytes)
 
     /**
-     * The store as ONE operation sees it.
-     *
-     * A snapshot carries the bytes of the store file, the header they carry
-     * and the key that opens them. Every operation takes one snapshot and
-     * every hop of a chain of linked secrets walks THAT one, so the passphrase
-     * is validated once per operation and the cost of a chain does not grow
-     * with the length of the chain.
-     *
-     * The key lives in the snapshot and in nothing else: the snapshot is a
-     * local value, and it wipes the keys it holds when its operation ends, so
-     * no key outlives the operation that opened it. A snapshot that is closed
-     * is a snapshot whose keys are unreadable, whether the operation ended
-     * well or badly.
-     *
-     * The header is read when the snapshot is taken, and the key and the
-     * entries are opened WHEN THEY ARE NEEDED, because the paths that need
-     * them need them in a different order: one of them looks for the
-     * credential before it opens the key, and that order is what decides
-     * whether a wrong passphrase is answered with "the passphrase is wrong"
-     * or with "that credential is not there".
-     */
-    private inner class Snapshot(
-        val header: StoreHeader,
-        private val fileBytes: ByteArray,
-        private val kek: SecretBuffer,
-    ) : AutoCloseable {
-        private var unwrappedDek: SecretBuffer? = null
-        private var parsedEntries: Map<String, StoreEntry>? = null
-
-        /**
-         * The key that opens the entries, unwrapped once.
-         *
-         * The unwrap is remembered, so a chain of linked secrets pays for one
-         * unwrap and not for one per hop.
-         */
-        fun dek(): ByteArray {
-            val already = unwrappedDek
-            if (already != null) return already.bytes()
-            keyUnwraps.incrementAndGet()
-            val fresh = secret(CredentialCrypto.unwrapDek(kek.bytes(), header.wrappedDek))
-            unwrappedDek = fresh
-            return fresh.bytes()
-        }
-
-        /**
-         * The entries the store file holds, parsed once.
-         *
-         * The parse is remembered, so a chain of linked secrets pays for one
-         * parse and not for one per hop.
-         *
-         * The version of the file decides how it is read, and the codec is
-         * where that decision lives: this class does not know which reader
-         * belongs to which version.
-         */
-        fun entries(): Map<String, StoreEntry> {
-            val already = parsedEntries
-            if (already != null) return already
-            entryParses.incrementAndGet()
-            val fresh = StoreCodec.of(header.version).read(fileBytes)
-            parsedEntries = fresh
-            return fresh
-        }
-
-        /**
-         * Ends this snapshot: the keys it holds become unreadable.
-         *
-         * The snapshot is closed by the operation that took it, in a `finally`,
-         * so the keys die with the operation even when the operation fails.
-         * Closing it twice is not an error.
-         */
-        override fun close() {
-            unwrappedDek?.wipe()
-            unwrappedDek = null
-            kek.wipe()
-        }
-    }
-
-    /**
      * Takes the snapshot this operation works on.
      *
      * The file is read once and the passphrase is validated once. The
@@ -318,14 +240,11 @@ class LocalSecretStore(
      * nineteen mebibytes, twice -- and an operation that derives once per hop
      * of a chain pays that cost once per hop.
      */
-    private fun snapshot(): Snapshot {
+    private fun snapshot(): StoreSession.Snapshot {
         if (!persistence.exists()) {
             throw SecretStoreTamperException("Store file does not exist")
         }
-        val fileBytes = persistence.read()
-        val header = readHeader(fileBytes)
-        val kek = deriveKek(header)
-        return Snapshot(header, fileBytes, kek)
+        return session.snapshot(persistence.read())
     }
 
     /**

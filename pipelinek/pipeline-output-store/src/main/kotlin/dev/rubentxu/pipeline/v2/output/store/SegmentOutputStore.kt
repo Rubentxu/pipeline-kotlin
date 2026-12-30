@@ -23,12 +23,9 @@ import dev.rubentxu.pipeline.v2.output.OutputRefusal
 import dev.rubentxu.pipeline.v2.output.OutputRetentionPort
 import dev.rubentxu.pipeline.v2.output.OutputStreamId
 import dev.rubentxu.pipeline.v2.output.PruneAuthorisation
-import java.io.IOException
 import java.nio.channels.FileChannel
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -123,11 +120,19 @@ class SegmentOutputStore(
     /**
      * The naming, owner record and per-stream guard of every directory this store touches.
      * The store asks it who a stream is and who owns its directory; what the store keeps is
-     * the bytes, the recovery arithmetic and the retention pass. The lock registry itself is
-     * handed in, not created here, so the reader and the writer of one root exclude each
-     * other — see [StreamLocks].
+     * the bytes and the retention pass. The lock registry itself is handed in, not created
+     * here, so the reader and the writer of one root exclude each other — see [StreamLocks].
      */
     private val ownership = StreamOwnership(root, streamLocks)
+
+    /**
+     * The commit record of every stream and the recovery pass over all of them.
+     * The store asks it how far a stream is confirmed, publishes a new confirmed end
+     * through it, and delegates [recover] to it; what the store keeps around it is the
+     * recovery lock, the authority check and the two exclusion/truncation primitives the
+     * pass is handed. The confirmed end has exactly one reader and one writer.
+     */
+    private val recovery = SegmentRecovery(ownership)
 
     private val recoveryLock = ReentrantLock()
 
@@ -375,49 +380,28 @@ class SegmentOutputStore(
             "this store was opened for READING and must not recover: a read-only verb that reconciles " +
                 "can truncate a live writer's range. Open a writing store instead."
         }
-        val streamRoot = ownership.streamRoot()
-        Files.createDirectories(streamRoot)
-
-        var streams = 0
-        var ownedByLiveWriter = 0
-        var releasedReservations = 0
-        var releasedBytes = 0L
-        var committedBytes = 0L
-        var unbackedBytes = 0L
-
-        Files.newDirectoryStream(streamRoot).use { entries ->
-            for (entry in entries) {
-                if (!Files.isDirectory(entry)) continue
-                val layout = ownership.layoutFor(entry)
-                // Reconciliation is only safe on a stream nobody is writing right now
-                // and the ownership lock is what says so: it is held for the whole of a reservation and
-                // the kernel drops it the instant the owning process dies, so "held" means ALIVE rather
-                // than "recently seen". Truncating a held stream would destroy a live writer's bytes,
-                // Which is the defect measured
-                val ownedHere = tryWithStreamOwnership(layout) {
-                    releasedBytes += reconcile(layout)
-                    if (Files.deleteIfExists(layout.reservationFile)) releasedReservations++
-                }
-                if (ownedHere) streams++ else ownedByLiveWriter++
-                // Counted either way: a stream being written still has committed bytes worth knowing
-                // about, and its unbacked count is a fact about it rather than about this pass.
-                unbackedBytes += decideSegmentRecovery(
-                    committed = committedLocked(layout),
-                    currentBase = currentBaseLocked(layout),
-                    onDiskBytes = currentSegmentBytesLocked(layout),
-                ).unbackedBytes
-                committedBytes += committedLocked(layout)
-            }
-        }
+        // The pass itself — scanning the streams root, reconciling each directory it may
+        // own and counting every extent from one snapshot — is SegmentRecovery's. This
+        // store hands it the two primitives that stay here: the ownership-file exclusion
+        // that says whether a writer is alive, and the truncation that repairs a segment.
+        // Reconciliation is only safe on a stream nobody is writing right now, and the
+        // ownership lock is what says so: it is held for the whole of a reservation and
+        // the kernel drops it the instant the owning process dies, so "held" means ALIVE
+        // rather than "recently seen". Truncating a held stream would destroy a live
+        // writer's bytes.
+        val totals = recovery.recoverAll(
+            withExclusiveOwnership = { layout, block -> tryWithStreamOwnership(layout, block) },
+            truncateTo = { file, size -> truncateTo(file, size) },
+        )
 
         reconciled = true
         OutputRecoveryReport(
-            streamsReconciled = streams,
-            streamsOwned = ownedByLiveWriter,
-            committedBytes = committedBytes,
-            bytesReleased = releasedBytes,
-            reservationsReleased = releasedReservations,
-            bytesUnbacked = unbackedBytes,
+            streamsReconciled = totals.streamsReconciled,
+            streamsOwned = totals.streamsOwnedByLiveWriter,
+            committedBytes = totals.committedBytes,
+            bytesReleased = totals.bytesReleased,
+            reservationsReleased = totals.reservationsReleased,
+            bytesUnbacked = totals.bytesUnbacked,
         )
     }
 
@@ -639,86 +623,27 @@ class SegmentOutputStore(
         ownership.withLock(stream) { block() }
 
     /**
-     * Drop any uncommitted bytes and return how many were dropped.
-     * The committed offset is authoritative and the segment is truncated to it, so a crash between
-     * Write and commit cannot make an unacknowledged byte observable, and a committed offset
-     * Can never point past what is on disk
-     * Note that this is the ONLY place a crashed writer's uncommitted bytes are dropped. There used
-     * to be a second truncation in [Reserve]'s initialiser, disabled with `if (false)` and carrying a
-     * Dead local. It was redundant — this has already run, and makes a reservation unreachable
-     * before recovery — so restoring it would have given one fact two authorities. The mutation
-     * harness had already measured it as non-load-bearing; the line was a guard that guarded nothing.
-     * Deleting it is the honest form of that measurement.
-*/
-    private fun reconcile(layout: StreamLayout): Long {
-        // The repair arithmetic is decideSegmentRecovery; this function only performs the
-        // truncation it names. A commit record ahead of the payload decides to no truncation
-        // and unbacked bytes, for the reasons that decision's contract records.
-        val decision = decideSegmentRecovery(
-            committed = committedLocked(layout),
-            currentBase = currentBaseLocked(layout),
-            onDiskBytes = currentSegmentBytesLocked(layout),
-        )
-        decision.truncateToBytes?.let { truncateTo(layout.segmentFile, it) }
-        return decision.releasedBytes
-    }
-
-    /** Bytes physically present in the current segment file, or zero when there is none yet. */
-    private fun currentSegmentBytesLocked(layout: StreamLayout): Long =
-        if (Files.exists(layout.segmentFile)) Files.size(layout.segmentFile) else 0L
-
-    /** The global committed offset: the authority */
-    private fun committedLocked(layout: StreamLayout): Long =
-        if (Files.exists(layout.commitFile)) {
-            parseCommittedOffset(Files.readString(layout.commitFile))
-        } else 0L
+     * The global committed offset: the authority. Delegates to [SegmentRecovery.committed],
+     * which owns the commit record's reading; this name stays for the call sites that read
+     * it under the stream lock.
+     */
+    private fun committedLocked(layout: StreamLayout): Long = recovery.committed(layout)
 
     /**
-     * The committed offset, written so that a reader never sees a hole.
-     *
-     * The record is one number, and that number is the authority for how far a stream is
-     * committed. Writing it in place empties the file first and fills it afterwards, and a reader
-     * that arrives inside that window reads an EMPTY record — which this store refuses to
-     * interpret, because deciding what an unreadable commit record means is a product decision
-     * and this store does not make it silently.
-     *
-     * Measured on this build: the live observer of a running pipeline read an empty record, its
-     * read failed, and the observer's thread died with the failure, taking the live view of the
-     * run with it. The run itself carried on and finished, so nothing said "this run lost its
-     * console" — the console was simply gone.
-     *
-     * So the record is written to a temporary file in the same directory and moved into place: a
-     * reader sees the previous record or the new one, and never a hole. A record that is empty
-     * after this change means the file was damaged from outside, which is what the reader's
-     * refusal is for.
+     * Publish a new confirmed end. Delegates to [SegmentRecovery.writeCommit], which owns
+     * the record's format and its atomic move; this name stays for the write paths that
+     * publish under the stream lock.
      */
-    private fun writeCommitRecord(layout: StreamLayout, committed: Long) {
-        val temp = Files.createTempFile(layout.commitFile.parent, "cur-", ".cmt")
-        try {
-            Files.writeString(temp, commitRecordBody(committed))
-            try {
-                Files.move(
-                    temp,
-                    layout.commitFile,
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-            } catch (_: AtomicMoveNotSupportedException) {
-                // A filesystem that cannot move atomically still moves in one step, which is
-                // already better than emptying the record in place: the window is gone.
-                Files.move(temp, layout.commitFile, StandardCopyOption.REPLACE_EXISTING)
-            }
-        } finally {
-            Files.deleteIfExists(temp)
-        }
-    }
+    private fun writeCommitRecord(layout: StreamLayout, committed: Long) =
+        recovery.writeCommit(layout, committed)
 
     /**
      * One past the last sealed segment: the global base of the current segment.
-     * Delegates instead of repeating the enumeration. A second copy of "which segments are sealed"
-     * here would be a second authority for one decision, and two authorities for one decision drift.
-*/
-    private fun currentBaseLocked(layout: StreamLayout): Long = SegmentReader.currentBase(layout.sealedDir)
+     * Delegates to [SegmentRecovery.currentBase] instead of repeating the enumeration.
+     * A second copy of "which segments are sealed" here would be a second authority for
+     * one decision, and two authorities for one decision drift.
+     */
+    private fun currentBaseLocked(layout: StreamLayout): Long = recovery.currentBase(layout)
 
     /**
      * Serves `[from, to)` out of the merged segment set.
@@ -899,7 +824,7 @@ class SegmentOutputStore(
             segmentBaseInternal = currentBaseLocked(layout)
             // No truncation happens here, and that is a decision rather than an omission.
             // A segment longer than the committed extent means a writer crashed between write and
-            // commit, and [reconcile] is the single authority that resolves it: it runs on
+            // commit, and [SegmentRecovery.reconcile] is the single authority that resolves it: it runs on
             // [recover], which requires before any reservation can be taken at all — this very
             // initialiser refuses a stream that still carries an outstanding reservation precisely
             // because "recovery owns that decision". Enabling a second truncation here would give
@@ -1009,49 +934,3 @@ class SegmentOutputStore(
 */
 internal fun safeStreamName(name: String): String = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
-/**
- * Parse the body of a stream's `cur.cmt` as the global committed offset.
- *
- * Two states are recognised, and a third is rejected loudly.
- *
- *   * [Absent][dev.rubentxu.pipeline.v2.output.OutputNotEstablished.POWER_LOSS_DURABILITY] — the
- *     file does not exist on disk and a stream that never committed has no `cur.cmt` at all. Callers
- *     translate the absence to `0L` before this function is reached.
- *   * **Valid** — the body parses as a non-negative `Long`. Whitespace around the digits is allowed
- *     and trimmed off, because the writer is the only party that owns the format and a stray newline
- *     is the kind of integrity the writer can introduce on its own.
- *   * **Corrupt** — anything else. The previous implementation substituted `0L` for this case, which
- *     silently rewound the stream to its beginning and let `reconcile` truncate the live segment to a
- *     negative size. The contract the surrounding code relies on says the opposite
- *     (`SegmentOutputStore.kt`'s class KDoc: *"Deciding what a corrupt commit record MEANS is a product
- *     decision, and this store does not make it silently"*), so the parse surfaces an [IOException]
- *     here and lets the recovery and read paths propagate it as a loud failure.
- *
- * Exposed as `internal` (rather than private) so the test can pin down each branch without touching a
- * disk; the on-disk admission is exercised through the higher paths. See [CommittedOffsetParseTest].
-*/
-internal fun parseCommittedOffset(content: String): Long {
-    val trimmed = content.trim()
-    val parsed = trimmed.toLongOrNull()
-        ?: throw IOException("cur.cmt body is not a valid long offset: <${trimmed.replace("\n", "\\n").replace("\r", "\\r")}>")
-    require(parsed >= 0) {
-        "cur.cmt body is negative: $parsed"
-    }
-    return parsed
-}
-
-/**
- * The body of a stream's commit record.
- *
- * The writer and the reader are the two ends of ONE format, so the format lives in one place
- * rather than being spelled twice on the way in and once more on the way out. A writer that
- * spelled it differently from its reader would commit records that cannot be read back, and the
- * store would answer "how far is this stream committed" with a refusal — a failure that looks
- * like corruption and is really a typo.
- *
- * The body is never empty. An empty body is what a reader sees when it looks at the file while
- * it is being written in place, and this store refuses to interpret an empty record, because
- * deciding what an unreadable commit record means is a product decision and this store does not
- * make it silently.
- */
-internal fun commitRecordBody(committed: Long): String = "$committed\n"

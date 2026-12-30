@@ -12,15 +12,9 @@ import dev.rubentxu.pipeline.v2.domain.credentials.Credential
 import dev.rubentxu.pipeline.v2.domain.credentials.CredentialScope
 import dev.rubentxu.pipeline.v2.domain.credentials.SecretFile
 import dev.rubentxu.pipeline.v2.domain.credentials.SecretText
-import dev.rubentxu.pipeline.v2.domain.credentials.SshPrivateKey
-import dev.rubentxu.pipeline.v2.domain.credentials.UsernameColonPassword
-import dev.rubentxu.pipeline.v2.domain.credentials.UsernamePassword
 import dev.rubentxu.pipeline.v2.domain.credentials.Zip
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
-import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -40,7 +34,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * ## What this class owns, and what it does not
  * This class owns the operations a caller asks of it, and delegates
  * the session — the passphrase, the keys it derives and their wiping
- * — to [StoreSession]. How the file is read,
+ * — to [StoreSession], and the entry tramo — from an identifier and
+ * the opened session to the credential, handle or metadata it names
+ * — to [EntryAccess]. How the file is read,
  * locked and replaced is the persistence adapter's ([StorePersistence]); what
  * a mutation decides — the header it publishes, the entries it carries and how
  * they are sealed — is the transition's ([StoreTransition]). It does NOT own
@@ -89,7 +85,6 @@ class LocalSecretStore(
     committer: StoreCommit = AtomicStoreCommit,
     permissions: CredentialStorePermissionGuard = PosixCredentialStorePermissionGuard,
 ) : SecretStore {
-    private val secureRandom = SecureRandom()
 
     /**
      * The session owning the passphrase, its acceptance, its closure
@@ -168,6 +163,31 @@ class LocalSecretStore(
     private val persistence = StorePersistence(file, committer, permissions) {
         storeReads.incrementAndGet()
     }
+
+    /**
+     * The entry access this store delegates its entry tramo to.
+     *
+     * The store hands it resources already opened by their owners — the
+     * persistence adapter, the session's open check, a snapshot, the
+     * validated bytes, and the session's key derivation and buffering —
+     * and keeps the passphrase, the lock outside the write it publishes
+     * and the lifetime of every snapshot it opens.
+     */
+    private val entryAccess = EntryAccess(
+        persistence = persistence,
+        requireOpen = { requireOpen() },
+        snapshot = { snapshot() },
+        validatedBytes = {
+            if (!persistence.hasContent()) {
+                null
+            } else {
+                persistence.read().also { validatePassphrase(it) }
+            }
+        },
+        deriveKek = { header -> deriveKek(header) },
+        secret = { bytes -> secret(bytes) },
+        parsedEntries = { source, fileBytes -> parsedEntries(source, fileBytes) },
+    )
 
     /**
      * Derives the key that wraps this store's data key, as a buffer this store
@@ -378,12 +398,7 @@ class LocalSecretStore(
      * @throws CredentialsStoreCommitException when the store could not be
      *   replaced. The store keeps the content it had.
      */
-    override fun put(id: CredentialsId, bytes: ByteArray) {
-        requireOpen()
-        if (bytes.isEmpty()) throw CredentialsStoreEmptySecretException()
-
-        add(id, SecretText(id, CredentialScope.GLOBAL, bytes))
-    }
+    override fun put(id: CredentialsId, bytes: ByteArray) = entryAccess.put(id, bytes)
 
     /**
      * Stores a typed credential in v2 format
@@ -394,110 +409,14 @@ class LocalSecretStore(
      * @throws SecretStoreTamperException when an entry of the v1 store does
      *   not open. The store is not migrated and keeps the content it had.
 */
-    override fun add(id: CredentialsId, credential: Credential) {
-        requireOpen()
-        persistence.withExclusiveLock {
-            val source = persistence.loadOrCreateHeader()
-            val kek = deriveKek(source)
-            try {
-                // Load or generate DEK
-                val dek = secret(
-                    if (source.wrappedDek.contentEquals(ByteArray(WRAPPED_DEK_SIZE))) {
-                        ByteArray(DEK_SIZE).also { secureRandom.nextBytes(it) }
-                    } else {
-                        CredentialCrypto.unwrapDek(kek.bytes(), source.wrappedDek)
-                    },
-                )
-                try {
-                    // Serialize credential to bytes
-                    val credentialBytes = CredentialSerializer.serializeCredential(credential)
-                    val kindId = CredentialKinds.idOf(credential)
-
-                    // Atomic write
-                    val existingBytes = if (persistence.hasContent()) persistence.read() else null
-
-                    // The header the store will carry and the entries it will hold
-                    // under it. The upgrade is decided in ONE place, so the rule that
-                    // seals an entry cannot be one thing here and another there.
-                    val upgrade = StoreTransition.upgrade(
-                        dek.bytes(),
-                        source,
-                        parsedEntries(source, existingBytes),
-                    )
-
-                    upgrade.entries[id.value] = StoreTransition.seal(
-                        dek.bytes(),
-                        upgrade.header,
-                        id,
-                        credentialBytes,
-                        kindId,
-                    )
-
-                    // Always write header for new entries; migrate entries to
-                    val publishedHeader = upgrade.header.copy(
-                        wrappedDek = CredentialCrypto.wrapDek(kek.bytes(), dek.bytes()),
-                    )
-                    val bytes = StoreTransition.encode(publishedHeader, upgrade.entries.values)
-
-                    persistence.commit(
-                        StoreTransition.requirePublishable(bytes, upgrade.migrated, dek.bytes()),
-                    )
-                } finally {
-                    dek.wipe()
-                }
-            } finally {
-                kek.wipe()
-            }
-        }
-    }
+    override fun add(id: CredentialsId, credential: Credential) = entryAccess.add(id, credential)
 
     /**
      * Retrieves a typed credential
      * The format of the header decides how the entry is opened and what it
      * holds; this method does not decide which format that is.
 */
-    override fun get(id: CredentialsId): Credential {
-        requireOpen()
-        val snapshot = snapshot()
-        try {
-            val hdr = snapshot.header
-            val dek = snapshot.dek()
-
-            val entry = snapshot.entries()[id.value]
-                ?: throw SecretStoreTamperException("Credential not found: ${id.value}")
-
-            val format = StoreCodec.of(hdr.version)
-            return format.credential(entry, openEntry(entry, hdr, id, format, dek), id)
-        } finally {
-            snapshot.close()
-        }
-    }
-
-    /**
-     * The bytes of one entry, once they are open.
-     *
-     * The AAD comes from the format of the header the entry lives under, so
-     * the seal that opens the entry is the one that version seals with.
-     *
-     * @param entry the entry to open
-     * @param header the header the entry lives under
-     * @param id the credential the entry belongs to
-     * @param format the format of the header
-     * @param dek the key that opens the entries
-     * @return the bytes of the entry
-     * @throws SecretStoreTamperException when the seal does not open
-     */
-    private fun openEntry(
-        entry: StoreEntry,
-        header: StoreHeader,
-        id: CredentialsId,
-        format: StoreFormat,
-        dek: ByteArray,
-    ): ByteArray = try {
-        AeadCipher.decrypt(dek, entry.sealed, format.aad(header, id, entry.kindId))
-    } catch (e: javax.crypto.AEADBadTagException) {
-        throw SecretStoreTamperException("Tamper detected for credential: ${id.value}", e)
-    }
+    override fun get(id: CredentialsId): Credential = entryAccess.get(id)
 
     /**
      * Retrieves a credential as a [SecretHandle].
@@ -522,51 +441,8 @@ class LocalSecretStore(
      * @throws CredentialsStoreProjectionException if the credential is not a
      *   single secret
 */
-    override fun getAsSecretHandle(id: CredentialsId): SecretHandle {
-        requireOpen()
-        val snapshot = snapshot()
-        try {
-            val hdr = snapshot.header
-
-            // The lookup comes BEFORE the key is unwrapped, so a store that does
-            // not hold the credential answers "it is not there" even when the
-            // passphrase is wrong: the answer does not depend on the order of the
-            // checks.
-            val entry = snapshot.entries()[id.value]
-                ?: throw SecretStoreTamperException("Credential not found: ${id.value}")
-
-            val dek = snapshot.dek()
-
-            // The format of the header decides what the open bytes MEAN: in the
-            // legacy format the bytes ARE the secret, and in the current one they
-            // hold the credential in the canonical form. Reading the entry with
-            // the SAME reader `get` uses is what keeps the two paths from
-            // disagreeing about what the store holds.
-            val format = StoreCodec.of(hdr.version)
-            val plaintext = openEntry(entry, hdr, id, format, dek)
-            val credential = format.credential(entry, plaintext, id)
-            return when (credential) {
-                is SecretText -> SecretHandle.secret(credential.bytes)
-                // Every kind that is not one secret is refused, and the refusal
-                // names the kind. The `when` has no `else` ON PURPOSE: the
-                // compiler is the instrument that makes a NEW credential kind
-                // decide what it projects to, instead of inheriting a refusal
-                // nobody wrote.
-                is UsernamePassword,
-                is SshPrivateKey,
-                is SecretFile,
-                is Certificate,
-                is Zip,
-                is UsernameColonPassword,
-                -> throw CredentialsStoreProjectionException(
-                    id,
-                    credential::class.simpleName ?: "an unrecognised credential kind",
-                )
-            }
-        } finally {
-            snapshot.close()
-        }
-    }
+    override fun getAsSecretHandle(id: CredentialsId): SecretHandle =
+        entryAccess.getAsSecretHandle(id)
 
     /**
      * Retrieves a specific part of a multipart credential as a SecretHandle.
@@ -580,35 +456,8 @@ class LocalSecretStore(
      * @throws LinkedSecretReferenceTypeMismatchException if the referenced credential is not SecretText
      * @throws SecretStoreTamperException if the credential is tampered
 */
-    override fun getAsHandle(id: CredentialsId, partName: String): SecretHandle {
-        requireOpen()
-        val snapshot = snapshot()
-        try {
-            val hdr = snapshot.header
-            val dek = snapshot.dek()
-
-            val format = StoreCodec.of(hdr.version)
-
-            // A format whose entries have no part by name says so BEFORE the
-            // credential is looked up: a store that cannot answer the question at
-            // all does not answer it about a credential that is not there.
-            val refusal = format.partsRefusal()
-            if (refusal != null) throw SecretStoreTamperException(refusal)
-
-            val entry = snapshot.entries()[id.value]
-                ?: throw SecretStoreTamperException("Credential not found: ${id.value}")
-
-            val plaintext = openEntry(entry, hdr, id, format, dek)
-
-            // The walk over the chain of linked secrets. It reads ONE view of the
-            // store, and the visited set is what detects a chain that closes on
-            // itself.
-            return LinkedSecretResolver(hdr, format, { snapshot.dek() }, { snapshot.entries() })
-                .extract(plaintext, entry.kindId, id, partName, mutableSetOf(id))
-        } finally {
-            snapshot.close()
-        }
-    }
+    override fun getAsHandle(id: CredentialsId, partName: String): SecretHandle =
+        entryAccess.getAsHandle(id, partName)
 
     /**
      * Lists all credential IDs in the store.
@@ -617,16 +466,7 @@ class LocalSecretStore(
      *   match the store: asking what a store holds is asking it to open, and a
      *   passphrase that does not match gets an answer, not a list
 */
-    override fun list(): List<CredentialsId> {
-        requireOpen()
-        if (!persistence.hasContent()) return emptyList()
-        val fileBytes = persistence.read()
-        validatePassphrase(fileBytes)
-        val hdr = readHeader(fileBytes)
-        // The codec reads the body in the framing of the version the header
-        // declares, and refuses a body that is not that body.
-        return StoreCodec.of(hdr.version).read(fileBytes).keys.map { CredentialsId.from(it) }
-    }
+    override fun list(): List<CredentialsId> = entryAccess.list()
 
     /**
      * The metadata of every credential in the store, without opening any of
@@ -644,26 +484,7 @@ class LocalSecretStore(
      * @throws SecretStorePassphraseMismatchException if the passphrase does not
      *   match the store
      */
-    internal fun listMetadata(): List<CredentialMetadata> {
-        requireOpen()
-        if (!persistence.hasContent()) return emptyList()
-        val fileBytes = persistence.read()
-        validatePassphrase(fileBytes)
-        val hdr = readHeader(fileBytes)
-        // The codec reads the body in the framing of the version the header
-        // declares, and each entry already carries the kind it holds: the
-        // sealed bytes are never opened here.
-        return StoreCodec.of(hdr.version).read(fileBytes).values
-            .map { entry ->
-                CredentialMetadata(
-                    id = entry.id.value,
-                    kind = CredentialKinds.nameOf(entry.kindId) ?: "Unknown",
-                    scope = CredentialScope.GLOBAL.name,
-                    state = "present",
-                )
-            }
-            .sortedBy { it.id }
-    }
+    internal fun listMetadata(): List<CredentialMetadata> = entryAccess.listMetadata()
 
     /**
      * Removes a credential.
@@ -835,314 +656,3 @@ class LocalSecretStore(
         SecretEnvelope.decode(bytes).headerOrRefuse()
 
 }
-/**
- * The walk over a chain of linked secrets.
- *
- * A chain is a credential whose part refers to another credential, which may
- * refer to another one. This walk follows those references until it reaches
- * the secret text at the end of the chain, and it refuses the chains that
- * close on themselves and the chains that are deeper than the cap.
- *
- * The walk reads ONE view of the store: the header, the key and the entries
- * it is given come from the same opening of the store, so the chain is
- * answered against the store as it was when the operation started, and the
- * passphrase is validated once and not once per hop. What each hop is,
- * [LinkedReference] decides from the facts already read; this walk
- * performs the effect the decision names.
- */
-private class LinkedSecretResolver(
-    private val header: LocalSecretStore.StoreHeader,
-    private val format: StoreFormat,
-    private val dek: () -> ByteArray,
-    private val entries: () -> Map<String, StoreEntry>,
-) : LinkedSecretWalker {
-    /**
-     * Extracts a named part from deserialized credential bytes using the canonical part format.
-     * Format per part: [nameLen:1][name][len:4 BE][bytes]
-     * After reading nameLen and name, position is at len(4). We must also skip len to reach bytes.
-    */
-    override fun extract(
-        plaintext: ByteArray,
-        kindId: Short,
-        id: CredentialsId,
-        partName: String,
-        visited: MutableSet<CredentialsId>,
-        ): SecretHandle = try {
-        readPart(plaintext, kindId, partName, visited)
-    } catch (e: CredentialPartReader.MalformedEnvelopeException) {
-        // The reader reports a malformed envelope; callers of the store catch
-        // SecretStoreTamperException, which stays the public type.
-        throw LocalSecretStore.SecretStoreTamperException(e.message ?: "Malformed envelope", e)
-    }
-
-    /** Runs a reader operation and re-raises its envelope failure as a tamper. */
-    private inline fun <T> envelope(block: () -> T): T =
-        try {
-            block()
-        } catch (e: CredentialPartReader.MalformedEnvelopeException) {
-            throw LocalSecretStore.SecretStoreTamperException(e.message ?: "Malformed envelope", e)
-        }
-
-    private fun readPart(
-        plaintext: ByteArray,
-        kindId: Short,
-        partName: String,
-        visited: MutableSet<CredentialsId>,
-        ): SecretHandle {
-        val buf = CredentialPartReader.bufferOver(plaintext)
-        return when (kindId) {
-            CredentialKinds.SECRET_TEXT -> {
-                if (!LinkedReference.isSecretTextValuePart(partName)) {
-                    throw envelope { CredentialPartReader.notFound(partName, "SecretText") }
-                }
-                buf.get().toInt() // partCount
-                SecretHandle.secret(CredentialPartReader.readInlinePart(buf, 0))
-            }
-            CredentialKinds.USERNAME_PASSWORD -> {
-                buf.get().toInt() // partCount
-                SecretHandle.secret(CredentialPartReader.readPositionalPart(buf, partName, "UsernamePassword", "username" to 0, "password" to 1))
-            }
-            CredentialKinds.SSH_PRIVATE_KEY -> {
-                buf.get().toInt() // partCount
-                when (partName) {
-                    "username", "privateKey" ->
-                        SecretHandle.secret(CredentialPartReader.readPositionalPart(buf, partName, "SshPrivateKey", "username" to 0, "privateKey" to 1))
-                    "passphrase" -> {
-                        CredentialPartReader.skipPart(buf) // skip username part
-                        CredentialPartReader.skipPart(buf) // skip privateKey part
-                        val refId = CredentialPartReader.readLinkedRefPart(buf, "passphrase")
-                        return when (val presence = LinkedReference.presence(refId, "Credential has no passphrase part")) {
-                            is LinkedReferencePresence.Present -> resolveLinkedSecretRef(presence.refId, visited)
-                            is LinkedReferencePresence.Absent -> throw LocalSecretStore.SecretStoreTamperException(presence.message)
-                        }
-                    }
-                    else -> throw envelope { CredentialPartReader.notFound(partName, "SshPrivateKey") }
-                }
-            }
-            CredentialKinds.SECRET_FILE -> {
-                buf.get().toInt() // partCount
-                SecretHandle.secret(CredentialPartReader.readPositionalPart(buf, partName, "SecretFile", "originalName" to 0, "content" to 1))
-            }
-            CredentialKinds.CERTIFICATE -> {
-                buf.get().toInt() // partCount
-                when (partName) {
-                    "keystore", "alias" ->
-                        SecretHandle.secret(CredentialPartReader.readPositionalPart(buf, partName, "Certificate", "keystore" to 0, "alias" to 1))
-                    "password" -> {
-                        CredentialPartReader.skipPart(buf) // skip keystore part
-                        CredentialPartReader.skipPart(buf) // skip alias part
-                        val refId = CredentialPartReader.readLinkedRefPart(buf, "password")
-                        return when (val presence = LinkedReference.presence(refId, "Credential has no password part")) {
-                            is LinkedReferencePresence.Present -> resolveLinkedSecretRef(presence.refId, visited)
-                            is LinkedReferencePresence.Absent -> throw LocalSecretStore.SecretStoreTamperException(presence.message)
-                        }
-                    }
-                    else -> throw envelope { CredentialPartReader.notFound(partName, "Certificate") }
-                }
-            }
-            CredentialKinds.ZIP -> SecretHandle.secret(envelope { CredentialPartReader.readZipPart(buf, partName) })
-            CredentialKinds.USERNAME_COLON_PASSWORD -> {
-                buf.get().toInt() // partCount
-                when (partName) {
-                    "username", "password" ->
-                        SecretHandle.secret(CredentialPartReader.readPositionalPart(buf, partName, "UsernameColonPassword", "username" to 0, "password" to 1))
-                    "value" -> {
-                        // Read username part: readInlinePart returns the username value bytes
-                        val usernameBytes = CredentialPartReader.readPartValue(buf)
-                        // Read password length from header (pass name follows username value)
-                        val passLen = CredentialPartReader.readPartHeader(buf)
-                        // Read password value bytes (do NOT skip — we're at the value already)
-                        val passwordBytes = ByteArray(passLen); buf.get(passwordBytes)
-                        // Join with ASCII colon (0x3A)
-                        SecretHandle.secret(usernameBytes + byteArrayOf(0x3A) + passwordBytes)
-                    }
-                    else -> throw envelope { CredentialPartReader.notFound(partName, "UsernameColonPassword") }
-                }
-            }
-            else -> throw LocalSecretStore.SecretStoreTamperException("Unknown credential kind: $kindId")
-        }
-    }
-
-    /**
-     * Resolves a LinkedSecretRef by getting the SecretText part of the referenced credential.
-     * Uses a visited set with depth cap ≤16 to detect circular linked secret references.
-     * For SshPrivateKey/Certificate passphrase/password LinkedSecretRefs, this method
-     * traverses through intermediate credentials following the ref chain until SecretText is found.
-     *
-     * Every hop walks the SAME view of the store, so the chain is resolved
-     * against one consistent view and the passphrase is validated once, not
-     * once per hop. The file is not read again: the view holds the bytes the
-     * operation resolves against, so a file that disappears mid-operation
-     * cannot make the operation see a different store half way through the
-     * chain.
-    */
-    private fun resolveLinkedSecretRef(
-        refId: CredentialsId,
-        visited: MutableSet<CredentialsId> = mutableSetOf(),
-        ): SecretHandle {
-        // The hop's facts are already read: the reference, the kind of the
-        // credential it names and the references already walked. What the
-        // hop is, LinkedReference decides; this walk performs the effect
-        // the decision names — it records the reference as walked, opens
-        // the entry and reads or follows what the decision names.
-        val refEntry = entries()[refId.value]
-        return when (val decision = LinkedReference.decide(refId, refEntry?.kindId, visited)) {
-            is LinkedReferenceDecision.Circular -> throw LocalSecretStore.SecretStoreTamperException(
-                "Circular linked secret reference detected: " +
-                    "${decision.chain.joinToString(" → ") { it.value }} → ${decision.refId.value}",
-            )
-            LinkedReferenceDecision.TooDeep -> throw LocalSecretStore.SecretStoreTamperException(
-                "Linked secret reference chain exceeds maximum depth of ${LinkedReference.MAX_DEPTH}",
-            )
-            is LinkedReferenceDecision.NotFound ->
-                throw LinkedSecretReferenceNotFoundException(decision.refId)
-            is LinkedReferenceDecision.Mismatch -> throw LinkedSecretReferenceTypeMismatchException(
-                decision.refId,
-                "SecretText",
-                decision.actualKindName,
-            )
-            LinkedReferenceDecision.TerminalValue,
-            LinkedReferenceDecision.FollowSshPassphrase,
-            LinkedReferenceDecision.FollowCertificatePassword -> {
-                visited.add(refId)
-                // A decision that proceeds is taken only for a credential
-                // that exists, so the entry it names is there to open.
-                val entry = requireNotNull(refEntry) { "Linked reference proceeded without an entry" }
-                val hdr = header
-                val dek = dek()
-
-                // The AAD of the referenced entry comes from the format of the store
-                // it lives in, so the seal that opens it is the one that format seals
-                // with.
-                val aad = format.aad(hdr, refId, entry.kindId)
-                val plaintext = try {
-                    AeadCipher.decrypt(dek, entry.sealed, aad)
-                } catch (e: javax.crypto.AEADBadTagException) {
-                    throw LocalSecretStore.SecretStoreTamperException(
-                        "Tamper detected for referenced credential: ${refId.value}",
-                        e,
-                    )
-                }
-
-                when (decision) {
-                    LinkedReferenceDecision.TerminalValue -> {
-                        // Extract the "value" part from SecretText using canonical format
-                        val buf = ByteBuffer.wrap(plaintext).order(ByteOrder.BIG_ENDIAN)
-                        buf.get().toInt() // partCount
-                        val nameLen = buf.get().toInt()
-                        if (nameLen > buf.remaining()) {
-                            throw LocalSecretStore.SecretStoreTamperException(
-                                "Malformed envelope: nameLen($nameLen) exceeds remaining bytes(${buf.remaining()})",
-                            )
-                        }
-                        buf.position(buf.position() + nameLen) // skip name "value"
-                        val valueLen = buf.int
-                        val valueBytes = ByteArray(valueLen); buf.get(valueBytes)
-                        SecretHandle.secret(valueBytes)
-                    }
-                    LinkedReferenceDecision.FollowSshPassphrase ->
-                        extractLinkedRefFromSshPrivateKey(plaintext, visited)
-                    else -> extractLinkedRefFromCertificate(plaintext, visited)
-                }
-            }
-        }
-    }
-
-    /**
-     * Extracts the passphrase LinkedSecretRef from a SshPrivateKey and resolves it.
-    */
-    private fun extractLinkedRefFromSshPrivateKey(plaintext: ByteArray, visited: MutableSet<CredentialsId>): SecretHandle {
-        val buf = ByteBuffer.wrap(plaintext).order(ByteOrder.BIG_ENDIAN)
-        buf.get().toInt() // partCount
-        // Skip username part
-        run {
-            val nameLen = buf.get().toInt() and 0xFF
-            if (nameLen > buf.remaining()) {
-                throw LocalSecretStore.SecretStoreTamperException(
-                    "Malformed envelope: nameLen($nameLen) exceeds remaining bytes(${buf.remaining()})",
-                )
-            }
-            buf.position(buf.position() + nameLen)
-            val valueLen = buf.int; buf.position(buf.position() + valueLen)
-        }
-        // Skip privateKey part
-        run {
-            val nameLen = buf.get().toInt() and 0xFF
-            if (nameLen > buf.remaining()) {
-                throw LocalSecretStore.SecretStoreTamperException(
-                    "Malformed envelope: nameLen($nameLen) exceeds remaining bytes(${buf.remaining()})",
-                )
-            }
-            buf.position(buf.position() + nameLen)
-            val valueLen = buf.int; buf.position(buf.position() + valueLen)
-        }
-        // Now at passphrase header: nameLen(1) + name + 4-byte marker
-        val passphraseNameLen = buf.get().toInt() and 0xFF
-        if (passphraseNameLen > buf.remaining()) {
-            throw LocalSecretStore.SecretStoreTamperException("Malformed envelope: nameLen($passphraseNameLen) exceeds remaining bytes(${buf.remaining()})")
-        }
-        buf.position(buf.position() + passphraseNameLen)
-        val marker = buf.int
-        when (marker) {
-            0xFFFFFFFF.toInt() -> {
-                val refIdLen = buf.int
-                val refIdBytes = ByteArray(refIdLen); buf.get(refIdBytes)
-                val nextRefId = CredentialsId.from(String(refIdBytes, Charsets.UTF_8))
-                return resolveLinkedSecretRef(nextRefId, visited)
-            }
-            0x00000000.toInt() -> {
-                throw LocalSecretStore.SecretStoreTamperException("Credential has no passphrase part")
-            }
-            else -> throw LocalSecretStore.SecretStoreTamperException("SshPrivateKey passphrase must be linked-ref or absent")
-        }
-    }
-
-    /**
-     * Extracts the password LinkedSecretRef from a Certificate and resolves it.
-    */
-    private fun extractLinkedRefFromCertificate(plaintext: ByteArray, visited: MutableSet<CredentialsId>): SecretHandle {
-        val buf = ByteBuffer.wrap(plaintext).order(ByteOrder.BIG_ENDIAN)
-        buf.get().toInt() // partCount
-        // Skip keystore part
-        run {
-            val nameLen = buf.get().toInt() and 0xFF
-            if (nameLen > buf.remaining()) {
-                throw LocalSecretStore.SecretStoreTamperException(
-                    "Malformed envelope: nameLen($nameLen) exceeds remaining bytes(${buf.remaining()})",
-                )
-            }
-            buf.position(buf.position() + nameLen)
-            val valueLen = buf.int; buf.position(buf.position() + valueLen)
-        }
-        // Skip alias part
-        run {
-            val nameLen = buf.get().toInt() and 0xFF
-            if (nameLen > buf.remaining()) {
-                throw LocalSecretStore.SecretStoreTamperException(
-                    "Malformed envelope: nameLen($nameLen) exceeds remaining bytes(${buf.remaining()})",
-                )
-            }
-            buf.position(buf.position() + nameLen)
-            val valueLen = buf.int; buf.position(buf.position() + valueLen)
-        }
-        // Now at password header: nameLen(1) + name + 4-byte marker
-        val pwNameLen = buf.get().toInt() and 0xFF
-        if (pwNameLen > buf.remaining()) {
-            throw LocalSecretStore.SecretStoreTamperException("Malformed envelope: nameLen($pwNameLen) exceeds remaining bytes(${buf.remaining()})")
-        }
-        buf.position(buf.position() + pwNameLen)
-        val marker = buf.int
-        when (marker) {
-            0xFFFFFFFF.toInt() -> {
-                val pwRefIdLen = buf.int
-                val pwRefIdBytes = ByteArray(pwRefIdLen); buf.get(pwRefIdBytes)
-                val nextRefId = CredentialsId.from(String(pwRefIdBytes, Charsets.UTF_8))
-                return resolveLinkedSecretRef(nextRefId, visited)
-            }
-            0x00000000.toInt() -> {
-                throw LocalSecretStore.SecretStoreTamperException("Credential has no password part")
-            }
-            else -> throw LocalSecretStore.SecretStoreTamperException("Certificate password must be linked-ref or absent")
-        }
-    }
-    }

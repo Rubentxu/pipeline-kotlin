@@ -4,6 +4,7 @@ import dev.rubentxu.pipeline.v2.domain.durable.DurableTaskRuntime
 import dev.rubentxu.pipeline.v2.domain.durable.TaskExecutionRequest
 import dev.rubentxu.pipeline.v2.domain.durable.TaskExecutionResult
 import dev.rubentxu.pipeline.v2.service.ServiceRefusal
+import dev.rubentxu.pipeline.v2.runtime.RunConfiguration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
@@ -35,17 +36,13 @@ import java.util.concurrent.atomic.AtomicInteger
  * this class goes through when it registers and starts a child thread. The supervisor keeps
  * `start`, `end` and `close` as its facade and delegates the launch and the watch here.
  *
- * @property port the port that launches and ends the children.
- * @property registry the record of the starts, which claims, completes and releases keys.
- * @property limits the budgets of the start, among them how long a child may take to own itself.
- * @property preparation the preparation of a start, asked here for the launch and for the
- *   accepted answer of a receipt that proved the run owns itself.
- * @property archivePublisher who publishes what a training child wrote when the child ends.
- * @property closer the door that closes a run whose child ended without a terminal.
- * @property recordCleanupFailure where a cleanup failure absorbed while closing a child is told.
- * @property startChildThread how a child thread is started. It is a VALUE so that a test can
- *   fail the start of the thread and watch the slot, the broker and the key go back exactly
- *   once without launching a child.
+ * The port launches and ends the children, the registry claims, completes and releases
+ * their keys, the preparation is asked for the launch and for the accepted answer of a
+ * receipt that proved the run owns itself, the archive publisher publishes what a training
+ * child wrote when the child ends, and the closer closes a run whose child ended without
+ * a terminal. Where a cleanup failure absorbed while closing a child is told is also a
+ * value, as is how a child thread is started: a test can fail the start of the thread and
+ * watch the slot, the broker and the key go back exactly once without launching a child.
  */
 internal class ChildSupervisor(
     private val port: DurableTaskRuntime,
@@ -282,6 +279,25 @@ internal class ChildSupervisor(
             return ServiceStartOutcome.Refused(refusal)
         }
 
+        return answerOfWaited(waited, job, supervision, ownership, prepared, correlationId, digest, configuration, delivered)
+    }
+
+    /**
+     * The answer of a start once the wait for the receipt is over: the receipt is
+     * believed, refused or stopped through the port, and a child that ended or
+     * timed out before owning itself fails its claim with its cause named.
+     */
+    private fun answerOfWaited(
+        waited: LaunchWatcher.Wait,
+        job: Job,
+        supervision: Supervision,
+        ownership: LaunchOwnership,
+        prepared: ServiceStartPreparation.PreparedStart,
+        correlationId: String,
+        digest: String,
+        configuration: RunConfiguration,
+        delivered: Map<String, String>,
+    ): ServiceStartOutcome {
         return when (waited) {
             is LaunchWatcher.Wait.Receipt -> {
                 when (val receipt = waited.receipt) {

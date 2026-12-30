@@ -536,7 +536,7 @@ class ParametersScope {
         declare(
             name = name,
             type = RunInputs.TYPE_STRING,
-            defaultValue = textOrAbsent(defaultValue),
+            defaultValue = ParameterDefaults.text(defaultValue),
             required = required,
             description = description,
         )
@@ -562,7 +562,7 @@ class ParametersScope {
         declare(
             name = name,
             type = RunInputs.TYPE_STRING,
-            defaultValue = textOrAbsent(defaultValue),
+            defaultValue = ParameterDefaults.text(defaultValue),
             required = required,
             description = description,
             constraints = scope.build(),
@@ -592,7 +592,7 @@ class ParametersScope {
         declare(
             name = name,
             type = RunInputs.TYPE_STRING,
-            defaultValue = textOrAbsent(defaultValue ?: default),
+            defaultValue = ParameterDefaults.text(defaultValue, default),
             required = required,
             description = description,
         )
@@ -618,7 +618,7 @@ class ParametersScope {
         declare(
             name = name,
             type = RunInputs.TYPE_BOOLEAN,
-            defaultValue = flagOrAbsent(defaultValue),
+            defaultValue = ParameterDefaults.flag(defaultValue),
             required = required,
             description = description,
         )
@@ -647,7 +647,7 @@ class ParametersScope {
         declare(
             name = name,
             type = RunInputs.TYPE_BOOLEAN,
-            defaultValue = flagOrAbsent(defaultValue ?: default),
+            defaultValue = ParameterDefaults.flag(defaultValue, default),
             required = required,
             description = description,
         )
@@ -674,7 +674,7 @@ class ParametersScope {
         declare(
             name = name,
             type = RunInputs.TYPE_CHOICE,
-            defaultValue = textOrAbsent(defaultValue),
+            defaultValue = ParameterDefaults.text(defaultValue),
             required = required,
             description = description,
             choices = values.toList(),
@@ -702,7 +702,7 @@ class ParametersScope {
         declare(
             name = name,
             type = RunInputs.TYPE_CHOICE,
-            defaultValue = textOrAbsent(defaultValue),
+            defaultValue = ParameterDefaults.text(defaultValue),
             required = required,
             description = description,
             choices = values.toList(),
@@ -734,7 +734,7 @@ class ParametersScope {
         declare(
             name = name,
             type = RunInputs.TYPE_CHOICE,
-            defaultValue = textOrAbsent(defaultValue ?: default),
+            defaultValue = ParameterDefaults.text(defaultValue, default),
             required = required,
             description = description,
             choices = values.toList(),
@@ -772,7 +772,7 @@ class ParametersScope {
         declare(
             name = name,
             type = RunInputs.TYPE_DYNAMIC,
-            defaultValue = textOrAbsent(defaultValue),
+            defaultValue = ParameterDefaults.text(defaultValue),
             required = required,
             description = description,
             options = dev.rubentxu.pipeline.v2.domain.ParameterOptionSource(providerId),
@@ -813,28 +813,6 @@ class ParametersScope {
             ),
         )
     }
-
-    /**
-     * The value by default of a text parameter: the absent declaration when the author wrote
-     * no default, and the text it wrote — the empty text included — when it did.
-     */
-    private fun textOrAbsent(value: String?): dev.rubentxu.pipeline.v2.domain.ParameterDefault =
-        if (value == null) {
-            dev.rubentxu.pipeline.v2.domain.ParameterDefault.Absent
-        } else {
-            dev.rubentxu.pipeline.v2.domain.ParameterDefault.Text(value)
-        }
-
-    /**
-     * The value by default of a boolean parameter: the absent declaration when the author
-     * wrote no default, and the boolean it wrote when it did.
-     */
-    private fun flagOrAbsent(value: Boolean?): dev.rubentxu.pipeline.v2.domain.ParameterDefault =
-        if (value == null) {
-            dev.rubentxu.pipeline.v2.domain.ParameterDefault.Absent
-        } else {
-            dev.rubentxu.pipeline.v2.domain.ParameterDefault.Flag(value)
-        }
 
     /**
      * The parameter [name] is part of the run ONLY while the condition holds.

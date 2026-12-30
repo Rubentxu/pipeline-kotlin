@@ -123,4 +123,105 @@ class ParametersDefaultValueTest {
 
         assertEquals(ParameterDefault.Text("safe"), spec.parameters.single().defaultValue)
     }
+
+    @Test
+    fun `declaring no default leaves the parameter absent and required`() {
+        val spec = pipeline {
+            parameters {
+                string("target")
+                boolean("dryRun")
+            }
+        }
+
+        assertEquals(2, spec.parameters.size)
+        assertEquals(ParameterDefault.Absent, spec.parameters[0].defaultValue)
+        assertEquals(true, spec.parameters[0].required)
+        assertEquals(ParameterDefault.Absent, spec.parameters[1].defaultValue)
+        assertEquals(true, spec.parameters[1].required)
+    }
+
+    @Test
+    fun `the empty text is a written default and not the absent declaration`() {
+        val spec = pipeline {
+            parameters {
+                string("target", defaultValue = "")
+            }
+        }
+
+        assertEquals(ParameterDefault.Text(""), spec.parameters.single().defaultValue)
+        assertEquals(false, spec.parameters.single().required)
+    }
+
+    @Test
+    fun `false is a written default and not the absent declaration`() {
+        val spec = pipeline {
+            parameters {
+                boolean("dryRun", defaultValue = false)
+            }
+        }
+
+        assertEquals(ParameterDefault.Flag(false), spec.parameters.single().defaultValue)
+        assertEquals(false, spec.parameters.single().required)
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun `a written empty text wins over the historical spelling`() {
+        val spec = pipeline {
+            parameters {
+                string("target", default = "old", defaultValue = "")
+            }
+        }
+
+        assertEquals(ParameterDefault.Text(""), spec.parameters.single().defaultValue)
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun `a written false wins over the historical spelling`() {
+        val spec = pipeline {
+            parameters {
+                boolean("dryRun", default = true, defaultValue = false)
+            }
+        }
+
+        assertEquals(ParameterDefault.Flag(false), spec.parameters.single().defaultValue)
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun `both spellings unwritten leave the parameter absent and required`() {
+        val spec = pipeline {
+            parameters {
+                string("target", default = null)
+            }
+        }
+
+        assertEquals(ParameterDefault.Absent, spec.parameters.single().defaultValue)
+        assertEquals(true, spec.parameters.single().required)
+    }
+
+    @Test
+    fun `a dynamic parameter without a default stays absent and required`() {
+        val spec = pipeline {
+            parameters {
+                dynamic("branch", providerId = "git-repository")
+            }
+        }
+
+        assertEquals(ParameterDefault.Absent, spec.parameters.single().defaultValue)
+        assertEquals(true, spec.parameters.single().required)
+    }
+
+    @Test
+    fun `an explicit obligation stands beside an absent default`() {
+        val spec = pipeline {
+            parameters {
+                string("target", required = false)
+            }
+        }
+
+        assertEquals(ParameterDefault.Absent, spec.parameters.single().defaultValue)
+        assertEquals(false, spec.parameters.single().required)
+    }
 }

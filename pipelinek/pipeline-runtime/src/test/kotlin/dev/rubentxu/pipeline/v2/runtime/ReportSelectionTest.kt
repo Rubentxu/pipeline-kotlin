@@ -225,6 +225,26 @@ class ReportSelectionTest {
     }
 
     @Test
+    fun `one byte beyond the largest total is refused even when both files fit individually`() {
+        val limits = PublishHtmlLimits(maxFiles = 2, maxFileBytes = Long.MAX_VALUE, maxTotalBytes = Long.MAX_VALUE)
+        val policy = policy(limits = limits)
+        val exact = listOf(matched("a.html", Long.MAX_VALUE - 1), matched("b.html", 1))
+        val over = listOf(matched("a.html", Long.MAX_VALUE - 1), matched("b.html", 2))
+
+        assertEquals(
+            ReportSelection.Decision.Select(exact.map { it.path }),
+            ReportSelection.decide(present(matched = exact), policy),
+        )
+        assertEquals(
+            ReportSelection.Decision.Reject(
+                message = "the report holds more than ${Long.MAX_VALUE} bytes in total, over the limit per publication",
+                kind = FailureKind.SCRIPT,
+            ),
+            ReportSelection.decide(present(matched = over), policy),
+        )
+    }
+
+    @Test
     fun `a size that could not be read refuses as infrastructure`() {
         val unreadable = ReportSelection.MatchedFile(
             path = Path.of(REPORT_DIR, "a.html"),

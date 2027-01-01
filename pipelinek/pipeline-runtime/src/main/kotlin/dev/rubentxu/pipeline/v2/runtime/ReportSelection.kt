@@ -168,14 +168,14 @@ internal object ReportSelection {
                     kind = FailureKind.SCRIPT,
                 )
             }
-            total += size
-            if (total > limits.maxTotalBytes) {
+            if (size > limits.maxTotalBytes - total) {
                 return Decision.Reject(
                     message = "the report holds more than ${limits.maxTotalBytes} bytes in total, " +
                         "over the limit per publication",
                     kind = FailureKind.SCRIPT,
                 )
             }
+            total += size
         }
         return null
     }
